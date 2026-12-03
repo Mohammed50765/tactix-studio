@@ -105,8 +105,8 @@ export async function renderOfflineMasterMix(
 
         // Gentle fade-out on final 0.5s
         const fadeStart = Math.max(0, totalDurationSec - 0.5);
+        musicGain.gain.setValueAtTime(baseGain, fadeStart);
         musicGain.gain.linearRampToValueAtTime(0.0001, totalDurationSec);
-        musicGain.gain.setValueAtTime(musicGain.gain.value, fadeStart);
 
         musicSrc.connect(musicGain);
         musicGain.connect(offline.destination);

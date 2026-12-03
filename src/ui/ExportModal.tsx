@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Download,
   Film,
   Image as ImageIcon,
@@ -11,11 +13,13 @@ import {
 import { ViralLaunchpadPanel } from '../components/ViralLaunchpadPanel';
 import { getTheme } from '../engine/themes';
 import {
+  ExportError,
   type ExportProgress,
+  type ExportResult,
   type WebCodecsCapability,
   detectWebCodecsSupport,
   exportReelToMp4,
-  triggerBlobDownload,
+  formatTechnicalError,
 } from '../export/mp4Exporter';
 import {
   downloadStaticExport,
@@ -30,6 +34,87 @@ import { buildSeoMp4Filename } from '../utils/viralAudit';
 interface ExportModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+interface CompletedExportItem {
+  id: string;
+  url: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  fps: 30 | 60;
+  codec: string;
+  engine: 'webcodecs' | 'mediarecorder';
+  audioIncluded: boolean;
+  downgradedTo720p: boolean;
+}
+
+interface ExportErrorState {
+  summary: string;
+  technicalDetail: string;
+  isCancelled: boolean;
+}
+
+function formatFileSizeMb(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function matchFilenameToMime(baseMp4Filename: string, mimeType: string): string {
+  if (mimeType.toLowerCase().includes('webm')) {
+    return baseMp4Filename.replace(/\.mp4$/i, '.webm');
+  }
+  return baseMp4Filename;
+}
+
+function triggerDownloadFromExistingUrl(url: string, filename: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function parseExportError(err: unknown, wasUserCancelled: boolean): ExportErrorState {
+  if (wasUserCancelled) {
+    return {
+      summary: 'تم إيقاف التصدير بناءً على طلبك.',
+      technicalDetail: 'User cancelled export via AbortController.',
+      isCancelled: true,
+    };
+  }
+
+  if (err instanceof ExportError) {
+    return {
+      summary: err.message,
+      technicalDetail: `${err.code}: ${err.technicalDetail}`,
+      isCancelled: err.isCancelled,
+    };
+  }
+
+  const errObj = err as Partial<{ code: string; technicalDetail: string; isCancelled: boolean }> | null;
+  if (errObj && typeof errObj === 'object' && typeof errObj.technicalDetail === 'string') {
+    return {
+      summary: err instanceof Error ? err.message : 'فشل تصدير الفيديو.',
+      technicalDetail: `${errObj.code ?? 'EXPORT/ERROR'}: ${errObj.technicalDetail}`,
+      isCancelled: Boolean(errObj.isCancelled),
+    };
+  }
+
+  return {
+    summary:
+      err instanceof Error && err.message
+        ? err.message
+        : 'فشل تصدير الفيديو بسبب خطأ تقني غير متوقع.',
+    technicalDetail: formatTechnicalError(err),
+    isCancelled: false,
+  };
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
@@ -49,14 +134,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [capability, setCapability] = useState<WebCodecsCapability | null>(null);
+  const [exportError, setExportError] = useState<ExportErrorState | null>(null);
+  const [completedExports, setCompletedExports] = useState<CompletedExportItem[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
+  const completedUrlsRef = useRef<string[]>([]);
   const theme = getTheme(project.themeId);
 
+  const revokeCompletedUrls = (): void => {
+    for (const url of completedUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    completedUrlsRef.current = [];
+  };
+
   useEffect(() => {
-    if (!open) return;
-    void detectWebCodecsSupport().then(setCapability);
-  }, [open]);
+    if (!open) {
+      revokeCompletedUrls();
+      setCompletedExports([]);
+      setExportError(null);
+      return;
+    }
+    let active = true;
+    void detectWebCodecsSupport(fps).then((cap) => {
+      if (active) setCapability(cap);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, fps]);
+
+  useEffect(() => {
+    return () => {
+      revokeCompletedUrls();
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -69,10 +181,47 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
     project.launchPack?.coverTitles.curiosity ||
     `السر التكتيكي وراء ${project.name}`;
 
+  const registerCompletedExport = (
+    result: ExportResult,
+    desiredSeoMp4Filename: string
+  ): CompletedExportItem => {
+    const finalFilename = matchFilenameToMime(desiredSeoMp4Filename, result.mimeType);
+    const url = URL.createObjectURL(result.blob);
+    completedUrlsRef.current.push(url);
+
+    const item: CompletedExportItem = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      url,
+      filename: finalFilename,
+      mimeType: result.mimeType,
+      sizeBytes: result.blob.size,
+      width: result.width ?? 1080,
+      height: result.height ?? 1920,
+      fps: result.fps ?? fps,
+      codec: result.codec ?? (result.engine === 'webcodecs' ? 'avc1' : result.mimeType),
+      engine: result.engine,
+      audioIncluded: result.audioIncluded !== false,
+      downgradedTo720p: Boolean(result.downgradedTo720p),
+    };
+
+    setCompletedExports((prev) => [...prev, item]);
+    // Best-effort automatic download (the persistent direct download button stays visible below)
+    try {
+      triggerDownloadFromExistingUrl(url, finalFilename);
+    } catch {
+      // Mobile browsers that block async auto-downloads can tap the direct download button
+    }
+    return item;
+  };
+
   const handleExportMp4 = async (): Promise<void> => {
     if (isExporting) return;
     const controller = new AbortController();
     abortRef.current = controller;
+
+    revokeCompletedUrls();
+    setCompletedExports([]);
+    setExportError(null);
     setIsExporting(true);
     setProgress({
       phase: 'preparing',
@@ -81,6 +230,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
       percent: 1,
       etaSec: 0,
       engine: capability?.supported ? 'webcodecs' : 'mediarecorder',
+      width: capability?.selectedVideoConfig?.width ?? 1080,
+      height: capability?.selectedVideoConfig?.height ?? 1920,
+      fps,
+      codec: capability?.selectedVideoConfig?.codec,
+      downgradedTo720p: capability?.selectedVideoConfig?.downgradedTo720p,
     });
 
     try {
@@ -94,8 +248,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
           signal: controller.signal,
           onProgress: setProgress,
         });
-        triggerBlobDownload(result.blob, seoFilename);
-        pushToast(`تم تصدير الفيديو بنجاح (${seoFilename})`, 'success');
+        const saved = registerCompletedExport(result, seoFilename);
+        pushToast(
+          saved.downgradedTo720p
+            ? `تم التصدير بنجاح بدقة 720p@${saved.fps}fps (${saved.filename})`
+            : `تم تصدير الفيديو بنجاح (${saved.filename})`,
+          'success'
+        );
       } else {
         // 5.3 A/B Hook Tester (Trial Reels Sequential Batch Export)
         const variants: Array<{ suffix: 'hook-A' | 'hook-B'; title: string }> = [
@@ -120,7 +279,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
             signal: controller.signal,
             onProgress: setProgress,
           });
-          triggerBlobDownload(res.blob, seoName);
+          registerCompletedExport(res, seoName);
         }
 
         if (!controller.signal.aborted) {
@@ -128,10 +287,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
         }
       }
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : 'فشل تصدير الفيديو [EXPORT/ERROR]',
-        'error'
-      );
+      const parsed = parseExportError(err, controller.signal.aborted);
+      setExportError(parsed);
+      setProgress(null);
+      pushToast(parsed.summary, parsed.isCancelled ? 'info' : 'error');
     } finally {
       abortRef.current = null;
       setIsExporting(false);
@@ -184,6 +343,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
     }
   };
 
+  const detectedResLabel = capability?.selectedVideoConfig
+    ? `${capability.selectedVideoConfig.width}×${capability.selectedVideoConfig.height}`
+    : '1080×1920';
+
   return (
     <div
       role="dialog"
@@ -199,9 +362,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
               منصة الإطلاق الفيرال والتصدير الاحترافي (Viral Launchpad & Pro Export)
             </h2>
             <p className="mt-0.5 text-xs text-[#8A948E]">
-              1080×1920 عمودي ·{' '}
-              {capability?.supported
-                ? 'محرك WebCodecs H.264/AAC (إطار بإطار بدون تقطيع)'
+              {detectedResLabel} عمودي ·{' '}
+              {capability?.supported && capability.selectedVideoConfig
+                ? `محرك WebCodecs (${capability.selectedVideoConfig.codec} · ${fps}fps${
+                    capability.selectedVideoConfig.downgradedTo720p ? ' · 720p تلقائي للتوافق' : ''
+                  }${capability.audioCodecSupported ? ' · AAC 48kHz' : ' · فيديو فقط'})`
                 : 'وضع MediaRecorder البديل التلقائي'}{' '}
               · اسم الملف: <code className="text-[#C9F73A]">{buildSeoMp4Filename(project)}</code>
             </p>
@@ -303,15 +468,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
 
             {progress && (
               <div className="rounded-xl border border-[#242B27] bg-[#0B0D0C] p-3">
-                <div className="mb-1.5 flex items-center justify-between text-xs">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-[#D0D8D3]">
-                    {progress.phase === 'audio'
-                      ? 'مكساج الصوت والمؤثرات...'
+                    {progress.phase === 'preparing'
+                      ? 'فحص دعم الكوديك وتجهيز المحرك...'
+                      : progress.phase === 'audio'
+                      ? 'مكساج الصوت والمؤثرات (48kHz)...'
                       : progress.phase === 'muxing'
-                      ? 'تغليف ملف MP4...'
+                      ? 'دمج الصوت وتغليف ملف MP4...'
                       : progress.phase === 'done'
-                      ? 'اكتمل التصدير!'
-                      : `رسم الإطار ${progress.currentFrame} من ${progress.totalFrames}`}
+                      ? 'اكتمل التصدير بنجاح!'
+                      : `رسم وضغط الإطار ${progress.currentFrame} من ${progress.totalFrames}`}
+                    {progress.width && progress.height && (
+                      <span className="mr-1.5 text-[11px] text-[#8A948E]">
+                        ({progress.width}×{progress.height} · {progress.fps ?? fps}fps
+                        {progress.downgradedTo720p ? ' · نزول تلقائي 720p' : ''})
+                      </span>
+                    )}
                   </span>
                   <span className="font-mono-tabular text-[#C9F73A]">
                     {progress.percent}% · متبقي {progress.etaSec}s
@@ -323,6 +496,78 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
                     style={{ width: `${progress.percent}%`, backgroundColor: theme.accent }}
                   />
                 </div>
+              </div>
+            )}
+
+            {/* Explicit Error / Cancellation Panel — Never fails silently */}
+            {exportError && (
+              <div
+                role="alert"
+                className={`rounded-xl border p-3.5 text-xs ${
+                  exportError.isCancelled
+                    ? 'border-[#EAB308]/40 bg-[#1F1B0D] text-[#FDE68A]'
+                    : 'border-[#FF455E]/50 bg-[#1E0F13] text-[#FDA4AF]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="space-y-1">
+                      <p className="font-bold">{exportError.summary}</p>
+                      <p
+                        dir="ltr"
+                        className="font-mono-tabular break-all rounded-md bg-black/40 px-2 py-1 text-[11px] text-[#F8FAFC]/85"
+                      >
+                        {exportError.technicalDetail}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="إغلاق رسالة الخطأ"
+                    onClick={() => setExportError(null)}
+                    className="shrink-0 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Direct Download Card(s) — Always visible after export completion (crucial on Android/Tablet Chrome) */}
+            {completedExports.length > 0 && (
+              <div className="flex flex-col gap-2.5 rounded-xl border border-[#C9F73A]/40 bg-[#101A12] p-3.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#C9F73A]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>الفيديو جاهز للحفظ — اضغط على زر التحميل المباشر أدناه:</span>
+                </div>
+                {completedExports.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#243227] bg-[#0B0D0C] p-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p dir="ltr" className="truncate font-mono-tabular text-xs font-semibold text-[#F4F7F5]">
+                        {item.filename}
+                      </p>
+                      <p className="text-[11px] text-[#8A948E]">
+                        {item.width}×{item.height} · {item.fps}fps · {formatFileSizeMb(item.sizeBytes)} ·{' '}
+                        {item.engine === 'webcodecs' ? `WebCodecs (${item.codec})` : 'MediaRecorder'}
+                        {item.downgradedTo720p ? ' · تم التحويل تلقائياً إلى 720p@60fps للتوافق' : ''}
+                        {!item.audioIncluded ? ' · بدون صوت (AAC غير مدعوم على المتصفح)' : ''}
+                      </p>
+                    </div>
+                    <a
+                      href={item.url}
+                      download={item.filename}
+                      className="inline-flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-[#0B0D0C] transition-opacity hover:opacity-90"
+                      style={{ backgroundColor: theme.accent }}
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>تحميل الملف الآن</span>
+                    </a>
+                  </div>
+                ))}
               </div>
             )}
 

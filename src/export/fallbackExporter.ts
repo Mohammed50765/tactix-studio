@@ -6,18 +6,43 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH } from '../schema/defaults';
 import { type ReelProject, getTotalDurationMs } from '../schema/projectSchema';
 import type { ExportProgress, ExportResult } from './mp4Exporter';
 
-interface FallbackExportOptions {
+export interface FallbackExportOptions {
   fps: 30 | 60;
   enableBroadcastEq?: boolean;
   enableSfx?: boolean;
   assets?: RenderAssets;
   signal?: AbortSignal;
   onProgress?: (p: ExportProgress) => void;
+  webCodecsFallbackReason?: string;
+}
+
+export interface ExportErrorLike extends Error {
+  code: string;
+  technicalDetail: string;
+  isCancelled: boolean;
+}
+
+function createFallbackError(
+  code: string,
+  userMessage: string,
+  technicalDetail: string,
+  isCancelled = false
+): ExportErrorLike {
+  const err = new Error(`${userMessage} [${code}]`) as ExportErrorLike;
+  err.name = 'ExportError';
+  err.code = code;
+  err.technicalDetail = technicalDetail;
+  err.isCancelled = isCancelled;
+  return err;
 }
 
 export function selectSupportedMediaRecorderMime(): { mimeType: string; ext: 'mp4' | 'webm' } | null {
-  if (typeof MediaRecorder === 'undefined') return null;
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return null;
+  }
   const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
+    { mimeType: 'video/mp4;codecs=avc1.64002a,mp4a.40.2', ext: 'mp4' },
+    { mimeType: 'video/mp4;codecs=avc1.4d002a,mp4a.40.2', ext: 'mp4' },
     { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
     { mimeType: 'video/mp4', ext: 'mp4' },
     { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm' },
@@ -25,26 +50,57 @@ export function selectSupportedMediaRecorderMime(): { mimeType: string; ext: 'mp
     { mimeType: 'video/webm', ext: 'webm' },
   ];
   for (const c of candidates) {
-    if (MediaRecorder.isTypeSupported(c.mimeType)) {
-      return c;
+    try {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) {
+        return c;
+      }
+    } catch {
+      // ignore invalid MIME check errors on older browsers
     }
   }
   return null;
 }
 
 /**
- * Graceful MediaRecorder fallback (video/mp4 -> video/webm) ONLY when WebCodecs VideoEncoder is unavailable.
+ * Graceful MediaRecorder fallback (video/mp4 -> video/webm) using `MediaRecorder.isTypeSupported`
+ * ONLY when WebCodecs VideoEncoder / H.264 Level 4.2 is unavailable on the device.
  */
 export async function exportViaMediaRecorder(
   project: ReelProject,
   options: FallbackExportOptions
 ): Promise<ExportResult> {
-  const { fps, enableBroadcastEq = true, enableSfx = true, assets = {}, signal, onProgress } =
-    options;
+  const {
+    fps,
+    enableBroadcastEq = true,
+    enableSfx = true,
+    assets = {},
+    signal,
+    onProgress,
+    webCodecsFallbackReason,
+  } = options;
+
+  if (signal?.aborted) {
+    throw createFallbackError(
+      'EXPORT/CANCELLED',
+      'تم إلغاء التصدير قبل البدء.',
+      'AbortSignal was already aborted before MediaRecorder fallback started',
+      true
+    );
+  }
 
   const picked = selectSupportedMediaRecorderMime();
   if (!picked) {
-    throw new Error('المتصفح لا يدعم تصدير الفيديو [EXPORT/CODEC_UNSUPPORTED]');
+    const detail = [
+      'MediaRecorder.isTypeSupported returned false for all MP4/WebM MIME types.',
+      webCodecsFallbackReason ? `WebCodecs: ${webCodecsFallbackReason}` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    throw createFallbackError(
+      'EXPORT/CODEC_UNSUPPORTED',
+      'المتصفح لا يدعم WebCodecs أو MediaRecorder لتصدير الفيديو.',
+      detail
+    );
   }
 
   const totalDurationMs = Math.max(1500, getTotalDurationMs(project));
@@ -55,7 +111,19 @@ export async function exportViaMediaRecorder(
   canvas.height = CANVAS_HEIGHT;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('تعذر إنشاء سياق الرسم للتصدير [EXPORT/CANVAS_ERROR]');
+    throw createFallbackError(
+      'EXPORT/CANVAS_ERROR',
+      'تعذر إنشاء سياق الرسم للتصدير.',
+      'HTMLCanvasElement.getContext("2d") returned null in MediaRecorder fallback'
+    );
+  }
+
+  if (typeof canvas.captureStream !== 'function') {
+    throw createFallbackError(
+      'EXPORT/CAPTURE_UNSUPPORTED',
+      'المتصفح لا يدعم التقاط إطارات اللوحة (captureStream).',
+      `canvas.captureStream is undefined | ${webCodecsFallbackReason ?? 'no WebCodecs'}`
+    );
   }
 
   const videoStream = canvas.captureStream(fps);
@@ -63,28 +131,48 @@ export async function exportViaMediaRecorder(
 
   let audioCtx: AudioContext | null = null;
   let audioSource: AudioBufferSourceNode | null = null;
+  let audioIncluded = false;
 
   try {
     if (typeof OfflineAudioContext !== 'undefined' && typeof AudioContext !== 'undefined') {
-      const masterAudio = await renderOfflineMasterMix(project, {
-        sampleRate: 48000,
-        enableBroadcastEq,
-        enableSfx,
-      });
-      audioCtx = new AudioContext({ sampleRate: 48000 });
-      const dest = audioCtx.createMediaStreamDestination();
-      audioSource = audioCtx.createBufferSource();
-      audioSource.buffer = masterAudio;
-      audioSource.connect(dest);
-      for (const track of dest.stream.getAudioTracks()) {
-        combinedStream.addTrack(track);
+      try {
+        const masterAudio = await renderOfflineMasterMix(project, {
+          sampleRate: 48000,
+          enableBroadcastEq,
+          enableSfx,
+        });
+        audioCtx = new AudioContext({ sampleRate: 48000 });
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => undefined);
+        }
+        const dest = audioCtx.createMediaStreamDestination();
+        audioSource = audioCtx.createBufferSource();
+        audioSource.buffer = masterAudio;
+        audioSource.connect(dest);
+        for (const track of dest.stream.getAudioTracks()) {
+          combinedStream.addTrack(track);
+          audioIncluded = true;
+        }
+      } catch {
+        // Continue video-only MediaRecorder export if audio track init fails
+        audioIncluded = false;
       }
     }
 
-    const recorder = new MediaRecorder(combinedStream, {
-      mimeType: picked.mimeType,
-      videoBitsPerSecond: fps === 60 ? 8_000_000 : 5_500_000,
-    });
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(combinedStream, {
+        mimeType: picked.mimeType,
+        videoBitsPerSecond: fps === 60 ? 8_000_000 : 5_500_000,
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      throw createFallbackError(
+        'EXPORT/RECORDER_INIT_ERROR',
+        'تعذر تهيئة مسجّل الفيديو البديل (MediaRecorder).',
+        `mimeType=${picked.mimeType} | ${reason}`
+      );
+    }
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
@@ -92,7 +180,19 @@ export async function exportViaMediaRecorder(
     };
 
     const stopPromise = new Promise<Blob>((resolve, reject) => {
-      recorder.onerror = () => reject(new Error('فشل تسجيل الفيديو [EXPORT/RECORDER_ERROR]'));
+      recorder.onerror = (ev) => {
+        const mediaErr = (ev as Event & { error?: DOMException }).error;
+        const detail = mediaErr
+          ? `${mediaErr.name}: ${mediaErr.message}`
+          : `MediaRecorder error event (mimeType=${picked.mimeType})`;
+        reject(
+          createFallbackError(
+            'EXPORT/RECORDER_ERROR',
+            'حدث خطأ أثناء تسجيل الفيديو عبر MediaRecorder.',
+            detail
+          )
+        );
+      };
       recorder.onstop = () => resolve(new Blob(chunks, { type: picked.mimeType }));
     });
 
@@ -107,7 +207,14 @@ export async function exportViaMediaRecorder(
       let rafId = 0;
       const onAbort = (): void => {
         cancelAnimationFrame(rafId);
-        reject(new Error('تم إلغاء التصدير [EXPORT/CANCELLED]'));
+        reject(
+          createFallbackError(
+            'EXPORT/CANCELLED',
+            'تم إلغاء التصدير بناءً على طلبك.',
+            'AbortSignal triggered during MediaRecorder capture loop',
+            true
+          )
+        );
       };
       signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -133,6 +240,11 @@ export async function exportViaMediaRecorder(
           percent: Math.min(96, Math.round((clampedMs / totalDurationMs) * 96)),
           etaSec: Math.max(0, Math.ceil((totalDurationMs - clampedMs) / 1000)),
           engine: 'mediarecorder',
+          width: CANVAS_WIDTH,
+          height: CANVAS_HEIGHT,
+          fps,
+          codec: picked.mimeType,
+          downgradedTo720p: false,
         });
 
         if (elapsedMs >= totalDurationMs) {
@@ -151,6 +263,14 @@ export async function exportViaMediaRecorder(
     }
     const blob = await stopPromise;
 
+    if (blob.size === 0) {
+      throw createFallbackError(
+        'EXPORT/EMPTY_OUTPUT',
+        'لم يتم إنتاج أي بيانات فيديو من MediaRecorder.',
+        `MediaRecorder stopped with 0 bytes (mimeType=${picked.mimeType})`
+      );
+    }
+
     onProgress?.({
       phase: 'done',
       currentFrame: totalFrames,
@@ -158,14 +278,29 @@ export async function exportViaMediaRecorder(
       percent: 100,
       etaSec: 0,
       engine: 'mediarecorder',
+      width: CANVAS_WIDTH,
+      height: CANVAS_HEIGHT,
+      fps,
+      codec: picked.mimeType,
+      downgradedTo720p: false,
     });
 
-    const safeName = project.name.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_') || 'tactix_reel';
+    const safeName =
+      project.name
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, '')
+        .replace(/\s+/g, '_') || 'tactix_reel';
     return {
       blob,
       filename: `${safeName}.${picked.ext}`,
       mimeType: picked.mimeType,
       engine: 'mediarecorder',
+      width: CANVAS_WIDTH,
+      height: CANVAS_HEIGHT,
+      fps,
+      codec: picked.mimeType,
+      audioIncluded,
+      downgradedTo720p: false,
     };
   } finally {
     try {
