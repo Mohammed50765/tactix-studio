@@ -250,6 +250,9 @@ async function withRateLimitRetry<T>(
       const isRetryable = status === 429 || status === 503;
       if (!isRetryable || attempt >= TTS_MAX_RETRIES || signal?.aborted) {
         if (isQuotaOrRateLimitError(err)) {
+          if (err instanceof TtsError && err.message.includes(QUOTA_EXHAUSTED_ARABIC_MESSAGE)) {
+            throw err;
+          }
           const serverDetail =
             err instanceof TtsError && err.message.includes('...')
               ? ` ${err.message}`
@@ -271,41 +274,174 @@ async function withRateLimitRetry<T>(
   }
 }
 
-async function requestGeminiProxySingle(
+export const GEMINI_DIRECT_TTS_BASE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/models';
+
+export const MISSING_GEMINI_KEY_ARABIC_MESSAGE =
+  'يرجى إدخال مفتاح Gemini API مخصص في نافذة الإعدادات للتوليد المباشر من المتصفح.';
+
+/**
+ * Decodes a base64 string into a Uint8Array in both browser and Node runtimes.
+ */
+export function base64ToUint8Array(base64: string): Uint8Array {
+  const cleaned = base64.replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Wraps raw 16-bit LE mono PCM bytes into a standard 44-byte RIFF/WAVE WAV container.
+ */
+export function pcmBytesToWavBytes(
+  pcmBytes: Uint8Array,
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16
+): Uint8Array {
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const out = new Uint8Array(44 + pcmBytes.length);
+  const view = new DataView(out.buffer);
+
+  const writeAscii = (offset: number, str: string): void => {
+    for (let i = 0; i < str.length; i++) {
+      out[offset + i] = str.charCodeAt(i);
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes.length, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, pcmBytes.length, true);
+  out.set(pcmBytes, 44);
+  return out;
+}
+
+/**
+ * Ensures decoded Gemini TTS audio bytes form a playable browser Blob:
+ * - Already-valid RIFF/WAVE bytes are preserved untouched (no double WAV header).
+ * - Compressed formats (mp3/mpeg/ogg) are wrapped with their native MIME type.
+ * - Headerless raw PCM (audio/L16;rate=24000) is wrapped in a 44-byte WAV header.
+ */
+export function ensurePlayableGeminiAudioBlob(rawBytes: Uint8Array, mimeType?: string): Blob {
+  const isRiffWave =
+    rawBytes.length >= 12 &&
+    rawBytes[0] === 0x52 && // R
+    rawBytes[1] === 0x49 && // I
+    rawBytes[2] === 0x46 && // F
+    rawBytes[3] === 0x46 && // F
+    rawBytes[8] === 0x57 && // W
+    rawBytes[9] === 0x41 && // A
+    rawBytes[10] === 0x56 && // V
+    rawBytes[11] === 0x45; // E
+
+  if (isRiffWave) {
+    return new Blob([new Uint8Array(rawBytes)], { type: 'audio/wav' });
+  }
+
+  const normalizedMime = (mimeType ?? '').toLowerCase();
+  if (
+    normalizedMime.includes('audio/mpeg') ||
+    normalizedMime.includes('audio/mp3') ||
+    normalizedMime.includes('audio/ogg')
+  ) {
+    return new Blob([new Uint8Array(rawBytes)], { type: mimeType || 'audio/mpeg' });
+  }
+
+  const rateMatch = mimeType?.match(/rate=(\d+)/i);
+  const parsedRate = rateMatch?.[1] ? Number(rateMatch[1]) : 24000;
+  const sampleRate = Number.isFinite(parsedRate) && parsedRate >= 8000 ? parsedRate : 24000;
+  const wavBytes = pcmBytesToWavBytes(rawBytes, sampleRate, 1, 16);
+  return new Blob([new Uint8Array(wavBytes)], { type: 'audio/wav' });
+}
+
+interface GeminiGenerateContentJson {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        inlineData?: {
+          data?: string;
+          mimeType?: string;
+        };
+      }>;
+    };
+  }>;
+}
+
+async function requestGeminiDirectSingle(
   formattedText: string,
   voiceName: string,
   modelName: string,
-  apiKeys: string[],
+  apiKey: string,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const proxyRes = await fetchWithTimeout(
-    '/api/tts/gemini',
+  const endpoint = `${GEMINI_DIRECT_TTS_BASE_URL}/${encodeURIComponent(
+    modelName
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetchWithTimeout(
+    endpoint,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        text: formattedText,
-        voiceName,
-        model: modelName,
-        apiKeys,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: formattedText }],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName,
+              },
+            },
+          },
+        },
       }),
     },
     35000,
     signal
   );
 
-  if (proxyRes.ok) {
-    return await proxyRes.blob();
+  if (!res.ok) {
+    const details = await extractProviderErrorDetails(res);
+    throw new TtsError(details.code, details.message, res.status);
   }
 
-  const details = await extractProviderErrorDetails(proxyRes);
-  throw new TtsError(details.code, details.message, proxyRes.status);
+  const json = (await res.json()) as GeminiGenerateContentJson;
+  const parts = json.candidates?.[0]?.content?.parts ?? [];
+  const audioPart = parts.find((p) => Boolean(p?.inlineData?.data));
+  const audioBase64 = audioPart?.inlineData?.data;
+
+  if (!audioBase64) {
+    throw new TtsError('TTS/EMPTY_AUDIO', 'استجابة Gemini لم تحتوي على بيانات صوتية.');
+  }
+
+  const rawBytes = base64ToUint8Array(audioBase64);
+  return ensurePlayableGeminiAudioBlob(rawBytes, audioPart?.inlineData?.mimeType);
 }
 
 /**
- * Synthesizes Arabic audio via the server-side `/api/tts/gemini` proxy endpoint,
- * forwarding user-configured `apiKeys` so the server prioritizes them first and rotates
- * across keys and models (`gemini-2.5-flash-preview-tts` <-> `gemini-3.8-flash-lite-tts`) on HTTP 429.
+ * Synthesizes Arabic audio directly from the browser (Client-side fetch) using user-supplied
+ * Gemini API keys — with zero dependency on `/api` backend routes — rotating automatically
+ * across keys and TTS models (`gemini-2.5-flash-preview-tts` -> `gemini-3.8-flash-lite-tts`) on HTTP 429.
  */
 async function synthesizeGeminiWithRotation(
   formattedText: string,
@@ -313,41 +449,67 @@ async function synthesizeGeminiWithRotation(
   signal?: AbortSignal
 ): Promise<Blob> {
   const apiKeys = parseGeminiApiKeys(config.geminiApiKey);
-  const maskedList = apiKeys.map(maskGeminiKeySuffix).join(', ');
+  if (apiKeys.length === 0) {
+    throw new TtsError('TTS/AUTH_INVALID', MISSING_GEMINI_KEY_ARABIC_MESSAGE, 401);
+  }
+
+  const triedMaskedKeys: string[] = [];
   let lastError: unknown = null;
   let sawQuota429 = false;
 
-  for (const modelName of GEMINI_TTS_MODELS) {
-    try {
-      return await requestGeminiProxySingle(
-        formattedText,
-        config.geminiVoice,
-        modelName,
-        apiKeys,
-        signal
-      );
-    } catch (err) {
-      lastError = err;
-      if (isQuotaOrRateLimitError(err)) {
-        sawQuota429 = true;
-        continue; // Rotate immediately to next model
+  for (const apiKey of apiKeys) {
+    const masked = maskGeminiKeySuffix(apiKey);
+    if (!triedMaskedKeys.includes(masked)) {
+      triedMaskedKeys.push(masked);
+    }
+
+    for (const modelName of GEMINI_TTS_MODELS) {
+      try {
+        return await requestGeminiDirectSingle(
+          formattedText,
+          config.geminiVoice,
+          modelName,
+          apiKey,
+          signal
+        );
+      } catch (err) {
+        if (signal?.aborted || (err instanceof TtsError && err.code === 'TTS/ABORTED')) {
+          throw err;
+        }
+        lastError = err;
+        const status = err instanceof TtsError ? err.httpStatus : undefined;
+
+        if (isQuotaOrRateLimitError(err)) {
+          sawQuota429 = true;
+          continue; // Rotate immediately to next model, then next key
+        }
+        if (status === 404) {
+          continue; // Try fallback TTS model on this key
+        }
+        if (status === 401 || status === 403) {
+          break; // Key invalid/unauthorized — try next custom key if available
+        }
+        throw err;
       }
-      throw err;
     }
   }
 
+  const maskedList = triedMaskedKeys.join(', ');
   if (sawQuota429) {
-    const serverMsg =
-      lastError instanceof TtsError && lastError.message.includes('...')
-        ? ` ${lastError.message}`
-        : maskedList
-        ? ` (المفاتيح المجربة: ${maskedList})`
-        : '';
-    throw new TtsError('TTS/HTTP_429', `${QUOTA_EXHAUSTED_ARABIC_MESSAGE}${serverMsg}`, 429);
+    throw new TtsError(
+      'TTS/HTTP_429',
+      `${QUOTA_EXHAUSTED_ARABIC_MESSAGE} (المفاتيح المجربة: ${maskedList})`,
+      429
+    );
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new TtsError('TTS/ERROR', 'فشل توليد الصوت من Gemini.');
+  if (lastError instanceof TtsError) {
+    const withKeys =
+      maskedList && !lastError.message.includes('...')
+        ? `${lastError.message.replace(/^\[[^\]]+\]\s*/, '')} (المفاتيح المجربة: ${maskedList})`
+        : lastError.message.replace(/^\[[^\]]+\]\s*/, '');
+    throw new TtsError(lastError.code, withKeys, lastError.httpStatus);
+  }
+  throw new TtsError('TTS/ERROR', 'فشل توليد الصوت من Gemini.');
 }
 
 async function synthesizeElevenLabs(

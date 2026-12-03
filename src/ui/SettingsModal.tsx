@@ -72,24 +72,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
             </div>
           </div>
 
-          {/* Gemini Multi-Key Rotation Settings (Forwarded to server.ts) */}
+          {/* Gemini Multi-Key Rotation Settings (Direct Client-Side Browser Fetch) */}
           <div className="flex flex-col gap-2 border-t border-[#1E2420] pt-3">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-[#F4F7F5]">
-                Gemini TTS (تدوير المفاتيح عبر الخادم + طلب واحد للريل)
+                Gemini TTS (توليد مباشر من المتصفح + تدوير المفاتيح)
               </div>
-              <span className="inline-flex items-center gap-1 rounded-md border border-[#242B27] bg-[#0B0D0C] px-2 py-0.5 text-[10px] font-semibold text-[#C9F73A]">
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border border-[#242B27] bg-[#0B0D0C] px-2 py-0.5 text-[10px] font-semibold ${
+                  parsedGeminiKeys.length > 0 ? 'text-[#C9F73A]' : 'text-[#FACC15]'
+                }`}
+              >
                 <ShieldCheck className="h-3 w-3" />
                 {parsedGeminiKeys.length > 0
                   ? `${parsedGeminiKeys.length} مفاتيح نشطة (${maskedSuffixes})`
-                  : 'مفتاح الخادم الافتراضي'}
+                  : 'مطلوب مفتاح مخصص'}
               </span>
             </div>
             <p className="text-[11px] leading-relaxed text-[#8A948E]">
-              أدخل مفتاحاً أو عدة مفاتيح Gemini API (مفتاح في كل سطر أو مفصولة بفواصل). يمنح الخادم الأولوية لمفاتيحك أولاً ويدور بينها تلقائياً عند خطأ 429 قبل الرجوع لمفتاح الخادم.
+              أدخل مفتاحاً أو عدة مفاتيح Gemini API (مفتاح في كل سطر أو مفصولة بفواصل). يتم التوليد مباشرة من المتصفح (Client-side) بدون الحاجة لخادم /api مع تدوير تلقائي بين المفاتيح والنماذج عند خطأ 429.
             </p>
             <label htmlFor="key-gemini" className="text-[11px] text-[#B5BDB8]">
-              مفاتيح Gemini API المخصصة (تُرسل للخادم بـ الأولوية عند التوليد)
+              مفاتيح Gemini API المخصصة (تُحفظ محلياً في المتصفح للتوليد المباشر)
             </label>
             <textarea
               id="key-gemini"
@@ -97,7 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               dir="ltr"
               value={ttsConfig.geminiApiKey}
               onChange={(e) => updateTtsConfig({ geminiApiKey: e.target.value })}
-              placeholder={'AIzaSy... (Key 1)\nAIzaSy... (Key 2)\nاتركه فارغاً لاستخدام مفتاح الخادم الافتراضي'}
+              placeholder={'AIzaSy... (Key 1)\nAIzaSy... (Key 2)\nأدخل مفتاحاً أو أكثر للتوليد المباشر من المتصفح'}
               className="font-mono-tabular rounded-lg border border-[#242B27] bg-[#0B0D0C] px-3 py-2 text-xs text-[#F4F7F5] focus:border-[#C9F73A] focus:outline-none"
             />
           </div>

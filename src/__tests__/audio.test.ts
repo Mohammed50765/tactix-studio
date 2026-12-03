@@ -13,10 +13,14 @@ import {
 } from '../audio/syncEngine';
 import {
   DEFAULT_TTS_CONFIG,
+  GEMINI_DIRECT_TTS_BASE_URL,
+  MISSING_GEMINI_KEY_ARABIC_MESSAGE,
   TTS_CACHE_VERSION,
   TTS_SEQUENTIAL_COOLDOWN_MS,
   computeTtsHash,
+  ensurePlayableGeminiAudioBlob,
   generateAllScenes,
+  pcmBytesToWavBytes,
   synthesizeSceneNarration,
 } from '../audio/ttsEngine';
 import {
@@ -285,31 +289,69 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     expect(hash.startsWith('v3_ar_clean_')).toBe(true);
   });
 
-  it('sends ONLY pure spoken Arabic text (zero instructions/systemInstruction), retries 429 sequentially, and reports exact HTTP status on errors', async () => {
+  it('calls Gemini REST directly from the browser with custom keys (no /api), wraps raw PCM cleanly, rotates on 429, and enforces custom key presence', async () => {
+    const calledUrls: string[] = [];
     const sentPayloads: Array<Record<string, unknown>> = [];
     let callCount = 0;
 
-    const fakeFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    // 0.5s of 24kHz 16-bit mono PCM (24000 bytes) base64-encoded
+    const samplePcm = new Uint8Array(24000);
+    const samplePcmBase64 = Buffer.from(samplePcm).toString('base64');
+
+    const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
       callCount += 1;
+      calledUrls.push(url);
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       sentPayloads.push(body);
 
-      // Simulate transient 429 rate limit on the very first attempt
+      // Simulate transient 429 rate limit on the very first attempt (rotates to fallback model)
       if (callCount === 1) {
         return new Response(
-          JSON.stringify({ code: 'TTS/HTTP_429', error: 'Quota exceeded for TTS' }),
+          JSON.stringify({ error: { message: 'Quota exceeded for TTS', status: 'RESOURCE_EXHAUSTED' } }),
           { status: 429, headers: { 'Content-Type': 'application/json' } }
         );
       }
 
-      return new Response(new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46])], { type: 'audio/wav' }), {
-        status: 200,
-        headers: { 'Content-Type': 'audio/wav' },
-      });
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/L16;codec=pcm;rate=24000',
+                      data: samplePcmBase64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
     });
 
     vi.stubGlobal('fetch', fakeFetch);
     try {
+      // 0. Missing custom key rejects immediately with TTS/AUTH_INVALID without calling fetch
+      await expect(
+        synthesizeSceneNarration('جملة اختبار بدون مفتاح مخصص', DEFAULT_TTS_CONFIG, undefined, {
+          retryBackoffMs: 1,
+        })
+      ).rejects.toThrow(new RegExp(`\\[TTS/AUTH_INVALID\\].*${MISSING_GEMINI_KEY_ARABIC_MESSAGE.slice(0, 18)}`));
+      expect(fakeFetch).not.toHaveBeenCalled();
+
+      // 1. Direct client-side synthesis with custom Gemini key
+      const customConfig = {
+        ...DEFAULT_TTS_CONFIG,
+        geminiApiKey: 'test_gemini_key_1234',
+      };
+
       const tpl = getDefaultTemplate();
       const miniProject = {
         ...tpl,
@@ -323,7 +365,7 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       const syncedIds: string[] = [];
       const results = await generateAllScenes(
         miniProject,
-        DEFAULT_TTS_CONFIG,
+        customConfig,
         () => undefined,
         undefined,
         {
@@ -339,13 +381,40 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       expect(syncedIds).toEqual([miniProject.scenes[0]!.id, miniProject.scenes[1]!.id]);
       expect(results.get('empty-both')?.skipped).toBe(true);
 
+      // Verify direct client-side Gemini URLs (never /api/tts/gemini)
+      expect(calledUrls.length).toBe(2);
+      for (const url of calledUrls) {
+        expect(url.startsWith(`${GEMINI_DIRECT_TTS_BASE_URL}/`)).toBe(true);
+        expect(url).toContain('key=test_gemini_key_1234');
+        expect(url).not.toContain('/api/tts/gemini');
+      }
+
       // Verify zero director instructions or systemInstruction were sent in any payload
       for (const payload of sentPayloads) {
         expect(payload.directorPrompt).toBeUndefined();
         expect(payload.systemInstruction).toBeUndefined();
         expect(payload.instructions).toBeUndefined();
-        expect(String(payload.text ?? '')).not.toContain('اقرأ النص');
+        const contents = payload.contents as Array<{ parts?: Array<{ text?: string }> }>;
+        const sentText = contents?.[0]?.parts?.[0]?.text ?? '';
+        expect(sentText.length).toBeGreaterThan(0);
+        expect(sentText).not.toContain('اقرأ النص');
+        const genConfig = payload.generationConfig as { responseModalities?: string[] };
+        expect(genConfig?.responseModalities).toEqual(['AUDIO']);
       }
+
+      // Verify PCM-to-WAV wrapping works cleanly and does NOT double-wrap existing RIFF/WAVE bytes
+      const wrappedPcmBlob = ensurePlayableGeminiAudioBlob(
+        new Uint8Array([1, 2, 3, 4]),
+        'audio/L16;codec=pcm;rate=24000'
+      );
+      const wrappedBytes = new Uint8Array(await wrappedPcmBlob.arrayBuffer());
+      expect(wrappedBytes.length).toBe(48);
+      expect(String.fromCharCode(...wrappedBytes.slice(0, 4))).toBe('RIFF');
+      expect(String.fromCharCode(...wrappedBytes.slice(8, 12))).toBe('WAVE');
+
+      const alreadyWav = pcmBytesToWavBytes(new Uint8Array([5, 6, 7, 8]), 24000);
+      const preservedWavBlob = ensurePlayableGeminiAudioBlob(alreadyWav, 'audio/wav');
+      expect(preservedWavBlob.size).toBe(alreadyWav.length);
 
       // Now verify HTTP 400 surfaces exact status code & error message
       vi.stubGlobal(
@@ -359,7 +428,7 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       );
 
       await expect(
-        synthesizeSceneNarration('جملة تجريبية فريدة لاختبار الخطأ', DEFAULT_TTS_CONFIG, undefined, {
+        synthesizeSceneNarration('جملة تجريبية فريدة لاختبار الخطأ', customConfig, undefined, {
           retryBackoffMs: 1,
         })
       ).rejects.toThrow(/\[TTS\/HTTP_400\].*Invalid field in TTS request/);

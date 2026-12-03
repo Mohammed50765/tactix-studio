@@ -8,6 +8,8 @@ import {
 import {
   DEFAULT_TTS_CONFIG,
   FULL_REEL_PAUSE_DELIMITER,
+  GEMINI_DIRECT_TTS_BASE_URL,
+  GEMINI_TTS_MODELS,
   QUOTA_EXHAUSTED_ARABIC_MESSAGE,
   generateAllScenes,
   parseGeminiApiKeys,
@@ -109,33 +111,52 @@ describe('Silence Slicer & Single-Request Full-Reel TTS + Multi-Key Rotation', (
     expect(fallbackRes.slices[1]!.duration).toBeGreaterThan(fallbackRes.slices[0]!.duration);
   });
 
-  it('forwards user apiKeys to server.ts, prioritizes them over fallback env key, and includes masked suffix (...Ab12) on HTTP 429', async () => {
+  it('calls Gemini REST directly from the browser, rotates across user apiKeys & models on HTTP 429, and includes masked suffixes (...Ab12, ...Xy99)', async () => {
     const keys = parseGeminiApiKeys('key_alpha_Ab12\nkey_beta_Xy99');
     expect(keys).toEqual(['key_alpha_Ab12', 'key_beta_Xy99']);
 
     const calledUrls: string[] = [];
     const sentBodies: string[] = [];
 
-    // Build a valid WAV blob to return on the 2nd server call after 1st model returns 429
+    // Build a valid WAV blob and encode it as base64 for the Gemini REST JSON inlineData payload
     const dummyAudioBuffer = createAudioBufferFromChannels([new Float32Array(24000)], 24000);
     const validWavBlob = audioBufferToWavBlob(dummyAudioBuffer);
+    const validWavBase64 = Buffer.from(await validWavBlob.arrayBuffer()).toString('base64');
 
     const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
       calledUrls.push(url);
       sentBodies.push(String(init?.body ?? ''));
-      if (calledUrls.length === 1) {
+      // Fail first two attempts (both models on key_alpha_Ab12) with 429 -> rotate to key_beta_Xy99
+      if (calledUrls.length <= 2) {
         return new Response(
           JSON.stringify({
-            code: 'TTS/HTTP_429',
-            error: '[المفاتيح المجربة: ...Ab12, ...Xy99] Resource has been exhausted',
+            error: { message: 'Resource has been exhausted', status: 'RESOURCE_EXHAUSTED' },
           }),
           { status: 429, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      return new Response(validWavBlob, {
-        status: 200,
-        headers: { 'Content-Type': 'audio/wav' },
-      });
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/wav',
+                      data: validWavBase64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
     });
 
     vi.stubGlobal('fetch', fakeFetch);
@@ -167,29 +188,34 @@ describe('Silence Slicer & Single-Request Full-Reel TTS + Multi-Key Rotation', (
         }
       );
 
-      // Should have forwarded user apiKeys in the request body to /api/tts/gemini:
-      expect(calledUrls.length).toBe(2);
-      expect(calledUrls[0]).toBe('/api/tts/gemini');
-      expect(calledUrls[1]).toBe('/api/tts/gemini');
-      expect(sentBodies[0]).toContain('key_alpha_Ab12');
-      expect(sentBodies[0]).toContain('key_beta_Xy99');
-      expect(sentBodies[0]).toContain('gemini-2.5-flash-preview-tts');
-      expect(sentBodies[1]).toContain('gemini-3.8-flash-lite-tts');
+      // Should call Google Generative Language REST directly (zero /api/tts/gemini calls) and rotate key+model:
+      expect(calledUrls.length).toBe(3);
+      expect(calledUrls[0]).toBe(
+        `${GEMINI_DIRECT_TTS_BASE_URL}/${GEMINI_TTS_MODELS[0]}:generateContent?key=key_alpha_Ab12`
+      );
+      expect(calledUrls[1]).toBe(
+        `${GEMINI_DIRECT_TTS_BASE_URL}/${GEMINI_TTS_MODELS[1]}:generateContent?key=key_alpha_Ab12`
+      );
+      expect(calledUrls[2]).toBe(
+        `${GEMINI_DIRECT_TTS_BASE_URL}/${GEMINI_TTS_MODELS[0]}:generateContent?key=key_beta_Xy99`
+      );
+      for (const u of calledUrls) {
+        expect(u).not.toContain('/api/tts/gemini');
+      }
 
       // Sent body contains the combined pause delimiter
-      expect(sentBodies[1]).toContain(JSON.stringify(FULL_REEL_PAUSE_DELIMITER).slice(1, -1));
+      expect(sentBodies[2]).toContain(JSON.stringify(FULL_REEL_PAUSE_DELIMITER).slice(1, -1));
       expect(readyScenes.length).toBe(3);
 
-      // When ALL keys & models return 429, throws the Arabic quota exhausted message including the masked key suffix (...Ab12)
+      // When ALL keys & models return 429, throws the Arabic quota exhausted message including masked key suffixes (...Ab12, ...Xy99)
       vi.stubGlobal(
         'fetch',
         vi.fn(async () =>
           new Response(
             JSON.stringify({
-              code: 'TTS/HTTP_429',
-              error: '[المفاتيح المجربة: ...Ab12, ...Xy99] Quota exceeded',
+              error: { message: 'Quota exceeded', status: 'RESOURCE_EXHAUSTED' },
             }),
-            { status: 429 }
+            { status: 429, headers: { 'Content-Type': 'application/json' } }
           )
         )
       );
