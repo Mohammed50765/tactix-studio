@@ -437,10 +437,13 @@ export function drawOutroOverlay(
   );
 
   // Promo CTA text
+  const rawCta = resolvedBrand.showPromoOutro
+    ? resolvedBrand.promoCtaText || scene.subtitle || scene.title
+    : scene.title;
   const ctaText = stripTemplateBrackets(
-    resolvedBrand.showPromoOutro
-      ? resolvedBrand.promoCtaText || scene.subtitle || scene.title
-      : scene.title
+    resolvedBrand.showMaydanPlug !== true && rawCta.includes('رتّب فريقك السداسي')
+      ? scene.subtitle || scene.title
+      : rawCta
   );
   const ctaFont = makeFont(700, 44);
   const lines = computeWrappedLines(ctx, ctaText, ctaFont, 820);
@@ -488,7 +491,7 @@ export function drawOutroOverlay(
     ctx.fillText(shareText, cx, sbY + 38);
   }
 
-  if (resolvedBrand.showMaydanPlug !== false) {
+  if (resolvedBrand.showMaydanPlug === true) {
     const plugText = stripTemplateBrackets(
       resolvedBrand.maydanPlugText ||
         'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'

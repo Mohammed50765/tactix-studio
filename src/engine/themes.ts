@@ -185,11 +185,11 @@ export function applyDualThemeBrandDefaults(
       igHandle: isClassicDefaultHandle ? '@maydan.6v6' : brand.igHandle,
       promoCtaText:
         !brand.promoCtaText ||
-        brand.promoCtaText.includes('احفظ البوست') ||
-        brand.promoCtaText.includes('تكتيكس')
-          ? 'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'
+        (brand.showMaydanPlug !== true &&
+          brand.promoCtaText.includes('رتّب فريقك السداسي'))
+          ? 'احفظ الريل وشاركه مع فريقك قبل المباراة الجاية'
           : brand.promoCtaText,
-      showMaydanPlug: true,
+      showMaydanPlug: brand.showMaydanPlug ?? false,
       maydanPlugText:
         brand.maydanPlugText || 'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو',
     };

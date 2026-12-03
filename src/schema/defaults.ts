@@ -45,7 +45,7 @@ export const DEFAULT_BRAND: BrandConfig = {
   showTopProgressBar: true,
   shareBaitText: 'ابعته لصاحبك اللي ما بيدافع بس بيسجل ⚽😂',
   shareBaitPrompt: 'ابعته لصاحبك اللي ما بيدافع بس بيسجل ⚽😂',
-  showMaydanPlug: true,
+  showMaydanPlug: false,
   maydanPlugText: 'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو',
 };
 

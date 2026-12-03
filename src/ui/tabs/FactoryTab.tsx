@@ -319,6 +319,30 @@ export const FactoryTab: React.FC = () => {
           />
         </label>
 
+        <div className="flex flex-col gap-2 rounded-lg border border-[#242B27] bg-[#141916] p-2.5">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#E4EAE6]">
+            <span>إظهار جملة تطبيق ميدان في النهاية (Outro)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(project.brand.showMaydanPlug)}
+              onChange={(e) => updateBrand({ showMaydanPlug: e.target.checked })}
+              className="accent-[#C9F73A]"
+            />
+          </label>
+          {project.brand.showMaydanPlug && (
+            <input
+              type="text"
+              aria-label="نص جملة تطبيق ميدان في شاشة النهاية"
+              value={
+                project.brand.maydanPlugText ??
+                'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'
+              }
+              onChange={(e) => updateBrand({ maydanPlugText: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-[11px] text-[#F4F7F5]"
+            />
+          )}
+        </div>
+
         <label className="flex cursor-pointer items-center justify-between text-xs text-[#E4EAE6]">
           <span className="flex items-center gap-1.5">
             <Repeat className="h-3.5 w-3.5 text-[#C9F73A]" />

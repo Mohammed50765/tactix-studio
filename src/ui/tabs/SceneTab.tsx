@@ -23,6 +23,7 @@ export const SceneTab: React.FC = () => {
     selectedSceneId,
     setFormat,
     updateScene,
+    updateBrand,
     commitProject,
     attachFreezeImageToScene,
     pushToast,
@@ -200,6 +201,34 @@ export const SceneTab: React.FC = () => {
           className="mt-1.5 w-full rounded-lg border border-[#242B27] bg-[#141916] px-3 py-2 text-xs leading-relaxed text-[#F4F7F5] focus:border-[#C9F73A] focus:outline-none"
         />
       </div>
+
+      {/* Outro Controls */}
+      {scene.kind === 'outro' && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-[#242B27] bg-[#141916] p-3">
+          <div className="text-xs font-bold text-[#F4F7F5]">إعدادات شاشة النهاية (Outro)</div>
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#E4EAE6]">
+            <span>إظهار جملة «رتّب فريقك السداسي على ميدان»</span>
+            <input
+              type="checkbox"
+              checked={Boolean(project.brand.showMaydanPlug)}
+              onChange={(e) => updateBrand({ showMaydanPlug: e.target.checked })}
+              className="accent-[#C9F73A]"
+            />
+          </label>
+          {project.brand.showMaydanPlug && (
+            <input
+              type="text"
+              aria-label="نص جملة شاشة النهاية"
+              value={
+                project.brand.maydanPlugText ??
+                'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'
+              }
+              onChange={(e) => updateBrand({ maydanPlugText: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          )}
+        </div>
+      )}
 
       {/* Freeze-Frame Photo Upload Controls */}
       {(scene.kind === 'freeze_frame' || project.format === 'freeze_frame') && (

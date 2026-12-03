@@ -98,10 +98,14 @@ test('dual-theme specification for maydan-gold vs tactix-classic and brand defau
   assert.equal(maydanBrand.brandNameAr, 'ميدان');
   assert.equal(maydanBrand.brandNameEn, 'MAYDAN • 6v6');
   assert.equal(maydanBrand.igHandle, '@maydan.6v6');
-  assert.equal(
-    maydanBrand.promoCtaText,
-    'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'
+  assert.equal(maydanBrand.showMaydanPlug, false);
+  assert.equal(maydanBrand.promoCtaText, 'احفظ البوست وشاركه مع فريقك');
+
+  const maydanBrandWithPlug = applyDualThemeBrandDefaults(
+    { ...maydanBrand, showMaydanPlug: true },
+    'maydan-gold'
   );
+  assert.equal(maydanBrandWithPlug.showMaydanPlug, true);
 
   const classicBrand = applyDualThemeBrandDefaults(maydanBrand, 'tactix-classic');
   assert.equal(classicBrand.brandNameAr, 'خُطّة');
