@@ -1,4 +1,4 @@
-import { renderOfflineMasterMix } from '../audio/offlineMixer';
+import { renderOfflineMasterMixWithSync } from '../audio/offlineMixer';
 import { buildRenderCaches } from '../engine/caches';
 import { type RenderAssets, renderFrame } from '../engine/renderer';
 import { getTheme } from '../engine/themes';
@@ -132,22 +132,24 @@ export async function exportViaMediaRecorder(
   let audioCtx: AudioContext | null = null;
   let audioSource: AudioBufferSourceNode | null = null;
   let audioIncluded = false;
+  let exportedAudioDurationsMs: Record<string, number> | undefined;
 
   try {
     if (typeof OfflineAudioContext !== 'undefined' && typeof AudioContext !== 'undefined') {
       try {
-        const masterAudio = await renderOfflineMasterMix(project, {
+        const mixResult = await renderOfflineMasterMixWithSync(project, {
           sampleRate: 48000,
           enableBroadcastEq,
           enableSfx,
         });
+        exportedAudioDurationsMs = mixResult.sceneAudioDurationsMs;
         audioCtx = new AudioContext({ sampleRate: 48000 });
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => undefined);
         }
         const dest = audioCtx.createMediaStreamDestination();
         audioSource = audioCtx.createBufferSource();
-        audioSource.buffer = masterAudio;
+        audioSource.buffer = mixResult.buffer;
         audioSource.connect(dest);
         for (const track of dest.stream.getAudioTracks()) {
           combinedStream.addTrack(track);
@@ -156,6 +158,7 @@ export async function exportViaMediaRecorder(
       } catch {
         // Continue video-only MediaRecorder export if audio track init fails
         audioIncluded = false;
+        exportedAudioDurationsMs = undefined;
       }
     }
 
@@ -230,6 +233,11 @@ export async function exportViaMediaRecorder(
           showSafeZone: false,
           showProfileSquareCrop: false,
           selectedPlayerId: undefined,
+          captionSync: {
+            isExporting: true,
+            isPlaying: true,
+            exportedAudioDurationsMs,
+          },
         });
 
         const currentFrame = Math.min(totalFrames, Math.floor((clampedMs / 1000) * fps));

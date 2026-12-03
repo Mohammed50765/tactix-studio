@@ -6,6 +6,22 @@ export interface VoiceSyncOptions {
   loadAudioBuffer: (audioBlobId: string) => Promise<AudioBuffer | null>;
 }
 
+export interface ActiveAudioClockState {
+  sceneId: string;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  elapsedMs: number | null;
+  durationMs: number | null;
+}
+
+interface ActiveTrackTiming {
+  sceneId: string;
+  blobId: string;
+  ctxStartTimeSec: number;
+  startOffsetSec: number;
+  durationSec: number;
+}
+
 /**
  * Single-Source Voiceover Playback Controller.
  *
@@ -16,11 +32,15 @@ export interface VoiceSyncOptions {
  *    voiceover can never trigger twice in the same playback pass or across React 19 StrictMode double-effects.
  * 3. Exact offset seeking (`source.start(0, sceneElapsedSec)`) with automatic skip when
  *    `sceneElapsedSec >= audioBuffer.duration`.
+ * 4. Real-time AudioContext clock reporting (`getActiveAudioClock`) so kinetic captions stay
+ *    sample-tight with spoken audio and freeze immediately when speech ends or pauses.
  */
 export class VoicePlaybackController {
   private readonly activeVoiceSources = new Set<AudioBufferSourceNode>();
   private readonly decodedCache = new Map<string, AudioBuffer>();
   private lastTriggeredSceneId: string | null = null;
+  private loadingSceneId: string | null = null;
+  private activeTrack: ActiveTrackTiming | null = null;
   private playbackSessionId = 0;
   private disposed = false;
 
@@ -55,6 +75,7 @@ export class VoicePlaybackController {
       }
     }
     this.activeVoiceSources.clear();
+    this.activeTrack = null;
   }
 
   /**
@@ -62,6 +83,7 @@ export class VoicePlaybackController {
    */
   public stopAllVoiceovers(): void {
     this.playbackSessionId += 1;
+    this.loadingSceneId = null;
     this.stopActiveNodesOnly();
   }
 
@@ -81,6 +103,101 @@ export class VoicePlaybackController {
     this.disposed = true;
     this.resetPass();
     this.decodedCache.clear();
+  }
+
+  /**
+   * Pre-decodes all scene audio clips into memory on Play start so scene boundaries
+   * launch immediately at 0ms decode latency.
+   */
+  public preloadBuffers(
+    scenes: ReelScene[],
+    loadAudioBuffer: (audioBlobId: string) => Promise<AudioBuffer | null>
+  ): void {
+    if (this.disposed) return;
+    for (const scene of scenes) {
+      const blobId = scene.audioMeta?.audioBlobId;
+      if (!blobId || this.decodedCache.has(blobId)) continue;
+      void loadAudioBuffer(blobId)
+        .then((decoded) => {
+          if (decoded && !this.disposed) {
+            this.decodedCache.set(blobId, decoded);
+          }
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Reports the real AudioContext-clocked playback state for a given scene so kinetic captions
+   * move strictly in lockstep with live speech and freeze when paused, buffering, or silent.
+   */
+  public getActiveAudioClock(
+    scene: ReelScene,
+    audioCtx: BaseAudioContext | null
+  ): ActiveAudioClockState {
+    const blobId = scene.audioMeta?.audioBlobId;
+    const cachedBuf = blobId ? this.decodedCache.get(blobId) : undefined;
+    const knownDurationMs =
+      cachedBuf && Number.isFinite(cachedBuf.duration) && cachedBuf.duration > 0
+        ? Math.round(Math.min(cachedBuf.duration * 1000, scene.durationMs))
+        : scene.audioMeta?.durationMs ?? null;
+
+    if (this.loadingSceneId === scene.id) {
+      return {
+        sceneId: scene.id,
+        isPlaying: false,
+        isBuffering: true,
+        elapsedMs: null,
+        durationMs: knownDurationMs,
+      };
+    }
+
+    if (this.activeTrack && this.activeTrack.sceneId === scene.id && audioCtx) {
+      const ctxState = (audioCtx as { state?: AudioContextState }).state;
+      if (ctxState && ctxState !== 'running') {
+        return {
+          sceneId: scene.id,
+          isPlaying: false,
+          isBuffering: false,
+          elapsedMs: null,
+          durationMs: Math.round(this.activeTrack.durationSec * 1000),
+        };
+      }
+
+      const ctxNow =
+        typeof audioCtx.currentTime === 'number' && Number.isFinite(audioCtx.currentTime)
+          ? audioCtx.currentTime
+          : 0;
+      const elapsedSec =
+        this.activeTrack.startOffsetSec + Math.max(0, ctxNow - this.activeTrack.ctxStartTimeSec);
+      const durationMs = Math.round(this.activeTrack.durationSec * 1000);
+
+      if (elapsedSec >= this.activeTrack.durationSec) {
+        return {
+          sceneId: scene.id,
+          isPlaying: false,
+          isBuffering: false,
+          elapsedMs: null,
+          durationMs,
+        };
+      }
+
+      return {
+        sceneId: scene.id,
+        isPlaying: true,
+        isBuffering: false,
+        elapsedMs: elapsedSec * 1000,
+        durationMs,
+      };
+    }
+
+    return {
+      sceneId: scene.id,
+      isPlaying: false,
+      isBuffering: false,
+      elapsedMs: null,
+      durationMs: knownDurationMs,
+    };
   }
 
   /**
@@ -117,7 +234,10 @@ export class VoicePlaybackController {
       }
 
       const exactOffsetSec = Math.max(0, requestedOffsetSec + Math.max(0, elapsedSinceRequestSec));
-      if (exactOffsetSec >= buffer.duration) {
+      const sceneDurSec = scene.durationMs > 0 ? scene.durationMs / 1000 : buffer.duration;
+      const effectiveDurSec = Math.min(buffer.duration, sceneDurSec);
+
+      if (exactOffsetSec >= effectiveDurSec) {
         return false;
       }
 
@@ -135,9 +255,26 @@ export class VoicePlaybackController {
         source.connect(audioCtx.destination);
       }
 
+      const ctxNow =
+        typeof audioCtx.currentTime === 'number' && Number.isFinite(audioCtx.currentTime)
+          ? audioCtx.currentTime
+          : 0;
+
+      const trackTiming: ActiveTrackTiming = {
+        sceneId: scene.id,
+        blobId,
+        ctxStartTimeSec: ctxNow,
+        startOffsetSec: exactOffsetSec,
+        durationSec: effectiveDurSec,
+      };
+      this.activeTrack = trackTiming;
+
       this.activeVoiceSources.add(source);
       source.onended = () => {
         this.activeVoiceSources.delete(source);
+        if (this.activeTrack === trackTiming) {
+          this.activeTrack = null;
+        }
         try {
           source.disconnect();
         } catch {
@@ -145,7 +282,12 @@ export class VoicePlaybackController {
         }
       };
 
-      source.start(0, exactOffsetSec);
+      const remainingAllowedSec = Math.max(0.01, effectiveDurSec - exactOffsetSec);
+      if (buffer.duration > sceneDurSec + 0.02) {
+        source.start(0, exactOffsetSec, remainingAllowedSec);
+      } else {
+        source.start(0, exactOffsetSec);
+      }
       return true;
     };
 
@@ -154,9 +296,13 @@ export class VoicePlaybackController {
       return Promise.resolve(startFromBuffer(cached, 0));
     }
 
+    this.loadingSceneId = scene.id;
     return options
       .loadAudioBuffer(blobId)
       .then((decoded) => {
+        if (this.loadingSceneId === scene.id) {
+          this.loadingSceneId = null;
+        }
         if (!decoded || this.disposed || mySessionId !== this.playbackSessionId) {
           return false;
         }
@@ -165,6 +311,11 @@ export class VoicePlaybackController {
         const decodeLagSec = Math.max(0, (nowMs - requestWallMs) / 1000);
         return startFromBuffer(decoded, decodeLagSec);
       })
-      .catch(() => false);
+      .catch(() => {
+        if (this.loadingSceneId === scene.id) {
+          this.loadingSceneId = null;
+        }
+        return false;
+      });
   }
 }

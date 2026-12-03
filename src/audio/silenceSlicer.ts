@@ -256,6 +256,26 @@ export function computeProportionalCutSamples(
   return cuts;
 }
 
+export interface TrimSilenceOptions {
+  /** Fixed RMS threshold override (0..1). Defaults to adaptive threshold based on peak RMS. */
+  rmsThreshold?: number;
+  /** RMS analysis window in ms (default 10ms for crisp speech onset detection). */
+  windowMs?: number;
+  /** Tiny pre-roll cushion before speech onset in ms so consonants are never clipped (default 15ms). */
+  leadingPadMs?: number;
+  /** Tiny post-roll cushion after speech end in ms so final syllables decay naturally (default 25ms). */
+  trailingPadMs?: number;
+  /** Edge micro-fade in ms on trimmed boundaries to avoid clicks (default 8ms). */
+  edgeFadeMs?: number;
+}
+
+export interface TrimSilenceResult {
+  buffer: AudioBuffer;
+  trimmedLeadingMs: number;
+  trimmedTrailingMs: number;
+  wasSilent: boolean;
+}
+
 function applyEdgeFade(channelData: Float32Array, sampleRate: number, fadeMs: number): void {
   const fadeSamples = Math.min(
     Math.floor(channelData.length / 4),
@@ -270,8 +290,112 @@ function applyEdgeFade(channelData: Float32Array, sampleRate: number, fadeMs: nu
 }
 
 /**
+ * Automatically trims excess leading and trailing silence from an AudioBuffer
+ * using windowed multi-channel RMS detection so spoken audio starts immediately at 0.000s.
+ * Preserves a tiny 15ms/25ms safety cushion with 8ms edge micro-fades to avoid consonant clipping.
+ */
+export function trimAudioBufferSilence(
+  buffer: AudioBuffer,
+  options?: TrimSilenceOptions
+): TrimSilenceResult {
+  const sampleRate = Math.max(8000, buffer.sampleRate || 24000);
+  const length = buffer.length;
+  const numChannels = Math.max(1, buffer.numberOfChannels);
+
+  if (length <= 1) {
+    return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: true };
+  }
+
+  const windowMs = options?.windowMs ?? 10;
+  const windowSamples = Math.max(1, Math.round((sampleRate * windowMs) / 1000));
+  const numWindows = Math.max(1, Math.ceil(length / windowSamples));
+  const maxRmsPerWin = new Float32Array(numWindows);
+  let peakRms = 0;
+
+  for (let ch = 0; ch < numChannels; ch++) {
+    const samples = buffer.getChannelData(ch);
+    for (let w = 0; w < numWindows; w++) {
+      const start = w * windowSamples;
+      const end = Math.min(length, start + windowSamples);
+      const count = Math.max(1, end - start);
+      let sumSq = 0;
+      for (let i = start; i < end; i++) {
+        const v = samples[i]!;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / count);
+      if (rms > maxRmsPerWin[w]!) {
+        maxRmsPerWin[w] = rms;
+      }
+      if (rms > peakRms) {
+        peakRms = rms;
+      }
+    }
+  }
+
+  // If the entire clip is effectively digital silence, return intact without collapsing to 0 samples
+  if (peakRms <= 0.0005) {
+    return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: true };
+  }
+
+  const threshold =
+    typeof options?.rmsThreshold === 'number'
+      ? options.rmsThreshold
+      : Math.max(0.005, Math.min(0.03, peakRms * 0.08));
+
+  let firstActiveWin = -1;
+  let lastActiveWin = -1;
+  for (let w = 0; w < numWindows; w++) {
+    if (maxRmsPerWin[w]! > threshold) {
+      if (firstActiveWin === -1) firstActiveWin = w;
+      lastActiveWin = w;
+    }
+  }
+
+  if (firstActiveWin === -1 || lastActiveWin === -1) {
+    return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: true };
+  }
+
+  const leadingPadSamples = Math.max(0, Math.round((sampleRate * (options?.leadingPadMs ?? 15)) / 1000));
+  const trailingPadSamples = Math.max(0, Math.round((sampleRate * (options?.trailingPadMs ?? 25)) / 1000));
+
+  const trimStart = Math.max(0, firstActiveWin * windowSamples - leadingPadSamples);
+  const trimEnd = Math.min(length, (lastActiveWin + 1) * windowSamples + trailingPadSamples);
+
+  if (trimEnd <= trimStart) {
+    return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: true };
+  }
+
+  const trimmedLeadingMs = Math.round((trimStart / sampleRate) * 1000);
+  const trimmedTrailingMs = Math.round(((length - trimEnd) / sampleRate) * 1000);
+
+  // Skip copying if there was essentially no silence trimmed
+  if (trimStart === 0 && trimEnd === length) {
+    return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: false };
+  }
+
+  const fadeMs = options?.edgeFadeMs ?? 8;
+  const trimmedChannels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    const full = buffer.getChannelData(ch);
+    const sub = new Float32Array(trimEnd - trimStart);
+    sub.set(full.subarray(trimStart, trimEnd));
+    applyEdgeFade(sub, sampleRate, fadeMs);
+    trimmedChannels.push(sub);
+  }
+
+  return {
+    buffer: createAudioBufferFromChannels(trimmedChannels, sampleRate),
+    trimmedLeadingMs,
+    trimmedTrailingMs,
+    wasSilent: false,
+  };
+}
+
+/**
  * Slices a single master AudioBuffer into N per-scene AudioBuffers using RMS silence valley
- * detection with automatic proportional character-length fallback.
+ * detection with automatic proportional character-length fallback, and automatically trims
+ * leading and trailing silence from every resulting scene slice.
  */
 export function sliceAudioBufferWithDiagnostics(
   buffer: AudioBuffer,
@@ -286,14 +410,25 @@ export function sliceAudioBufferWithDiagnostics(
     };
   }
   if (count === 1) {
+    const trimmed = trimAudioBufferSilence(buffer, {
+      rmsThreshold: options?.rmsThreshold,
+      edgeFadeMs: Math.min(10, options?.edgeFadeMs ?? 8),
+    });
     return {
-      slices: [buffer],
+      slices: [trimmed.buffer],
       diagnostics: { usedFallback: false, detectedValleysCount: 0, cutSamples: [] },
     };
   }
 
-  const primaryChannel = buffer.getChannelData(0);
-  const sampleRate = buffer.sampleRate;
+  // Trim outer leading/trailing silence first so outer dead air is never miscounted as an interior scene valley
+  const preTrimmed = trimAudioBufferSilence(buffer, {
+    rmsThreshold: options?.rmsThreshold,
+    edgeFadeMs: Math.min(10, options?.edgeFadeMs ?? 8),
+  });
+  const workBuffer = preTrimmed.buffer;
+
+  const primaryChannel = workBuffer.getChannelData(0);
+  const sampleRate = workBuffer.sampleRate;
   const neededCuts = count - 1;
   const valleys = detectSilenceValleys(primaryChannel, sampleRate, options);
 
@@ -312,24 +447,30 @@ export function sliceAudioBufferWithDiagnostics(
     );
   }
 
-  const boundaries = [0, ...cutSamples, buffer.length];
-  const fadeMs = options?.edgeFadeMs ?? 15;
+  const boundaries = [0, ...cutSamples, workBuffer.length];
+  const fadeMs = options?.edgeFadeMs ?? 10;
   const slices: AudioBuffer[] = [];
 
   for (let i = 0; i < count; i++) {
-    const start = Math.max(0, Math.min(buffer.length - 1, boundaries[i]!));
-    const end = Math.max(start + 1, Math.min(buffer.length, boundaries[i + 1]!));
+    const start = Math.max(0, Math.min(workBuffer.length - 1, boundaries[i]!));
+    const end = Math.max(start + 1, Math.min(workBuffer.length, boundaries[i + 1]!));
     const sliceChannels: Float32Array[] = [];
 
-    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-      const fullCh = buffer.getChannelData(ch);
+    for (let ch = 0; ch < workBuffer.numberOfChannels; ch++) {
+      const fullCh = workBuffer.getChannelData(ch);
       const sub = new Float32Array(end - start);
       sub.set(fullCh.subarray(start, end));
       applyEdgeFade(sub, sampleRate, fadeMs);
       sliceChannels.push(sub);
     }
 
-    slices.push(createAudioBufferFromChannels(sliceChannels, sampleRate));
+    const rawSlice = createAudioBufferFromChannels(sliceChannels, sampleRate);
+    // Automatically strip leading & trailing dead air from every sliced scene clip
+    const trimmedSlice = trimAudioBufferSilence(rawSlice, {
+      rmsThreshold: options?.rmsThreshold,
+      edgeFadeMs: Math.min(10, fadeMs),
+    });
+    slices.push(trimmedSlice.buffer);
   }
 
   return {
@@ -507,4 +648,24 @@ export async function decodeAudioBlobToBuffer(
   }
 
   return createAudioBufferFromChannels([channel], sampleRate);
+}
+
+/**
+ * Decodes an audio Blob, trims leading & trailing silence automatically, and returns a
+ * tight WAV Blob (or the original Blob unchanged if no significant silence was present).
+ */
+export async function trimAudioBlobSilence(
+  blob: Blob,
+  options?: TrimSilenceOptions
+): Promise<Blob> {
+  try {
+    const decoded = await decodeAudioBlobToBuffer(blob, 1);
+    const trimmed = trimAudioBufferSilence(decoded, options);
+    if (!trimmed.wasSilent && (trimmed.trimmedLeadingMs > 0 || trimmed.trimmedTrailingMs > 0)) {
+      return audioBufferToWavBlob(trimmed.buffer);
+    }
+    return blob;
+  } catch {
+    return blob;
+  }
 }

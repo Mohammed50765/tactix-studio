@@ -532,4 +532,65 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     expect(startedCalls.length).toBe(2);
     expect(controller.activeCount).toBe(0);
   });
+
+  it('trims leading/trailing silence, binds kinetic captions strictly to audioDuration, and aligns export scene timestamps', async () => {
+    const { createAudioBufferFromChannels, trimAudioBufferSilence } = await import('../audio/silenceSlicer');
+    const { resolveCaptionSyncState } = await import('../engine/vfx/kineticCaptions');
+    const { buildSceneAudioTimeline } = await import('../audio/offlineMixer');
+    const { resolveSceneAtTime } = await import('../engine/renderer');
+
+    // 1. Trim silence removes leading & trailing dead air
+    const sr = 24000;
+    const ch = new Float32Array(sr * 2); // 0.5s silence + 1.0s speech + 0.5s silence
+    for (let i = 0; i < sr; i++) {
+      ch[Math.round(sr * 0.5) + i] = Math.sin((2 * Math.PI * 220 * i) / sr) * 0.35;
+    }
+    const trimmed = trimAudioBufferSilence(createAudioBufferFromChannels([ch], sr));
+    expect(trimmed.wasSilent).toBe(false);
+    expect(trimmed.trimmedLeadingMs).toBeGreaterThanOrEqual(450);
+    expect(trimmed.trimmedTrailingMs).toBeGreaterThanOrEqual(450);
+    expect(trimmed.buffer.duration).toBeGreaterThan(0.95);
+    expect(trimmed.buffer.duration).toBeLessThan(1.12);
+
+    // 2. Kinetic captions follow audioDurationMs and freeze during silence/pause/no-audio
+    const speaking = resolveCaptionSyncState({
+      localTimeMs: 1000,
+      sceneDurationMs: 3000,
+      audioDurationMs: 2000,
+      isExporting: true,
+      isPlaying: true,
+    });
+    expect(speaking.progress).toBeCloseTo(0.5, 4);
+    expect(speaking.isSpeaking).toBe(true);
+
+    const silentTail = resolveCaptionSyncState({
+      localTimeMs: 2400,
+      sceneDurationMs: 3000,
+      audioDurationMs: 2000,
+      isExporting: true,
+      isPlaying: true,
+    });
+    expect(silentTail.mode).toBe('silent_tail');
+    expect(silentTail.isSpeaking).toBe(false);
+    expect(silentTail.progress).toBe(1);
+
+    const noAudio = resolveCaptionSyncState({
+      localTimeMs: 1500,
+      sceneDurationMs: 3000,
+      audioDurationMs: undefined,
+      isPlaying: true,
+    });
+    expect(noAudio.mode).toBe('no_audio');
+    expect(noAudio.isSpeaking).toBe(false);
+    expect(noAudio.progress).toBe(0);
+
+    // 3. Offline mixer scene start timestamps match resolveSceneAtTime with 0ms offset
+    const project = getDefaultTemplate();
+    const timeline = buildSceneAudioTimeline(project);
+    for (const slot of timeline.slots) {
+      const resolved = resolveSceneAtTime(project, slot.startMs);
+      expect(resolved.scene.id).toBe(slot.sceneId);
+      expect(resolved.sceneStartMs).toBe(slot.startMs);
+    }
+  });
 });

@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { buildProjectSfxSchedule, triggerSfx } from '../audio/sfxSynth';
+import { trimAudioBufferSilence } from '../audio/silenceSlicer';
 import { decodeAudioBlob } from '../audio/syncEngine';
 import { VoicePlaybackController } from '../audio/voicePlaybackController';
 import type { RenderCaches } from '../engine/caches';
@@ -75,6 +76,7 @@ export const StageCanvas: React.FC = () => {
   const lastInternalTimeRef = useRef<number>(currentTimeMs);
   const selectedSceneIdRef = useRef<string>(selectedSceneId);
   const voiceControllerRef = useRef<VoicePlaybackController | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const sfxResetSeekRef = useRef<((timeMs: number) => void) | null>(null);
   const dragStateRef = useRef<{
     playerId: string;
@@ -138,7 +140,7 @@ export const StageCanvas: React.FC = () => {
 
   // Draw deterministic frame onto adaptive DPR-capped preview canvas
   const paintAt = useCallback(
-    (timeMs: number) => {
+    (timeMs: number, playingOverride?: boolean) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -156,20 +158,34 @@ export const StageCanvas: React.FC = () => {
       const scaleY = targetH / CANVAS_HEIGHT;
       ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
+      const activePlaying = playingOverride ?? isPlaying;
+      const resolved = resolveSceneAtTime(project, timeMs);
+      const audioClock =
+        activePlaying && voiceControllerRef.current
+          ? voiceControllerRef.current.getActiveAudioClock(resolved.scene, audioCtxRef.current)
+          : null;
+
       const theme = getTheme(project.themeId);
       cachesRef.current = renderFrame(ctx, timeMs, project, theme, cachesRef.current, {
         freezeImages,
         showSafeZone,
         selectedPlayerId,
+        captionSync: {
+          isPlaying: activePlaying,
+          isExporting: false,
+          liveAudioElapsedMs: audioClock?.elapsedMs ?? null,
+          liveAudioDurationMs: audioClock?.durationMs ?? null,
+          isAudioBuffering: audioClock?.isBuffering ?? false,
+        },
       });
     },
-    [project, freezeImages, showSafeZone, selectedPlayerId]
+    [project, freezeImages, showSafeZone, selectedPlayerId, isPlaying]
   );
 
   // Re-paint whenever project/time/theme/fullscreen/fonts change while paused
   useEffect(() => {
-    paintAt(currentTimeMs);
-  }, [paintAt, currentTimeMs, fontsLoaded, isFullscreen]);
+    paintAt(currentTimeMs, isPlaying);
+  }, [paintAt, currentTimeMs, fontsLoaded, isFullscreen, isPlaying]);
 
   // Live 60fps playback + Web Audio SFX + Single-Source Mastered Voiceover controller
   useEffect(() => {
@@ -205,18 +221,31 @@ export const StageCanvas: React.FC = () => {
     if (AudioCtxCtor) {
       try {
         audioCtx = new AudioCtxCtor();
+        audioCtxRef.current = audioCtx;
         if (audioCtx.state === 'suspended') {
           void audioCtx.resume();
         }
       } catch {
         audioCtx = null;
+        audioCtxRef.current = null;
       }
     }
+
+    const ttsBlobIds = new Set(
+      project.scenes
+        .filter((s) => s.audioMeta?.source === 'tts' && s.audioMeta.audioBlobId)
+        .map((s) => s.audioMeta!.audioBlobId)
+    );
 
     const loadAudioBuffer = async (audioBlobId: string): Promise<AudioBuffer | null> => {
       const blob = await getAudioBlob(audioBlobId).catch(() => null);
       if (!blob || cancelled) return null;
-      return decodeAudioBlob(blob).catch(() => null);
+      const decoded = await decodeAudioBlob(blob).catch(() => null);
+      if (!decoded || cancelled) return null;
+      if (ttsBlobIds.has(audioBlobId)) {
+        return trimAudioBufferSilence(decoded).buffer;
+      }
+      return decoded;
     };
 
     const triggerVoiceForPlayhead = (timeMs: number): void => {
@@ -228,6 +257,9 @@ export const StageCanvas: React.FC = () => {
         loadAudioBuffer,
       });
     };
+
+    // Pre-decode all scene clips so scene transitions fire at exact 0ms decode lag
+    voiceController.preloadBuffers(project.scenes, loadAudioBuffer);
 
     // Immediately align voiceover at exact current playhead offset on Play start
     voiceController.resetPass();
@@ -249,7 +281,7 @@ export const StageCanvas: React.FC = () => {
           voiceController.stopAllVoiceovers();
           playheadRef.current = totalDurationMs;
           lastInternalTimeRef.current = totalDurationMs;
-          paintAt(totalDurationMs);
+          paintAt(totalDurationMs, false);
           setCurrentTimeMs(totalDurationMs);
           setIsPlaying(false);
           return;
@@ -274,7 +306,7 @@ export const StageCanvas: React.FC = () => {
       }
 
       playheadRef.current = nextTime;
-      paintAt(nextTime);
+      paintAt(nextTime, true);
 
       // Update React playhead ~20Hz to keep DOM scrubber crisp without 60Hz React churn
       if (Math.floor(nextTime / 50) !== Math.floor((nextTime - dt) / 50)) {
@@ -301,6 +333,9 @@ export const StageCanvas: React.FC = () => {
         voiceControllerRef.current = null;
       }
       sfxResetSeekRef.current = null;
+      if (audioCtxRef.current === audioCtx) {
+        audioCtxRef.current = null;
+      }
       if (audioCtx) {
         void audioCtx.close().catch(() => undefined);
       }

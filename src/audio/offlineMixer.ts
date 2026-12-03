@@ -1,6 +1,7 @@
 import { type ReelProject, getTotalDurationMs } from '../schema/projectSchema';
 import { getAudioBlob } from '../store/db';
 import { buildProjectSfxSchedule, dbToLinear, triggerSfx } from './sfxSynth';
+import { trimAudioBufferSilence } from './silenceSlicer';
 import { decodeAudioBlob } from './syncEngine';
 import { createBroadcastMasteringChain, normalizeChannelsToDbfs } from './voiceMastering';
 
@@ -8,60 +9,136 @@ export interface OfflineMixOptions {
   sampleRate?: number;
   enableBroadcastEq?: boolean;
   enableSfx?: boolean;
+  /** Automatically trim leading/trailing silence on TTS clips during offline mix (default true). */
+  trimTtsSilence?: boolean;
+}
+
+export interface SceneAudioTimelineSlot {
+  sceneIndex: number;
+  sceneId: string;
+  startMs: number;
+  durationMs: number;
+  startSec: number;
+  durationSec: number;
+  audioBlobId?: string;
+  audioSource?: 'tts' | 'mic' | 'import';
+  declaredAudioDurationMs?: number;
+}
+
+export interface SceneAudioTimeline {
+  slots: SceneAudioTimelineSlot[];
+  totalDurationMs: number;
+}
+
+export interface OfflineMixWithSyncResult {
+  buffer: AudioBuffer;
+  /** Exact trimmed & clamped spoken audio duration (ms) mixed for each sceneId. */
+  sceneAudioDurationsMs: Record<string, number>;
+  /** Exact scene start timestamp (ms) aligned to video frames for each sceneId. */
+  sceneStartTimesMs: Record<string, number>;
+  totalDurationMs: number;
 }
 
 /**
- * Renders the complete stereo master audio track offline via OfflineAudioContext:
- * Mastered Voiceover + Frame-Accurate Procedural SFX + Auto-Ducking (-16dB) Background Music.
+ * Pure deterministic builder for per-scene audio start timestamps.
+ * Uses integer-millisecond accumulation identical to `resolveSceneAtTime(project, timeMs)`
+ * so every scene's audio starts on the exact timestamp of its first video frame with zero drift.
  */
-export async function renderOfflineMasterMix(
+export function buildSceneAudioTimeline(project: ReelProject): SceneAudioTimeline {
+  const slots: SceneAudioTimelineSlot[] = [];
+  let cursorMs = 0;
+
+  for (let i = 0; i < project.scenes.length; i++) {
+    const scene = project.scenes[i]!;
+    const durationMs = Math.max(0, Math.round(scene.durationMs));
+    slots.push({
+      sceneIndex: i,
+      sceneId: scene.id,
+      startMs: cursorMs,
+      durationMs,
+      startSec: cursorMs / 1000,
+      durationSec: durationMs / 1000,
+      audioBlobId: scene.audioMeta?.audioBlobId,
+      audioSource: scene.audioMeta?.source,
+      declaredAudioDurationMs: scene.audioMeta?.durationMs,
+    });
+    cursorMs += durationMs;
+  }
+
+  return {
+    slots,
+    totalDurationMs: Math.max(1500, getTotalDurationMs(project)),
+  };
+}
+
+/**
+ * Renders the complete stereo master audio track offline via OfflineAudioContext
+ * AND returns exact per-scene trimmed durations & frame-aligned start timestamps
+ * so exported MP4 captions and audio stay locked down to the exact sample.
+ */
+export async function renderOfflineMasterMixWithSync(
   project: ReelProject,
   options: OfflineMixOptions = {}
-): Promise<AudioBuffer> {
+): Promise<OfflineMixWithSyncResult> {
   const sampleRate = options.sampleRate ?? 48000;
   const enableBroadcastEq = options.enableBroadcastEq ?? true;
   const enableSfx = options.enableSfx ?? true;
+  const trimTtsSilence = options.trimTtsSilence ?? true;
 
-  const totalDurationSec = Math.max(1, getTotalDurationMs(project) / 1000);
+  const timeline = buildSceneAudioTimeline(project);
+  const totalDurationMs = timeline.totalDurationMs;
+  const totalDurationSec = totalDurationMs / 1000;
   const totalSamples = Math.ceil(totalDurationSec * sampleRate);
 
   const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
 
-  // Decode scene voiceovers and track voice activity intervals for music auto-ducking
+  // Decode scene voiceovers and schedule each at its exact sample-aligned scene start timestamp
   const voiceIntervals: Array<{ startSec: number; endSec: number }> = [];
-  let cursorSec = 0;
+  const sceneAudioDurationsMs: Record<string, number> = {};
+  const sceneStartTimesMs: Record<string, number> = {};
 
-  for (const scene of project.scenes) {
-    const sceneStartSec = cursorSec;
-    const sceneDurSec = scene.durationMs / 1000;
+  for (const slot of timeline.slots) {
+    // Snap start time to exact PCM sample matching video frame timestamp `slot.startMs`
+    const exactStartSample = Math.round((slot.startMs / 1000) * sampleRate);
+    const sceneStartSec = exactStartSample / sampleRate;
+    sceneStartTimesMs[slot.sceneId] = slot.startMs;
 
-    if (scene.audioMeta?.audioBlobId) {
-      const blob = await getAudioBlob(scene.audioMeta.audioBlobId);
+    if (slot.audioBlobId && slot.durationSec > 0) {
+      const blob = await getAudioBlob(slot.audioBlobId);
       if (blob) {
         try {
           const decoded = await decodeAudioBlob(blob);
-          const src = offline.createBufferSource();
-          src.buffer = decoded;
+          const finalBuffer =
+            trimTtsSilence && slot.audioSource === 'tts'
+              ? trimAudioBufferSilence(decoded).buffer
+              : decoded;
 
-          if (enableBroadcastEq) {
-            const chain = createBroadcastMasteringChain(offline);
-            src.connect(chain.input);
-            chain.output.connect(offline.destination);
-          } else {
-            src.connect(offline.destination);
+          // Clamp playback strictly to scene duration so speech never bleeds into the next scene
+          const playableDurationSec = Math.min(finalBuffer.duration, slot.durationSec);
+          if (playableDurationSec > 0.005) {
+            const src = offline.createBufferSource();
+            src.buffer = finalBuffer;
+
+            if (enableBroadcastEq) {
+              const chain = createBroadcastMasteringChain(offline);
+              src.connect(chain.input);
+              chain.output.connect(offline.destination);
+            } else {
+              src.connect(offline.destination);
+            }
+
+            src.start(sceneStartSec, 0, playableDurationSec);
+            sceneAudioDurationsMs[slot.sceneId] = Math.round(playableDurationSec * 1000);
+            voiceIntervals.push({
+              startSec: sceneStartSec,
+              endSec: Math.min(totalDurationSec, sceneStartSec + playableDurationSec),
+            });
           }
-
-          src.start(sceneStartSec);
-          voiceIntervals.push({
-            startSec: sceneStartSec,
-            endSec: Math.min(totalDurationSec, sceneStartSec + decoded.duration),
-          });
         } catch {
           // Skip corrupt audio blob rather than crashing entire mix
         }
       }
     }
-    cursorSec += sceneDurSec;
   }
 
   // Schedule procedural Web Audio SFX
@@ -124,5 +201,22 @@ export async function renderOfflineMasterMix(
 
   const master = await offline.startRendering();
   normalizeChannelsToDbfs([master.getChannelData(0), master.getChannelData(1)], -1);
-  return master;
+  return {
+    buffer: master,
+    sceneAudioDurationsMs,
+    sceneStartTimesMs,
+    totalDurationMs,
+  };
+}
+
+/**
+ * Renders the complete stereo master audio track offline via OfflineAudioContext:
+ * Mastered Voiceover + Frame-Accurate Procedural SFX + Auto-Ducking (-16dB) Background Music.
+ */
+export async function renderOfflineMasterMix(
+  project: ReelProject,
+  options: OfflineMixOptions = {}
+): Promise<AudioBuffer> {
+  const result = await renderOfflineMasterMixWithSync(project, options);
+  return result.buffer;
 }

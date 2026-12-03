@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { audioBufferToWavBlob, trimAudioBufferSilence } from '../audio/silenceSlicer';
 import { decodeAudioBlob, extractWaveformPeaks, lockSceneToAudio, moveEventCueRatio } from '../audio/syncEngine';
 import { type TtsConfig, loadTtsConfig, saveTtsConfig } from '../audio/ttsEngine';
 import {
@@ -540,13 +541,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       explicitBlobId?: string
     ) => {
       const audioBlobId = explicitBlobId ?? `aud_${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await putAudioBlob(audioBlobId, blob);
       const decoded = await decodeAudioBlob(blob);
-      const peaks = extractWaveformPeaks(decoded, 32);
+      let finalBuffer = decoded;
+      let finalBlob = blob;
+
+      if (source === 'tts') {
+        const trimmed = trimAudioBufferSilence(decoded);
+        if (!trimmed.wasSilent && (trimmed.trimmedLeadingMs > 0 || trimmed.trimmedTrailingMs > 0)) {
+          finalBuffer = trimmed.buffer;
+          finalBlob = audioBufferToWavBlob(trimmed.buffer);
+        }
+      }
+
+      await putAudioBlob(audioBlobId, finalBlob);
+      const peaks = extractWaveformPeaks(finalBuffer, 32);
       setWaveforms((prev) => ({ ...prev, [sceneId]: peaks }));
 
       updateScene(sceneId, (scene) =>
-        lockSceneToAudio(scene, decoded.duration, {
+        lockSceneToAudio(scene, finalBuffer.duration, {
           audioBlobId,
           source,
           textHash,

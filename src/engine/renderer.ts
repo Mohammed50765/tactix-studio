@@ -34,7 +34,7 @@ import type { BrandTheme } from './themes';
 import { drawElasticTethers } from './vfx/elasticTether';
 import { drawFogOfWar } from './vfx/fogOfWar';
 import { drawGhostTrails } from './vfx/ghostTrail';
-import { drawKineticCaptions } from './vfx/kineticCaptions';
+import { drawKineticCaptions, resolveCaptionSyncState } from './vfx/kineticCaptions';
 import { drawLaserLanes } from './vfx/laserLanes';
 import { drawOpenSpaceZones } from './vfx/openSpaceZone';
 import { drawMorphedPitchOverlay } from './vfx/pitchMorph';
@@ -50,11 +50,22 @@ import { drawThreatMeterHud } from './vfx/threatMeter';
 
 export type AnyCanvasContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
+export interface CaptionRenderSync {
+  isPlaying?: boolean;
+  isExporting?: boolean;
+  liveAudioElapsedMs?: number | null;
+  liveAudioDurationMs?: number | null;
+  isAudioBuffering?: boolean;
+  /** Exact trimmed audio duration (ms) per sceneId, injected during offline MP4/MediaRecorder export. */
+  exportedAudioDurationsMs?: Record<string, number>;
+}
+
 export interface RenderAssets {
   freezeImages?: Record<string, HTMLImageElement | ImageBitmap>;
   showSafeZone?: boolean;
   showProfileSquareCrop?: boolean;
   selectedPlayerId?: string;
+  captionSync?: CaptionRenderSync;
 }
 
 export interface ResolvedSceneAtTime {
@@ -507,14 +518,32 @@ export function renderFrame(
     drawThreatMeterHud(ctx, scene.vfx?.threatMeter, rawSceneProgress, theme);
   }
 
-  // 11. Built-In Auto Kinetic Arabic Captions (y ≈ 72%, word-by-word sync)
+  // 11. Built-In Auto Kinetic Arabic Captions (y ≈ 72%, strictly locked to actual audioDuration & live playback)
   const showCaptions =
     project.enableKineticCaptions !== false &&
     scene.enableKineticCaptions !== false &&
     scene.kind !== 'outro' &&
     Boolean(scene.narrationText?.trim());
   if (showCaptions) {
-    drawKineticCaptions(ctx, scene.narrationText, rawSceneProgress, theme, 0.72);
+    const syncCfg = assets.captionSync;
+    const effectiveAudioDurationMs =
+      syncCfg?.exportedAudioDurationsMs?.[scene.id] ??
+      syncCfg?.liveAudioDurationMs ??
+      scene.audioMeta?.durationMs;
+    const captionState = resolveCaptionSyncState({
+      localTimeMs,
+      sceneDurationMs: scene.durationMs,
+      audioDurationMs: effectiveAudioDurationMs,
+      isPlaying: syncCfg?.isPlaying,
+      isExporting: syncCfg?.isExporting,
+      liveAudioElapsedMs: syncCfg?.liveAudioElapsedMs,
+      isAudioBuffering: syncCfg?.isAudioBuffering,
+    });
+    drawKineticCaptions(ctx, scene.narrationText, captionState.progress, theme, 0.72, {
+      isSpeaking: captionState.isSpeaking,
+      isFrozen: captionState.isFrozen,
+      mode: captionState.mode,
+    });
   }
 
   // 12. Scene Header / Outro / Watermark

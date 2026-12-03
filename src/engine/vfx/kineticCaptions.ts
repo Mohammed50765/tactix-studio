@@ -103,18 +103,161 @@ export function groupWordsIntoKineticChunks(
   return chunks;
 }
 
+export interface CaptionSyncContext {
+  /** Scene local elapsed time from timeline/export clock in ms. */
+  localTimeMs: number;
+  /** Total scene duration in ms (including any trailing paddingMs). */
+  sceneDurationMs: number;
+  /** Actual generated/trimmed audio duration in ms (undefined or <=0 if scene has no audio). */
+  audioDurationMs?: number | null;
+  /** True while preview playback or export is actively running. */
+  isPlaying?: boolean;
+  /** True during deterministic offline MP4 / MediaRecorder export. */
+  isExporting?: boolean;
+  /**
+   * Real-time elapsed audio playback position (ms) from AudioContext.currentTime.
+   * `null` means voiceover is paused, finished/silent, stopped, or unavailable.
+   */
+  liveAudioElapsedMs?: number | null;
+  /** True while live audio is decoding/buffering prior to starting playback. */
+  isAudioBuffering?: boolean;
+}
+
+export type CaptionSyncMode = 'speaking' | 'paused' | 'silent_tail' | 'no_audio' | 'buffering';
+
+export interface CaptionPlaybackResolution {
+  progress: number;
+  isSpeaking: boolean;
+  isFrozen: boolean;
+  mode: CaptionSyncMode;
+}
+
+/**
+ * Pure deterministic kinetic-caption synchronizer:
+ * 1. Maps word-by-word progress strictly across the actual generated audio duration (`audioDurationMs`),
+ *    NOT across the padded `sceneDurationMs`.
+ * 2. Freezes captions immediately when playback is paused, when the playhead enters the silent tail
+ *    after `audioDurationMs`, when audio is buffering/stopped, or when the scene has no audio.
+ * 3. In live preview, locks caption progress directly to the real Web Audio playback clock (`liveAudioElapsedMs`).
+ */
+export function resolveCaptionSyncState(ctx: CaptionSyncContext): CaptionPlaybackResolution {
+  const audioDur =
+    typeof ctx.audioDurationMs === 'number' && Number.isFinite(ctx.audioDurationMs) && ctx.audioDurationMs > 0
+      ? ctx.audioDurationMs
+      : 0;
+  const localMs = Math.max(0, Number.isFinite(ctx.localTimeMs) ? ctx.localTimeMs : 0);
+
+  // No generated/attached audio -> never animate words forward across silence
+  if (audioDur <= 0) {
+    return {
+      progress: 0,
+      isSpeaking: false,
+      isFrozen: true,
+      mode: 'no_audio',
+    };
+  }
+
+  // Deterministic offline export (WebCodecs MP4 or MediaRecorder)
+  if (ctx.isExporting) {
+    if (localMs > audioDur) {
+      return {
+        progress: 1,
+        isSpeaking: false,
+        isFrozen: true,
+        mode: 'silent_tail',
+      };
+    }
+    return {
+      progress: clamp01(localMs / audioDur),
+      isSpeaking: true,
+      isFrozen: false,
+      mode: 'speaking',
+    };
+  }
+
+  // Live preview: actively playing
+  if (ctx.isPlaying) {
+    if (ctx.isAudioBuffering) {
+      return {
+        progress: clamp01(localMs / audioDur),
+        isSpeaking: false,
+        isFrozen: true,
+        mode: 'buffering',
+      };
+    }
+
+    if (typeof ctx.liveAudioElapsedMs === 'number' && Number.isFinite(ctx.liveAudioElapsedMs)) {
+      const liveMs = Math.max(0, ctx.liveAudioElapsedMs);
+      if (liveMs >= audioDur) {
+        return {
+          progress: 1,
+          isSpeaking: false,
+          isFrozen: true,
+          mode: 'silent_tail',
+        };
+      }
+      return {
+        progress: clamp01(liveMs / audioDur),
+        isSpeaking: true,
+        isFrozen: false,
+        mode: 'speaking',
+      };
+    }
+
+    // Playing timeline but audio has finished or is silent/stopped -> freeze captions immediately
+    if (localMs >= audioDur) {
+      return {
+        progress: 1,
+        isSpeaking: false,
+        isFrozen: true,
+        mode: 'silent_tail',
+      };
+    }
+    return {
+      progress: clamp01(localMs / audioDur),
+      isSpeaking: false,
+      isFrozen: true,
+      mode: 'paused',
+    };
+  }
+
+  // Live preview: paused / scrubbing
+  if (localMs >= audioDur) {
+    return {
+      progress: 1,
+      isSpeaking: false,
+      isFrozen: true,
+      mode: 'silent_tail',
+    };
+  }
+  return {
+    progress: clamp01(localMs / audioDur),
+    isSpeaking: false,
+    isFrozen: true,
+    mode: 'paused',
+  };
+}
+
+export interface DrawKineticCaptionsOptions {
+  isSpeaking?: boolean;
+  isFrozen?: boolean;
+  mode?: CaptionSyncMode;
+}
+
 /**
  * 2.2 Built-In Auto Kinetic Arabic Captions:
  * Renders word-by-word synchronized Arabic subtitles centered at y ≈ 72% (1382px)
  * inside the safe zone (clear of the right icon rail and bottom caption mask)
- * with smoked glass pill backing and active word highlighted in accent + 1.12x spring pop.
+ * with smoked glass pill backing and active word highlighted in accent + 1.12x spring pop
+ * ONLY while speech is actively playing.
  */
 export function drawKineticCaptions(
   ctx: AnyCtx,
   narrationText: string,
   sceneProgress: number,
   theme: BrandTheme,
-  yRatio = 0.72
+  yRatio = 0.72,
+  options?: DrawKineticCaptionsOptions
 ): void {
   const timings = computeKineticWordTimings(narrationText);
   if (timings.length === 0) return;
@@ -122,9 +265,14 @@ export function drawKineticCaptions(
   const isMaydan = isMaydanGoldTheme(theme.id);
   const chunks = groupWordsIntoKineticChunks(timings, 4);
   const clampedP = clamp01(sceneProgress);
+  const mode: CaptionSyncMode = options?.mode ?? 'speaking';
+  const isSpeaking = options?.isSpeaking ?? mode === 'speaking';
+
   const activeChunk =
-    chunks.find((c) => clampedP >= c.startRatio && clampedP <= c.endRatio) ??
-    chunks[chunks.length - 1];
+    mode === 'no_audio'
+      ? chunks[0]
+      : chunks.find((c) => clampedP >= c.startRatio && clampedP <= c.endRatio) ??
+        chunks[chunks.length - 1];
   if (!activeChunk) return;
 
   const activeWord =
@@ -133,7 +281,10 @@ export function drawKineticCaptions(
 
   const wordSpan = Math.max(0.01, activeWord.endRatio - activeWord.startRatio);
   const wordLocalP = clamp01((clampedP - activeWord.startRatio) / wordSpan);
-  const popScale = 1 + 0.12 * Math.sin(clamp01(easeSpringCallout(Math.min(1, wordLocalP * 2.4))) * Math.PI * 0.5);
+  // Zero spring bounce/movement when paused, silent tail, buffering, or lacking audio
+  const popScale = isSpeaking
+    ? 1 + 0.12 * Math.sin(clamp01(easeSpringCallout(Math.min(1, wordLocalP * 2.4))) * Math.PI * 0.5)
+    : 1;
 
   // Center X shifted slightly left to stay 100% clear of the Instagram right action rail
   const safeLeft = 64;
@@ -166,13 +317,14 @@ export function drawKineticCaptions(
 
   // Render words RTL (right-to-left)
   let cursorRight = centerX + totalTextWidth * 0.5;
+  const showActiveHighlight = mode === 'speaking' || mode === 'paused' || mode === 'buffering';
 
   for (let i = 0; i < activeChunk.words.length; i++) {
     const wObj = activeChunk.words[i]!;
     const wWidth = widths[i]!;
     const wordCenterX = cursorRight - wWidth * 0.5;
-    const isCurrent = wObj.index === activeWord.index;
-    const isPast = wObj.index < activeWord.index;
+    const isCurrent = showActiveHighlight && wObj.index === activeWord.index;
+    const isPast = mode === 'silent_tail' ? true : mode === 'no_audio' ? false : wObj.index < activeWord.index;
 
     ctx.save();
     ctx.translate(wordCenterX, targetY);
@@ -180,7 +332,7 @@ export function drawKineticCaptions(
       ctx.scale(popScale, popScale);
       // Active word highlight pill
       const [r, g, b] = isMaydan ? [250, 204, 21] : theme.accentRgb;
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${isSpeaking ? '0.22' : '0.14'})`;
       ctx.beginPath();
       ctx.roundRect(-wWidth * 0.5 - 10, -24, wWidth + 20, 48, 12);
       ctx.fill();
@@ -191,6 +343,10 @@ export function drawKineticCaptions(
       ? isMaydan
         ? '#FACC15'
         : theme.accent
+      : mode === 'no_audio'
+      ? isMaydan
+        ? 'rgba(248, 250, 252, 0.82)'
+        : 'rgba(244, 247, 245, 0.78)'
       : isMaydan
       ? isPast
         ? '#F8FAFC'

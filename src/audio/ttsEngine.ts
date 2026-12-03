@@ -5,6 +5,7 @@ import {
   audioBufferToWavBlob,
   decodeAudioBlobToBuffer,
   sliceAudioBufferWithDiagnostics,
+  trimAudioBlobSilence,
 } from './silenceSlicer';
 
 export type TtsProvider = 'gemini' | 'elevenlabs' | 'openai';
@@ -646,20 +647,25 @@ export async function synthesizeSceneNarration(
   const voiceId = getActiveVoiceId(config);
   const textHash = computeTtsHash(config.provider, voiceId, formattedText);
 
-  // Check IndexedDB hash cache first
+  // Check IndexedDB hash cache first (trimming defensively in case an older untrimmed clip was cached)
   const cached = await getCachedTtsBlob(textHash);
   if (cached) {
+    const trimmedCached = await trimAudioBlobSilence(cached);
     const audioBlobId = `tts_${textHash}`;
-    await putAudioBlob(audioBlobId, cached);
-    return { blob: cached, audioBlobId, textHash, fromCache: true };
+    if (trimmedCached !== cached) {
+      await putCachedTtsBlob(textHash, trimmedCached);
+    }
+    await putAudioBlob(audioBlobId, trimmedCached);
+    return { blob: trimmedCached, audioBlobId, textHash, fromCache: true };
   }
 
-  const blob = await dispatchProviderSynthesis(
+  const rawBlob = await dispatchProviderSynthesis(
     formattedText,
     config,
     signal,
     options?.retryBackoffMs ?? 2000
   );
+  const blob = await trimAudioBlobSilence(rawBlob);
 
   const audioBlobId = `tts_${textHash}`;
   await putCachedTtsBlob(textHash, blob);
@@ -746,9 +752,13 @@ export async function generateAllScenes(
     const audioBlobId = `tts_${textHash}`;
 
     if (cachedBlob) {
-      await putAudioBlob(audioBlobId, cachedBlob);
+      const trimmedCached = await trimAudioBlobSilence(cachedBlob);
+      if (trimmedCached !== cachedBlob) {
+        await putCachedTtsBlob(textHash, trimmedCached);
+      }
+      await putAudioBlob(audioBlobId, trimmedCached);
       const cachedRes: SynthesizeResult = {
-        blob: cachedBlob,
+        blob: trimmedCached,
         audioBlobId,
         textHash,
         fromCache: true,
@@ -799,10 +809,11 @@ export async function generateAllScenes(
 
   if (uncachedBatch.length === 1) {
     const single = uncachedBatch[0]!;
-    await putCachedTtsBlob(single.textHash, masterBlob);
-    await putAudioBlob(single.audioBlobId, masterBlob);
+    const trimmedSingleBlob = await trimAudioBlobSilence(masterBlob);
+    await putCachedTtsBlob(single.textHash, trimmedSingleBlob);
+    await putAudioBlob(single.audioBlobId, trimmedSingleBlob);
     const singleRes: SynthesizeResult = {
-      blob: masterBlob,
+      blob: trimmedSingleBlob,
       audioBlobId: single.audioBlobId,
       textHash: single.textHash,
       fromCache: false,

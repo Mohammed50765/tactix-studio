@@ -1,5 +1,5 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { renderOfflineMasterMix } from '../audio/offlineMixer';
+import { renderOfflineMasterMixWithSync } from '../audio/offlineMixer';
 import { buildRenderCaches } from '../engine/caches';
 import { type RenderAssets, renderFrame } from '../engine/renderer';
 import { getTheme } from '../engine/themes';
@@ -533,18 +533,22 @@ export async function exportReelToMp4(
 
   let masterAudio: AudioBuffer | null = null;
   let resolvedAudioConfig: ResolvedAudioConfig | null = null;
+  let exportedAudioDurationsMs: Record<string, number> | undefined;
 
   if (cap.selectedAudioConfig && typeof OfflineAudioContext !== 'undefined') {
     try {
-      masterAudio = await renderOfflineMasterMix(project, {
+      const mixResult = await renderOfflineMasterMixWithSync(project, {
         sampleRate: EXPORT_AUDIO_SAMPLE_RATE,
         enableBroadcastEq,
         enableSfx,
       });
+      masterAudio = mixResult.buffer;
+      exportedAudioDurationsMs = mixResult.sceneAudioDurationsMs;
       resolvedAudioConfig = cap.selectedAudioConfig;
     } catch {
       // Proceed with video-only MP4 if OfflineAudioContext fails on a restricted mobile device
       masterAudio = null;
+      exportedAudioDurationsMs = undefined;
       resolvedAudioConfig = null;
     }
   }
@@ -708,6 +712,11 @@ export async function exportReelToMp4(
         showSafeZone: false,
         showProfileSquareCrop: false,
         selectedPlayerId: undefined,
+        captionSync: {
+          isExporting: true,
+          isPlaying: true,
+          exportedAudioDurationsMs,
+        },
       });
 
       if (needsDownscale && encodeCtx) {
