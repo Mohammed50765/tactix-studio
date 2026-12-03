@@ -1,0 +1,34 @@
+{
+  "id": "/",
+  "name": "TACTIX Studio — تكتيكس ستوديو",
+  "short_name": "TACTIX",
+  "description": "محرك إنتاج ريلز تكتيكات كرة القدم 1080x1920 بسرعة 60fps مع تعليق صوتي وثائقي عربي وتصدير MP4.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0D0C",
+  "theme_color": "#0B0D0C",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

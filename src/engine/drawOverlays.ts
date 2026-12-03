@@ -1,0 +1,581 @@
+import { CANVAS_HEIGHT, CANVAS_WIDTH, SAFE_ZONES, TYPOGRAPHY } from '../schema/defaults';
+import type { BrandConfig, ReelScene } from '../schema/projectSchema';
+import { clamp01, easeOutCubic, easeReturn2D, easeSpringCallout } from './easing';
+import { type BrandTheme, applyDualThemeBrandDefaults, isMaydanGoldTheme } from './themes';
+import { computeWrappedLines, drawRtlSpannedLine, makeFont, stripTemplateBrackets } from './textLayout';
+
+type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/**
+ * Draws the scene header inside the Instagram safe top header zone (Y: 135px - 370px).
+ */
+export function drawSceneHeader(
+  ctx: AnyCtx,
+  scene: ReelScene,
+  localTimeMs: number,
+  theme: BrandTheme,
+  hasSeriesBadge = false
+): void {
+  const enterP = easeReturn2D(Math.min(1, localTimeMs / 380));
+  const isIntro = scene.kind === 'intro_3d';
+  const translateY = (isIntro ? 10 : 16) * (1 - enterP);
+  const alpha = isIntro ? 0.9 + 0.1 * enterP : enterP;
+  // Series pill occupies Y=132..170; add clean vertical breathing room below it when present
+  const seriesClearanceY = hasSeriesBadge ? 56 : 0;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(0, translateY);
+
+  if (scene.kind === 'intro_3d') {
+    // Hook Opening Title: 136px weight 900 centered
+    const hookFont = makeFont(900, TYPOGRAPHY.hookTitleSize);
+    const lines = computeWrappedLines(ctx, scene.title, hookFont, 920);
+    ctx.font = hookFont;
+    ctx.textBaseline = 'top';
+    let y = SAFE_ZONES.headerTop + 8 + seriesClearanceY;
+    const lineStep = lines.length > 1 && hasSeriesBadge ? 136 : 158;
+    for (const line of lines.slice(0, 2)) {
+      drawRtlSpannedLine(ctx, line, CANVAS_WIDTH * 0.5, y, 'center', theme.textPrimary, theme.accent);
+      y += lineStep;
+    }
+
+    if (scene.subtitle) {
+      const subFont = makeFont(500, TYPOGRAPHY.subtitleSize);
+      const subLines = computeWrappedLines(ctx, scene.subtitle, subFont, 840);
+      ctx.font = subFont;
+      ctx.fillStyle = theme.accent;
+      ctx.textAlign = 'center';
+      let sy = y + (hasSeriesBadge ? 10 : 14);
+      for (const sl of subLines.slice(0, 2)) {
+        ctx.fillText(sl.plainText, CANVAS_WIDTH * 0.5, sy);
+        sy += TYPOGRAPHY.subtitleSize * TYPOGRAPHY.subtitleLineHeight;
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Standard RTL scene header right-aligned within safe margin
+  const rightAnchorX = CANVAS_WIDTH - 92;
+  let titleY = SAFE_ZONES.headerTop + 8 + seriesClearanceY;
+
+  // Scene Number Pill (72px x 36px, border-radius 18px, accent fill, #0B0D0C bold)
+  if (scene.badge) {
+    const bw = TYPOGRAPHY.badgeWidth;
+    const bh = TYPOGRAPHY.badgeHeight;
+    const bx = rightAnchorX - bw;
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath();
+    ctx.roundRect(bx, titleY, bw, bh, TYPOGRAPHY.badgeRadius);
+    ctx.fill();
+
+    ctx.fillStyle = '#090B10';
+    ctx.font = makeFont(900, 22);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stripTemplateBrackets(scene.badge), bx + bw * 0.5, titleY + bh * 0.5 + 1);
+    titleY += bh + (hasSeriesBadge ? 14 : 18);
+  }
+
+  // Scene Title: 68px weight 700 RTL right-aligned
+  const titleFont = makeFont(700, TYPOGRAPHY.sceneTitleSize);
+  const titleLines = computeWrappedLines(ctx, scene.title, titleFont, 880);
+  ctx.font = titleFont;
+  ctx.textBaseline = 'top';
+  for (const line of titleLines.slice(0, 2)) {
+    drawRtlSpannedLine(ctx, line, rightAnchorX, titleY, 'right', theme.textPrimary, theme.accent);
+    titleY += hasSeriesBadge ? 72 : 76;
+  }
+
+  // Subtitle: 32px weight 500 line-height 1.45
+  if (scene.subtitle) {
+    const subFont = makeFont(500, TYPOGRAPHY.subtitleSize);
+    const subLines = computeWrappedLines(ctx, scene.subtitle, subFont, 860);
+    ctx.font = subFont;
+    ctx.fillStyle = theme.textMuted;
+    ctx.textAlign = 'right';
+    let sy = titleY + (hasSeriesBadge ? 6 : 10);
+    for (const line of subLines.slice(0, 2)) {
+      ctx.fillText(line.plainText, rightAnchorX, sy);
+      sy += TYPOGRAPHY.subtitleSize * TYPOGRAPHY.subtitleLineHeight;
+    }
+  }
+
+  ctx.restore();
+}
+
+export function drawWrongRightOverlay(
+  ctx: AnyCtx,
+  phase: 'wrong' | 'rewind' | 'right',
+  label: string,
+  phaseProgress: number,
+  theme: BrandTheme
+): void {
+  const isMaydan = isMaydanGoldTheme(theme.id);
+  ctx.save();
+  if (phase === 'wrong') {
+    // Subtle crimson tint across pitch stage
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.10)';
+    ctx.fillRect(
+      SAFE_ZONES.pitchLeft,
+      SAFE_ZONES.pitchTop,
+      SAFE_ZONES.pitchWidth,
+      SAFE_ZONES.pitchHeight
+    );
+  } else if (phase === 'rewind') {
+    // Crisp rewind scan bar + rewind badge
+    const barY = SAFE_ZONES.pitchBottom - phaseProgress * SAFE_ZONES.pitchHeight;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(SAFE_ZONES.pitchLeft, barY - 12, SAFE_ZONES.pitchWidth, 24);
+  }
+
+  const badgeText = stripTemplateBrackets(phase === 'rewind' ? '⏪ إعادة اللقطة' : label);
+  // Strictly Crisp Crimson #F43F5E for ❌ mistake badges and Emerald #10B981 for ✅ right badges in Maydan Gold
+  const badgeColor =
+    phase === 'wrong'
+      ? isMaydan
+        ? '#F43F5E'
+        : theme.danger
+      : phase === 'rewind'
+      ? '#F8FAFC'
+      : isMaydan
+      ? '#10B981'
+      : theme.success;
+  const pop = easeSpringCallout(Math.min(1, phaseProgress * 3.5));
+
+  ctx.translate(SAFE_ZONES.pitchLeft + SAFE_ZONES.pitchWidth * 0.5, SAFE_ZONES.pitchTop - 36);
+  ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+
+  ctx.font = makeFont(700, 30);
+  const w = Math.max(190, ctx.measureText(badgeText).width + 54);
+  ctx.fillStyle = badgeColor;
+  ctx.beginPath();
+  ctx.roundRect(-w * 0.5, -28, w, 56, 28);
+  ctx.fill();
+
+  ctx.fillStyle = '#090B10';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, 0, 2);
+  ctx.restore();
+}
+
+export function drawPauseGuessOverlay(
+  ctx: AnyCtx,
+  question: string,
+  seconds: number,
+  countdownProgress: number,
+  answerLabel: string | undefined,
+  revealed: boolean,
+  theme: BrandTheme
+): void {
+  const isMaydan = isMaydanGoldTheme(theme.id);
+  const cx = SAFE_ZONES.pitchLeft + SAFE_ZONES.pitchWidth * 0.5;
+  const cy = SAFE_ZONES.pitchTop + SAFE_ZONES.pitchHeight * 0.48;
+
+  ctx.save();
+  if (!revealed) {
+    // Freeze-frame dim + radial 3..2..1 countdown ring
+    ctx.fillStyle = 'rgba(6, 7, 9, 0.46)';
+    ctx.fillRect(
+      SAFE_ZONES.pitchLeft,
+      SAFE_ZONES.pitchTop,
+      SAFE_ZONES.pitchWidth,
+      SAFE_ZONES.pitchHeight
+    );
+
+    const remaining = Math.max(1, Math.ceil(seconds * (1 - countdownProgress)));
+    const ringR = 82;
+
+    ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.88)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR + 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(
+      cx,
+      cy,
+      ringR,
+      -Math.PI * 0.5,
+      -Math.PI * 0.5 + Math.PI * 2 * (1 - countdownProgress)
+    );
+    ctx.stroke();
+
+    ctx.fillStyle = theme.accent;
+    ctx.font = makeFont(900, 74);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(remaining), cx, cy + 4);
+
+    // Comment-bait question banner
+    ctx.font = makeFont(700, 34);
+    const lines = computeWrappedLines(ctx, question, makeFont(700, 34), 600);
+    const bannerH = Math.max(76, lines.length * 46 + 32);
+    const bannerY = cy + ringR + 44;
+
+    ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.92)';
+    ctx.strokeStyle = isMaydan ? 'rgba(234, 179, 8, 0.4)' : theme.accent;
+    ctx.lineWidth = isMaydan ? 1.5 : 2.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - 315, bannerY, 630, bannerH, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = theme.textPrimary;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    let ly = bannerY + 18;
+    for (const line of lines) {
+      ctx.fillText(line.plainText, cx, ly);
+      ly += 46;
+    }
+  } else if (answerLabel) {
+    // Crisp answer reveal banner
+    const cleanAnswer = stripTemplateBrackets(answerLabel);
+    ctx.font = makeFont(700, 32);
+    const w = Math.min(620, Math.max(240, ctx.measureText(cleanAnswer).width + 60));
+    const y = SAFE_ZONES.pitchBottom - 82;
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath();
+    ctx.roundRect(cx - w * 0.5, y, w, 62, 16);
+    ctx.fill();
+
+    ctx.fillStyle = '#090B10';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cleanAnswer, cx, y + 32);
+  }
+  ctx.restore();
+}
+
+export function drawVsOverlay(
+  ctx: AnyCtx,
+  topLabel: string,
+  bottomLabel: string,
+  votePercentTop: number,
+  progress: number,
+  theme: BrandTheme
+): void {
+  const isMaydan = isMaydanGoldTheme(theme.id);
+  const { pitchLeft, pitchTop, pitchWidth, pitchHeight } = SAFE_ZONES;
+  const cx = pitchLeft + pitchWidth * 0.5;
+  const midY = pitchTop + pitchHeight * 0.5;
+  const p = easeOutCubic(clamp01(progress * 2.2));
+
+  ctx.save();
+  // Horizontal VS split beam
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(pitchLeft, midY);
+  ctx.lineTo(pitchLeft + pitchWidth * p, midY);
+  ctx.stroke();
+
+  // Center VS medal
+  ctx.fillStyle = theme.accent;
+  ctx.beginPath();
+  ctx.arc(cx, midY, 38 * p, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#090B10';
+  ctx.font = makeFont(900, 30);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('VS', cx, midY + 2);
+
+  // Top & Bottom Option tags
+  const drawTag = (label: string, y: number, pct: number, isTop: boolean): void => {
+    const clean = stripTemplateBrackets(label);
+    ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.9)';
+    ctx.strokeStyle = isTop ? theme.accent : theme.opponentStroke;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(pitchLeft + 24, y, pitchWidth - 48, 64, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isTop ? theme.accent : theme.textPrimary;
+    ctx.font = makeFont(700, 30);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(clean, pitchLeft + pitchWidth - 46, y + 33);
+
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = makeFont(700, 26);
+    ctx.textAlign = 'left';
+    ctx.fillText(`${Math.round(pct * p)}%`, pitchLeft + 46, y + 33);
+  };
+
+  drawTag(topLabel, pitchTop + 26, votePercentTop, true);
+  drawTag(bottomLabel, pitchTop + pitchHeight - 90, 100 - votePercentTop, false);
+  ctx.restore();
+}
+
+export function drawChecklistOverlay(
+  ctx: AnyCtx,
+  items: Array<{ text: string; accentWord: string }>,
+  localTimeMs: number,
+  sceneDurationMs: number,
+  theme: BrandTheme
+): void {
+  if (items.length === 0) return;
+
+  // Dimmed backdrop over pitch (30% visibility)
+  ctx.save();
+  ctx.fillStyle = isMaydanGoldTheme(theme.id)
+    ? 'rgba(6, 7, 9, 0.78)'
+    : 'rgba(11, 13, 12, 0.72)';
+  ctx.fillRect(0, SAFE_ZONES.headerBottom + 20, CANVAS_WIDTH, 1260);
+
+  const font = makeFont(700, TYPOGRAPHY.checklistSize);
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+
+  const startY = SAFE_ZONES.pitchTop + 90;
+  const spacing = Math.min(200, Math.floor(900 / Math.max(1, items.length)));
+  const perItemStep = Math.min(850, (sceneDurationMs * 0.7) / Math.max(1, items.length));
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item) continue;
+    const appearMs = localTimeMs - i * perItemStep;
+    if (appearMs <= 0) continue;
+
+    const p = easeOutCubic(Math.min(1, appearMs / 350));
+    const y = startY + i * spacing + 14 * (1 - p);
+
+    ctx.save();
+    ctx.globalAlpha = p;
+
+    const lines = computeWrappedLines(ctx, item.text, font, 840, item.accentWord);
+    // Subtle index marker on the right
+    ctx.fillStyle = theme.accent;
+    ctx.font = makeFont(900, 26);
+    ctx.textAlign = 'center';
+    ctx.fillText(`0${i + 1}`, CANVAS_WIDTH - 120, y);
+
+    ctx.font = font;
+    let ly = y;
+    for (const line of lines.slice(0, 2)) {
+      drawRtlSpannedLine(ctx, line, CANVAS_WIDTH * 0.5, ly, 'center', theme.textPrimary, theme.accent);
+      ly += 60;
+    }
+
+    // Hairline divider
+    if (i < items.length - 1) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(160, y + spacing * 0.52);
+      ctx.lineTo(CANVAS_WIDTH - 160, y + spacing * 0.52);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+export function drawOutroOverlay(
+  ctx: AnyCtx,
+  scene: ReelScene,
+  brand: BrandConfig,
+  localTimeMs: number,
+  theme: BrandTheme
+): void {
+  const isMaydan = isMaydanGoldTheme(theme.id);
+  const resolvedBrand = applyDualThemeBrandDefaults(
+    brand,
+    isMaydan ? 'maydan-gold' : 'tactix-classic'
+  );
+  const p = easeReturn2D(Math.min(1, localTimeMs / 480));
+  const cx = CANVAS_WIDTH * 0.5;
+  const cy = CANVAS_HEIGHT * 0.46;
+
+  ctx.save();
+  ctx.fillStyle = isMaydan ? 'rgba(6, 7, 9, 0.88)' : 'rgba(11, 13, 12, 0.84)';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  ctx.globalAlpha = p;
+  ctx.translate(0, 22 * (1 - p));
+
+  // Brand emblem box
+  ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'transparent';
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = isMaydan ? 3 : 4;
+  ctx.beginPath();
+  ctx.roundRect(cx - 240, cy - 170, 480, 170, 24);
+  if (isMaydan) ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = theme.accent;
+  ctx.font = makeFont(900, 86);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    stripTemplateBrackets(resolvedBrand.brandNameAr || (isMaydan ? 'ميدان' : 'خُطّة')),
+    cx,
+    cy - 102
+  );
+
+  ctx.fillStyle = theme.textPrimary;
+  ctx.font = makeFont(700, 30);
+  ctx.fillText(
+    stripTemplateBrackets(resolvedBrand.brandNameEn || (isMaydan ? 'MAYDAN • 6v6' : 'TACTIX')),
+    cx,
+    cy - 32
+  );
+
+  // Promo CTA text
+  const ctaText = stripTemplateBrackets(
+    resolvedBrand.showPromoOutro
+      ? resolvedBrand.promoCtaText || scene.subtitle || scene.title
+      : scene.title
+  );
+  const ctaFont = makeFont(700, 44);
+  const lines = computeWrappedLines(ctx, ctaText, ctaFont, 820);
+  ctx.font = ctaFont;
+  let ly = cy + 68;
+  for (const line of lines.slice(0, 3)) {
+    drawRtlSpannedLine(ctx, line, cx, ly, 'center', theme.textPrimary, theme.accent);
+    ly += 64;
+  }
+
+  // @handle capsule
+  ctx.fillStyle = theme.accent;
+  ctx.beginPath();
+  ctx.roundRect(cx - 190, ly + 28, 380, 64, 32);
+  ctx.fill();
+
+  ctx.fillStyle = '#090B10';
+  ctx.font = makeFont(700, 30);
+  ctx.direction = 'ltr';
+  ctx.fillText(
+    stripTemplateBrackets(resolvedBrand.igHandle || (isMaydan ? '@maydan.6v6' : '@tactix.football')),
+    cx,
+    ly + 61
+  );
+  ctx.direction = 'rtl';
+
+  // 3.5 Share-Bait Outro Card + Subtle Maydan App Plug
+  const shareText = stripTemplateBrackets(
+    resolvedBrand.shareBaitText || '«ابعته لصاحبك اللي ما بيدافع بس بيسجل ⚽😂»'
+  );
+  if (shareText) {
+    const sbY = ly + 122;
+    ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(20, 26, 23, 0.94)';
+    ctx.strokeStyle = isMaydan ? 'rgba(234, 179, 8, 0.4)' : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = isMaydan ? 1 : 2;
+    ctx.beginPath();
+    ctx.roundRect(cx - 390, sbY, 780, 74, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = theme.accent;
+    ctx.font = makeFont(700, 28);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(shareText, cx, sbY + 38);
+  }
+
+  if (resolvedBrand.showMaydanPlug !== false) {
+    const plugText = stripTemplateBrackets(
+      resolvedBrand.maydanPlugText ||
+        'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو'
+    );
+    ctx.fillStyle = isMaydan ? '#FACC15' : theme.textMuted;
+    ctx.font = makeFont(700, 25);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(plugText, cx, SAFE_ZONES.bottomCaptionTop - 54);
+  }
+
+  ctx.restore();
+}
+
+export function drawWatermark(ctx: AnyCtx, brand: BrandConfig, theme: BrandTheme): void {
+  const isMaydan = isMaydanGoldTheme(theme.id);
+  const resolvedBrand = applyDualThemeBrandDefaults(
+    brand,
+    isMaydan ? 'maydan-gold' : 'tactix-classic'
+  );
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = makeFont(500, 26);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    `${stripTemplateBrackets(resolvedBrand.igHandle)}  ·  ${stripTemplateBrackets(resolvedBrand.brandNameEn)}`,
+    CANVAS_WIDTH * 0.5,
+    SAFE_ZONES.watermarkY
+  );
+  ctx.restore();
+}
+
+export function drawIgSafeZoneGhost(ctx: AnyCtx, showProfileSquareCrop = false): void {
+  ctx.save();
+  // Top status bar safe boundary (0..120px)
+  ctx.fillStyle = 'rgba(255, 59, 92, 0.14)';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, SAFE_ZONES.topStatusBarHeight);
+
+  // Right Instagram Reels action rail (Like / Comment / Share / Audio)
+  const railX = CANVAS_WIDTH - SAFE_ZONES.rightRailWidth;
+  ctx.fillStyle = 'rgba(255, 59, 92, 0.12)';
+  ctx.fillRect(railX, 920, SAFE_ZONES.rightRailWidth, 700);
+
+  // Ghost circles for IG action buttons
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = 2.5;
+  const railCenterX = railX + 115;
+  for (const by of [1040, 1170, 1300, 1430, 1545]) {
+    ctx.beginPath();
+    ctx.arc(railCenterX, by, 30, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Bottom caption & audio bar safe area (Y: 1620..1920)
+  ctx.fillStyle = 'rgba(255, 59, 92, 0.14)';
+  ctx.fillRect(0, SAFE_ZONES.bottomCaptionTop, CANVAS_WIDTH, CANVAS_HEIGHT - SAFE_ZONES.bottomCaptionTop);
+
+  // Pitch Safe Boundary outline
+  ctx.strokeStyle = 'rgba(201, 247, 58, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([12, 8]);
+  ctx.strokeRect(
+    SAFE_ZONES.pitchLeft,
+    SAFE_ZONES.pitchTop,
+    SAFE_ZONES.pitchWidth,
+    SAFE_ZONES.pitchHeight
+  );
+
+  // Optional 1:1 Profile Grid Safe Crop Frame for Reel Covers
+  if (showProfileSquareCrop) {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([18, 12]);
+    ctx.strokeRect(
+      4,
+      SAFE_ZONES.coverProfileCropTop,
+      SAFE_ZONES.coverProfileCropSize - 8,
+      SAFE_ZONES.coverProfileCropSize
+    );
+  }
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.font = makeFont(500, 22);
+  ctx.textAlign = 'center';
+  ctx.fillText('منطقة أمان إنستغرام ريلز (1080×1920)', CANVAS_WIDTH * 0.5, 64);
+  ctx.restore();
+}
