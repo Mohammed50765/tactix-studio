@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { IdeaVaultModal } from './components/IdeaVaultModal';
+import { MasterSeriesModal } from './components/MasterSeriesModal';
 import { VoiceToTacticModal } from './components/VoiceToTacticModal';
 import { StudioProvider, useStudioStore } from './store/useStudioStore';
 import { ExportModal } from './ui/ExportModal';
@@ -75,7 +76,9 @@ const StudioShell: React.FC = () => {
   const [exportOpen, setExportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [ideaVaultOpen, setIdeaVaultOpen] = useState(false);
+  const [masterSeriesOpen, setMasterSeriesOpen] = useState(false);
   const [voiceTacticOpen, setVoiceTacticOpen] = useState(false);
+  const [vaultRefreshKey, setVaultRefreshKey] = useState(0);
 
   return (
     <div dir="rtl" className="flex h-dvh w-dvw flex-col overflow-hidden bg-[#0B0D0C] text-[#F4F7F5]">
@@ -84,6 +87,7 @@ const StudioShell: React.FC = () => {
         onOpenExport={() => setExportOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenIdeaVault={() => setIdeaVaultOpen(true)}
+        onOpenMasterSeries={() => setMasterSeriesOpen(true)}
         onOpenVoiceToTactic={() => setVoiceTacticOpen(true)}
       />
 
@@ -96,7 +100,16 @@ const StudioShell: React.FC = () => {
 
       <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <IdeaVaultModal open={ideaVaultOpen} onClose={() => setIdeaVaultOpen(false)} />
+      <IdeaVaultModal
+        key={vaultRefreshKey}
+        open={ideaVaultOpen}
+        onClose={() => setIdeaVaultOpen(false)}
+      />
+      <MasterSeriesModal
+        open={masterSeriesOpen}
+        onClose={() => setMasterSeriesOpen(false)}
+        onLegacyIdeasRewritten={() => setVaultRefreshKey((k) => k + 1)}
+      />
       <VoiceToTacticModal open={voiceTacticOpen} onClose={() => setVoiceTacticOpen(false)} />
       <ToastRack />
     </div>

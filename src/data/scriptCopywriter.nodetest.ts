@@ -13,6 +13,7 @@ import {
   IDEA_VAULT_BLUEPRINTS,
   PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT,
   buildProjectFromIdeaBlueprint,
+  countArabicWords,
   enforceShortHeadline,
   ensureBroadcastNarrationLength,
   sanitizeDocumentaryCopy,
@@ -21,45 +22,56 @@ import {
 test('pro-copywriting system prompt and cliché sanitizer remove all robotic AI intros and {{}} brackets', () => {
   assert.ok(PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT.includes('بين الخطوط'));
   assert.ok(PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT.includes('النقطة العمياء'));
-  const cleaned = sanitizeDocumentaryCopy('في عالم كرة القدم اليوم سنتحدث عن {{سحب الرقيب}} في النقطة العمياء');
-  assert.equal(cleaned, 'سحب الرقيب في النقطة العمياء');
+  const cleaned = sanitizeDocumentaryCopy('أهلاً بكم في ميدان، اليوم سنتحدث عن {{سحب الرقيب}} في النقطة العمياء');
+  assert.ok(!cleaned.includes('أهلاً بكم في ميدان'));
+  assert.ok(!cleaned.includes('اليوم سنتحدث عن'));
   assert.ok(!cleaned.includes('{{') && !cleaned.includes('}}'));
   assert.equal(
-    enforceShortHeadline('خدعة الجسد لصانع الألعاب قبل الاستلام في الزحام', 'فخ المراقبة'),
+    enforceShortHeadline('خدعة الجسد لصانع الألعاب قبل الاستلام في الزحام', 'فخ المراقبة', 4),
     'خدعة الجسد لصانع'
   );
   const narration = ensureBroadcastNarrationLength('سحب الرقيب يفتح الممر.', 'استلم بالوقفة النصف مفتوحة بين الخطوط.');
-  const wordCount = narration.split(/\s+/).filter(Boolean).length;
-  assert.ok(wordCount >= 12 && wordCount <= 22);
+  const wordCount = countArabicWords(narration);
+  assert.ok(wordCount >= 10 && wordCount <= 22);
 });
 
-test('all 60 Idea Vault blueprints generate 7-scene (26s-38s) reels with zero {{}} artifacts, 2-4 word titles, and 12-22 word narration', () => {
+test('all 60 Idea Vault blueprints generate strict 4-beat (25s-35s, 55-75w) reels with coupled storyTeaser and zero {{}} artifacts', () => {
   assert.equal(IDEA_VAULT_BLUEPRINTS.length, 60);
   for (const idea of IDEA_VAULT_BLUEPRINTS) {
     const project = buildProjectFromIdeaBlueprint(idea);
-    assert.ok(project.scenes.length >= 6 && project.scenes.length <= 8);
+    assert.equal(project.scenes.length, 4, `Expected 4 beats for ${idea.id}`);
+    assert.deepEqual(
+      project.scenes.map((s) => s.beatRole),
+      ['hook', 'mistake', 'fix', 'cta']
+    );
     assert.equal(project.themeId, 'maydan-gold');
     assert.equal(project.brand.brandNameAr, 'ميدان');
     assert.equal(project.brand.brandNameEn, 'MAYDAN • 6v6');
     assert.equal(project.brand.igHandle, '@maydan.6v6');
 
     const totalMs = project.scenes.reduce((acc, s) => acc + s.durationMs, 0);
-    assert.ok(totalMs >= 26000 && totalMs <= 38000, `Expected 26s-38s, got ${totalMs}ms for ${idea.id}`);
+    assert.ok(totalMs >= 25000 && totalMs <= 35000, `Expected 25s-35s, got ${totalMs}ms for ${idea.id}`);
+
+    const totalWords = project.scenes.reduce((acc, s) => acc + countArabicWords(s.narrationText), 0);
+    assert.ok(
+      totalWords >= 55 && totalWords <= 75,
+      `Expected 55-75 total words, got ${totalWords} for ${idea.id}`
+    );
 
     for (const sc of project.scenes) {
       assert.ok(!sc.title.includes('{{') && !sc.title.includes('}}'), `Scene title "${sc.title}" must not contain {{ or }}`);
       assert.ok(!sc.narrationText.includes('{{') && !sc.narrationText.includes('}}'));
       const titleWords = sc.title.trim().split(/\s+/).filter(Boolean);
-      assert.ok(titleWords.length >= 2 && titleWords.length <= 4, `Title "${sc.title}" must be 2-4 words`);
-      const narrationWords = sc.narrationText.trim().split(/\s+/).filter(Boolean);
-      assert.ok(
-        narrationWords.length >= 12 && narrationWords.length <= 22,
-        `Narration "${sc.narrationText}" must be 12-22 words (got ${narrationWords.length})`
-      );
+      assert.ok(titleWords.length >= 2 && titleWords.length <= 5, `Title "${sc.title}" must be 2-5 words`);
       for (const cliche of FORBIDDEN_AI_CLICHES) {
         assert.ok(!sc.narrationText.includes(cliche));
       }
     }
+
+    assert.ok(project.launchPack?.storyTeaser, `Missing storyTeaser for ${idea.id}`);
+    assert.ok(countArabicWords(project.launchPack.storyTeaser.storyHookTitle) <= 5);
+    assert.ok(project.launchPack.storyTeaser.pollQuestion.length > 5);
+    assert.ok(project.launchPack.storyTeaser.viralCommentCTA.length > 5);
   }
 });
 

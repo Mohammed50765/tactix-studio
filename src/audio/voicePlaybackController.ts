@@ -1,9 +1,12 @@
 import type { ReelScene } from '../schema/projectSchema';
+import { DEFAULT_TTS_PLAYBACK_RATE } from './syncEngine';
 import { createBroadcastMasteringChain } from './voiceMastering';
 
 export interface VoiceSyncOptions {
   broadcastEqEnabled: boolean;
   loadAudioBuffer: (audioBlobId: string) => Promise<AudioBuffer | null>;
+  /** Playback rate multiplier applied to TTS voiceover clips (default 1.10x). */
+  ttsPlaybackRate?: number;
 }
 
 export interface ActiveAudioClockState {
@@ -137,9 +140,10 @@ export class VoicePlaybackController {
   ): ActiveAudioClockState {
     const blobId = scene.audioMeta?.audioBlobId;
     const cachedBuf = blobId ? this.decodedCache.get(blobId) : undefined;
+    const rate = scene.audioMeta?.source === 'tts' ? DEFAULT_TTS_PLAYBACK_RATE : 1;
     const knownDurationMs =
       cachedBuf && Number.isFinite(cachedBuf.duration) && cachedBuf.duration > 0
-        ? Math.round(Math.min(cachedBuf.duration * 1000, scene.durationMs))
+        ? Math.round(Math.min((cachedBuf.duration / rate) * 1000, scene.durationMs))
         : scene.audioMeta?.durationMs ?? null;
 
     if (this.loadingSceneId === scene.id) {
@@ -233,9 +237,14 @@ export class VoicePlaybackController {
         return false;
       }
 
+      const playbackRate =
+        scene.audioMeta?.source === 'tts'
+          ? Math.max(1, Math.min(1.25, options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE))
+          : 1;
       const exactOffsetSec = Math.max(0, requestedOffsetSec + Math.max(0, elapsedSinceRequestSec));
-      const sceneDurSec = scene.durationMs > 0 ? scene.durationMs / 1000 : buffer.duration;
-      const effectiveDurSec = Math.min(buffer.duration, sceneDurSec);
+      const scaledBufDurSec = buffer.duration / playbackRate;
+      const sceneDurSec = scene.durationMs > 0 ? scene.durationMs / 1000 : scaledBufDurSec;
+      const effectiveDurSec = Math.min(scaledBufDurSec, sceneDurSec);
 
       if (exactOffsetSec >= effectiveDurSec) {
         return false;
@@ -246,6 +255,9 @@ export class VoicePlaybackController {
 
       const source = audioCtx.createBufferSource();
       source.buffer = buffer;
+      if (source.playbackRate && typeof source.playbackRate.value === 'number') {
+        source.playbackRate.value = playbackRate;
+      }
 
       if (options.broadcastEqEnabled) {
         const chain = createBroadcastMasteringChain(audioCtx);
@@ -282,11 +294,12 @@ export class VoicePlaybackController {
         }
       };
 
+      const bufferOffsetSec = exactOffsetSec * playbackRate;
       const remainingAllowedSec = Math.max(0.01, effectiveDurSec - exactOffsetSec);
-      if (buffer.duration > sceneDurSec + 0.02) {
-        source.start(0, exactOffsetSec, remainingAllowedSec);
+      if (scaledBufDurSec > sceneDurSec + 0.02) {
+        source.start(0, bufferOffsetSec, remainingAllowedSec);
       } else {
-        source.start(0, exactOffsetSec);
+        source.start(0, bufferOffsetSec);
       }
       return true;
     };

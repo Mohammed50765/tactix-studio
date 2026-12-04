@@ -1,6 +1,6 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH, SAFE_ZONES } from '../../schema/defaults';
 import { clamp01, easeSpringCallout } from '../easing';
-import { makeFont } from '../textLayout';
+import { applyCanvasTextDirection, formatRtlCanvasText, makeFont } from '../textLayout';
 import { type BrandTheme, isMaydanGoldTheme } from '../themes';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -297,8 +297,12 @@ export function drawKineticCaptions(
   ctx.font = baseFont;
   ctx.textBaseline = 'middle';
 
+  const formattedWords = activeChunk.words.map((w) => formatRtlCanvasText(w.word));
   const wordGap = 16;
-  const widths = activeChunk.words.map((w) => ctx.measureText(w.word).width);
+  const widths = formattedWords.map((fw) => {
+    applyCanvasTextDirection(ctx, fw);
+    return ctx.measureText(fw).width;
+  });
   const totalTextWidth =
     widths.reduce((a, b) => a + b, 0) + Math.max(0, activeChunk.words.length - 1) * wordGap;
 
@@ -321,6 +325,7 @@ export function drawKineticCaptions(
 
   for (let i = 0; i < activeChunk.words.length; i++) {
     const wObj = activeChunk.words[i]!;
+    const drawWord = formattedWords[i]!;
     const wWidth = widths[i]!;
     const wordCenterX = cursorRight - wWidth * 0.5;
     const isCurrent = showActiveHighlight && wObj.index === activeWord.index;
@@ -338,6 +343,7 @@ export function drawKineticCaptions(
       ctx.fill();
     }
 
+    applyCanvasTextDirection(ctx, drawWord);
     ctx.font = baseFont;
     ctx.fillStyle = isCurrent
       ? isMaydan
@@ -358,7 +364,7 @@ export function drawKineticCaptions(
       : 'rgba(244, 247, 245, 0.62)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(wObj.word, 0, 2);
+    ctx.fillText(drawWord, 0, 2);
     ctx.restore();
 
     cursorRight -= wWidth + wordGap;

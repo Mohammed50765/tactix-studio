@@ -226,16 +226,16 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     expect(maxAbs).toBeCloseTo(Math.pow(10, -1 / 20), 2);
   });
 
-  it('synthesizes all 13 procedural SFX types cleanly (including 5 Subconscious Dopamine SFX) and schedules project cues within bounds', () => {
+  it('synthesizes all 14 procedural SFX types cleanly (including errorBuzz & Subconscious Dopamine SFX) and schedules project cues within bounds', () => {
     const mock = createMockAudioContext();
     const kinds = Object.keys(SFX_SPECS) as Array<keyof typeof SFX_SPECS>;
-    expect(kinds.length).toBe(13);
+    expect(kinds.length).toBe(14);
 
     for (const kind of kinds) {
       expect(SFX_SPECS[kind].durationSec).toBeGreaterThan(0);
       triggerSfx(mock.ctx, mock.ctx.destination, kind, 0.1, 0.9);
     }
-    expect(mock.startedNodes).toBeGreaterThanOrEqual(13);
+    expect(mock.startedNodes).toBeGreaterThanOrEqual(14);
 
     const project = getDefaultTemplate();
     const schedule = buildProjectSfxSchedule(project);

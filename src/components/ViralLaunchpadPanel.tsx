@@ -20,24 +20,52 @@ export const ViralLaunchpadPanel: React.FC = () => {
     }
   };
 
+  const storyTeaser = pack.storyTeaser ?? {
+    storyHookTitle: pack.coverTitles.shock,
+    pollQuestion: pack.pinnedComment,
+    pollOption1: 'نعم، جربتها',
+    pollOption2: 'أول مرة أعرفها',
+    viralCommentCTA: pack.pinnedComment,
+  };
+
+  const updateStoryTeaser = (patch: Partial<typeof storyTeaser>): void => {
+    commitProject((p) => ({
+      ...p,
+      launchPack: {
+        ...pack,
+        storyTeaser: {
+          ...storyTeaser,
+          ...patch,
+        },
+      },
+    }));
+  };
+
   const handleCopyAllPack = async (): Promise<void> => {
     const bundle = [
-      `🎯 عناوين الغلاف (Cover Titles):`,
+      `عناوين الغلاف (Cover Titles):`,
       `• صدمة: ${pack.coverTitles.shock}`,
       `• فضول: ${pack.coverTitles.curiosity}`,
       `• تحدي: ${pack.coverTitles.challenge}`,
       '',
-      `📝 كابشن إنستغرام SEO:`,
+      `ستوري تشويقية وتصويت مترابط (Story Teaser & Poll):`,
+      `• عنوان الستوري: ${storyTeaser.storyHookTitle}`,
+      `• سؤال التصويت: ${storyTeaser.pollQuestion}`,
+      `• الخيار 1: ${storyTeaser.pollOption1}`,
+      `• الخيار 2: ${storyTeaser.pollOption2}`,
+      `• سؤال نهاية الريل (CTA): ${storyTeaser.viralCommentCTA}`,
+      '',
+      `كابشن إنستغرام SEO:`,
       pack.seoCaption,
       '',
-      `📌 أول تعليق مثبت (Pinned Comment):`,
+      `أول تعليق مثبت (Pinned Comment):`,
       pack.pinnedComment,
       '',
-      `🖼️ النص البديل (Instagram Alt-Text):`,
+      `النص البديل (Instagram Alt-Text):`,
       pack.altText,
       '',
-      `🏷️ المواضيع الموصى بها: ${pack.instagramTopics.join(' • ')}`,
-      `📁 اسم ملف الفيديو SEO: ${pack.seoFilename}`,
+      `المواضيع الموصى بها: ${pack.instagramTopics.join(' • ')}`,
+      `اسم ملف الفيديو SEO: ${pack.seoFilename}`,
     ].join('\n');
 
     await copyText(bundle, 'حزمة الإطلاق الفيرال الكاملة');
@@ -137,6 +165,103 @@ export const ViralLaunchpadPanel: React.FC = () => {
               </button>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Coupled Story Teaser, Poll & Beat 4 Viral Comment CTA */}
+      <div
+        dir="rtl"
+        data-testid="story-teaser-panel"
+        className="border-t border-[#1E2420] pt-3"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs font-bold text-[#F4F7F5]">
+            بطاقة الستوري والتصويت وسؤال نهاية الريل (Story Teaser & Viral CTA)
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              void copyText(
+                `${storyTeaser.storyHookTitle}\n${storyTeaser.pollQuestion}\n1) ${storyTeaser.pollOption1}\n2) ${storyTeaser.pollOption2}\nCTA: ${storyTeaser.viralCommentCTA}`,
+                'حزمة الستوري والتصويت'
+              )
+            }
+            className="text-[11px] font-bold text-[#FACC15] hover:underline"
+          >
+            نسخ الكل
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-[#B5BDB8]">
+              عنوان الستوري التشويقي (5 كلمات كحد أقصى)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              data-testid="story-hook-title-input"
+              value={storyTeaser.storyHookTitle}
+              onChange={(e) => updateStoryTeaser({ storyHookTitle: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-[#B5BDB8]">
+              سؤال نهاية الريل لتحفيز التعليقات (Beat 4 CTA)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              data-testid="viral-comment-cta-input"
+              value={storyTeaser.viralCommentCTA}
+              onChange={(e) => updateStoryTeaser({ viralCommentCTA: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-[#B5BDB8]">
+              سؤال التصويت للستوري (مرتبط بالحلقة)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              data-testid="story-poll-question-input"
+              value={storyTeaser.pollQuestion}
+              onChange={(e) => updateStoryTeaser({ pollQuestion: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-[#B5BDB8]">
+              خيار التصويت 1 (2–4 كلمات)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              data-testid="story-poll-opt1-input"
+              value={storyTeaser.pollOption1}
+              onChange={(e) => updateStoryTeaser({ pollOption1: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-[#B5BDB8]">
+              خيار التصويت 2 (2–4 كلمات)
+            </label>
+            <input
+              type="text"
+              dir="rtl"
+              data-testid="story-poll-opt2-input"
+              value={storyTeaser.pollOption2}
+              onChange={(e) => updateStoryTeaser({ pollOption2: e.target.value })}
+              className="w-full rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-xs text-[#F4F7F5]"
+            />
+          </div>
         </div>
       </div>
 

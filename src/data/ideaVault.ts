@@ -1,14 +1,21 @@
 import { parseGeminiApiKeys } from '../audio/ttsEngine';
 import { DEFAULT_BRAND_CONFIG } from '../schema/defaults';
-import type { BrandConfig, ReelProject } from '../schema/projectSchema';
+import type { BrandConfig, ReelProject, StoryTeaser } from '../schema/projectSchema';
 import { IDEA_VAULT_PACK_A } from './ideaVaultPacksA';
 import { IDEA_VAULT_PACK_B } from './ideaVaultPacksB';
 import {
   type AiSceneBeat,
   FORBIDDEN_AI_CLICHES,
+  MAX_EPISODE_DURATION_MS,
+  MAX_EPISODE_WORDS,
+  MIN_EPISODE_DURATION_MS,
+  MIN_EPISODE_WORDS,
   PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT,
   applyAiScriptDeckToProject,
   buildBroadcastProjectFromIdea,
+  buildCoupledStoryTeaser,
+  countArabicWords,
+  enforceEpisodeWordBudget,
   enforceShortHeadline,
   ensureBroadcastNarrationLength,
   normalizeVfxTags,
@@ -18,8 +25,15 @@ import {
 export {
   type AiSceneBeat,
   FORBIDDEN_AI_CLICHES,
+  MAX_EPISODE_DURATION_MS,
+  MAX_EPISODE_WORDS,
+  MIN_EPISODE_DURATION_MS,
+  MIN_EPISODE_WORDS,
   PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT,
   applyAiScriptDeckToProject,
+  buildCoupledStoryTeaser,
+  countArabicWords,
+  enforceEpisodeWordBudget,
   enforceShortHeadline,
   ensureBroadcastNarrationLength,
   normalizeVfxTags,
@@ -59,6 +73,7 @@ export interface IdeaBlueprint {
   instagramTopics: [string, string, string];
   seoFilename: string;         // e.g. "football-6v6-cam-blindspot-tactics.mp4"
   promptSeed: string;          // Full tactical prompt to auto-generate the scene deck
+  storyTeaser?: StoryTeaser;   // Tightly coupled Story teaser + Poll + Viral Comment CTA
 }
 
 export const IDEA_CATEGORY_LABELS: Record<IdeaCategory, string> = {
@@ -149,9 +164,9 @@ export async function generateTrendingIdeasViaAi(
   const apiKeys = parseGeminiApiKeys(customApiKey ?? '');
   const prompt = `${PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT}
 
-ولّد 10 أفكار ريلز فيرال جديدة ومبتكرة باللغة العربية ضمن تصنيف: "${catLabel}".
-أعد النتيجة بصيغة JSON Array فقط، كل عنصر يحتوي الحقول التالية:
-id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, curiosityHook, challengeHook, openingLine, closingLine, pinnedComment, seoFilename, promptSeed.`;
+ولّد 10 أفكار ريلز فيرال جديدة ومبتكرة باللغة العربية للسداسي 6v6 ضمن تصنيف: "${catLabel}".
+أعد النتيجة بصيغة JSON Array فقط، كل عنصر يحتوي الحقول التالية (ويجب أن تتطابق حقول الستوري والتصويت منطقياً مع الفكرة):
+id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, curiosityHook, challengeHook, openingLine, closingLine, pinnedComment, seoFilename, promptSeed, storyHookTitle (بحد أقصى 5 كلمات), pollQuestion, pollOption1 (2-4 كلمات), pollOption2 (2-4 كلمات), viralCommentCTA.`;
 
   try {
     let rawJsonText = '';
@@ -198,7 +213,7 @@ id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, 
               ),
             },
             recommendedVfx: ['open-space', 'laser-lane', 'threat-meter', 'scan-radar'],
-            seoCaption: `${shock}\n\n${sanitizeDocumentaryCopy(item.promptSeed || title)}\n\n#تكتيك_كرة_القدم #سداسي #صانع_الألعاب #ذكاء_كروي #تكتيكس`,
+            seoCaption: `${shock}\n\nأرسلها لزملائك قبل المباراة القادمة 🔁\n💬 ${item.pinnedComment || 'هل تعتمد على سحب الرقيب أم التمرير المباشر؟ شاركنا بالتعليقات'}\n\n#تكتيك_السداسي #كرة_القدم_السداسية #صانع_الألعاب #ذكاء_كروي #تحليل_تكتيكي #موسوعة_ميدان`,
             pinnedComment:
               item.pinnedComment || 'هل تعتمد على سحب الرقيب أم التمرير المباشر؟ شاركنا بالتعليقات 👇',
             altText: `تحليل تكتيكي يشرح ${title} في كرة القدم السداسي`,
@@ -207,6 +222,23 @@ id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, 
             promptSeed: sanitizeDocumentaryCopy(
               item.promptSeed ||
                 'سحب الرقيب في النقطة العمياء ثم الاستلام بالوقفة النصف مفتوحة لكسر الخطوط بالتوقيت القاتل.'
+            ),
+            storyTeaser: buildCoupledStoryTeaser(
+              {
+                category,
+                title,
+                pinnedComment:
+                  item.viralCommentCTA ||
+                  item.pinnedComment ||
+                  'هل تعتمد على سحب الرقيب أم التمرير المباشر؟ شاركنا بالتعليقات 👇',
+              },
+              {
+                storyHookTitle: item.storyHookTitle,
+                pollQuestion: item.pollQuestion,
+                pollOption1: item.pollOption1,
+                pollOption2: item.pollOption2,
+                viralCommentCTA: item.viralCommentCTA,
+              }
             ),
           };
         });
@@ -220,7 +252,7 @@ id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, 
   const angles = [
     'كسر الضغط بالوقفة النصف مفتوحة',
     'تحرك الظل في النقطة العمياء',
-    'سحب الرقيب وفتح زاوية التسديد R2',
+    'سحب الرقيب وفتح زاوية التسديد المقوّسة',
     'خدعة التمرير للطرف والاختراق بين الخطوط',
     'بناء الهجمة تحت الضغط بتشكيل الماسة',
     'استغلال النقطة العمياء في الركنيات القصيرة',
@@ -234,6 +266,7 @@ id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, 
     const epNum = existingCount + idx + 1;
     const title = `${angle} (#${epNum})`;
     const shock = `الخطأ الخفي في ${angle} يقتل هجمات فريقك قبل أن تبدأ!`;
+    const debateQ = `هل طبّق فريقك ${angle} في المباريات السابقة؟ اكتب رأيك بالتعليقات`;
     return {
       id: `gen-${category}-${Date.now()}-${idx}`,
       category,
@@ -250,12 +283,17 @@ id, title, algorithmGoal ("saves"|"shares"|"comments"|"watch_time"), shockHook, 
         closingLine: 'وعندما تطبق الوقفة النصف مفتوحة مع فريقك في السداسي سوف...',
       },
       recommendedVfx: ['open-space', 'laser-lane', 'threat-meter', 'scan-radar'],
-      seoCaption: `${shock}\n\nتحليل تكتيكي عملي لـ ${angle} بين الخطوط.\n\n#تكتيك_السداسي #صانع_الألعاب #ذكاء_كروي #كرة_قدم #تكتيكس`,
-      pinnedComment: `هل جربت ${angle} مع فريقك من قبل؟ اكتب رأيك 👇`,
+      seoCaption: `${shock}\n\nأرسلها لزملائك قبل المباراة القادمة 🔁\n💬 ${debateQ}\n\n#تكتيك_السداسي #كرة_القدم_السداسية #صانع_الألعاب #ذكاء_كروي #تحليل_تكتيكي #موسوعة_ميدان`,
+      pinnedComment: debateQ,
       altText: `فيديو تكتيكي يشرح ${angle} في ملاعب السداسي`,
       instagramTopics: ['كرة القدم', 'تكتيكات كرة القدم', 'كرة قدم سداسي'],
       seoFilename: `football-trending-tactic-${epNum}.mp4`,
       promptSeed: `تطبيق ${angle} عبر سحب الرقيب في النقطة العمياء وفتح زاوية التمرير بالتوقيت القاتل نحو المرمى.`,
+      storyTeaser: buildCoupledStoryTeaser({
+        category,
+        title: angle,
+        pinnedComment: debateQ,
+      }),
     };
   });
 }

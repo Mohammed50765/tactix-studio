@@ -12,7 +12,7 @@ import {
 } from './easing';
 import { type Camera3D, project3D } from './projection3d';
 import { type BrandTheme, isMaydanGoldTheme } from './themes';
-import { makeFont } from './textLayout';
+import { applyCanvasTextDirection, formatRtlCanvasText, makeFont } from './textLayout';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -351,14 +351,15 @@ export function drawCalloutBadge(
   const isMaydan = isMaydanGoldTheme(theme.id);
   const stage = pitchNormalizedToStage(xNorm, yNorm);
   const proj = project3D(stage.x, stage.y, 0, camera);
-  const cleanText = text.replace(/\{\{|\}\}/g, '');
-  const label = emoji ? `${emoji} ${cleanText}` : cleanText;
+  const rawLabel = emoji ? `${cleanCalloutParts(text, emoji)}` : text;
+  const label = formatRtlCanvasText(rawLabel);
 
   ctx.save();
+  applyCanvasTextDirection(ctx, label);
   ctx.font = makeFont(700, 26);
   const textW = ctx.measureText(label).width;
   const padX = 22;
-  const boxW = Math.min(340, Math.max(108, textW + padX * 2));
+  const boxW = Math.min(360, Math.max(108, textW + padX * 2));
   const boxH = 48;
 
   // Clamp callout cleanly inside safe horizontal bounds so it never clips off 1080px stage
@@ -400,6 +401,11 @@ export function drawCalloutBadge(
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 0, 2);
   ctx.restore();
+}
+
+function cleanCalloutParts(text: string, emoji: string): string {
+  const clean = text.replace(/\{\{|\}\}/g, '').trim();
+  return `${clean} ${emoji}`.trim();
 }
 
 export function drawPlayerTokens(
@@ -577,7 +583,8 @@ export function drawTacticalEvents(
   for (const ev of events) {
     if (sceneProgress < ev.startRatio) continue;
     const span = Math.max(0.01, ev.endRatio - ev.startRatio);
-    const localProgress = clamp01((sceneProgress - ev.startRatio) / span);
+    const rawLocal = clamp01((sceneProgress - ev.startRatio) / span);
+    const localProgress = ev.startRatio === 0 ? Math.max(0.1, rawLocal) : rawLocal;
     const eventElapsedMs = (sceneProgress - ev.startRatio) * sceneDurationMs;
 
     if (ev.type === 'vision_cone') {
@@ -594,7 +601,7 @@ export function drawTacticalEvents(
     } else if (ev.type === 'run') {
       drawRunVector(ctx, ev.from, ev.to, localProgress, camera, theme, tintOverride);
     } else if (ev.type === 'pulse' && sceneProgress <= ev.endRatio) {
-      drawRadarPulse(ctx, ev.x, ev.y, eventElapsedMs, camera, theme);
+      drawRadarPulse(ctx, ev.x, ev.y, Math.max(140, eventElapsedMs), camera, theme);
     }
   }
 
@@ -602,7 +609,8 @@ export function drawTacticalEvents(
   for (const ev of events) {
     if (sceneProgress < ev.startRatio) continue;
     const span = Math.max(0.01, ev.endRatio - ev.startRatio);
-    const localProgress = clamp01((sceneProgress - ev.startRatio) / span);
+    const rawLocal = clamp01((sceneProgress - ev.startRatio) / span);
+    const localProgress = ev.startRatio === 0 ? Math.max(0.12, rawLocal) : rawLocal;
     if (ev.type === 'pass') {
       drawBezierTrajectory(
         ctx,

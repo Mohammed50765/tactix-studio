@@ -8,6 +8,7 @@ import {
   PanelLeft,
   Redo2,
   Settings,
+  Trophy,
   Undo2,
 } from 'lucide-react';
 import { getTheme, isMaydanGoldTheme } from '../engine/themes';
@@ -18,6 +19,7 @@ interface TopBarProps {
   onOpenExport: () => void;
   onOpenSettings: () => void;
   onOpenIdeaVault: () => void;
+  onOpenMasterSeries: () => void;
   onOpenVoiceToTactic: () => void;
 }
 
@@ -25,6 +27,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenExport,
   onOpenSettings,
   onOpenIdeaVault,
+  onOpenMasterSeries,
   onOpenVoiceToTactic,
 }) => {
   const {
@@ -152,18 +155,30 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          data-testid="open-master-series-btn"
+          onClick={onOpenMasterSeries}
+          aria-label="خطة الـ 100 يوم"
+          title="خطة الـ 100 يوم • موسوعة ميدان السداسي (01/100 إلى 100/100)"
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-black whitespace-nowrap transition-colors"
+          style={{
+            borderColor: 'rgba(250, 204, 21, 0.6)',
+            backgroundColor: 'rgba(250, 204, 21, 0.18)',
+            color: '#FACC15',
+          }}
+        >
+          <Trophy className="h-4 w-4 shrink-0" />
+          <span>خطة الـ 100 يوم</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenIdeaVault}
           aria-label="مكتبة الأفكار (60+)"
           title="مكتبة الأفكار الفيرال الجاهزة (60+ خطة ريلز)"
-          className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold whitespace-nowrap transition-colors"
-          style={{
-            borderColor: isMaydan ? 'rgba(250, 204, 21, 0.45)' : 'rgba(201, 247, 58, 0.45)',
-            backgroundColor: isMaydan ? 'rgba(250, 204, 21, 0.14)' : 'rgba(201, 247, 58, 0.15)',
-            color: activeTheme.accent,
-          }}
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[#242B27] bg-[#141916] px-2.5 text-xs font-semibold text-[#E4EAE6] whitespace-nowrap transition-colors hover:border-[#FACC15]/50"
         >
-          <Lightbulb className="h-4 w-4 shrink-0" />
-          <span>مكتبة الأفكار (60+)</span>
+          <Lightbulb className="h-4 w-4 shrink-0" style={{ color: activeTheme.accent }} />
+          <span className="hidden sm:inline">مكتبة الأفكار</span>
         </button>
 
         <button

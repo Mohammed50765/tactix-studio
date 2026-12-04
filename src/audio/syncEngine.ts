@@ -2,6 +2,12 @@ import type { AudioMeta, ReelScene, TacticalEvent } from '../schema/projectSchem
 
 export const MIN_LOCKED_SCENE_MS = 2000;
 
+/** Crisp high-energy viral TTS playback speed (within 1.08x - 1.12x range). */
+export const DEFAULT_TTS_PLAYBACK_RATE = 1.1;
+
+/** Strict upper bound (< 150ms) for inter-scene silence padding between TTS segments. */
+export const MAX_INTER_SCENE_GAP_MS = 120;
+
 /**
  * Lockstep Audio-to-Motion duration formula:
  * scene.durationMs = Math.max(2000, Math.ceil(audioDurationSec * 1000) + paddingMs)

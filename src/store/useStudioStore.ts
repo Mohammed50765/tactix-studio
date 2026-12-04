@@ -1,6 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { audioBufferToWavBlob, trimAudioBufferSilence } from '../audio/silenceSlicer';
-import { decodeAudioBlob, extractWaveformPeaks, lockSceneToAudio, moveEventCueRatio } from '../audio/syncEngine';
+import {
+  DEFAULT_TTS_PLAYBACK_RATE,
+  MAX_INTER_SCENE_GAP_MS,
+  decodeAudioBlob,
+  extractWaveformPeaks,
+  lockSceneToAudio,
+  moveEventCueRatio,
+} from '../audio/syncEngine';
 import { type TtsConfig, loadTtsConfig, saveTtsConfig } from '../audio/ttsEngine';
 import {
   applyDualThemeBrandDefaults,
@@ -459,7 +466,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         narrationText: 'شرح تكتيكي سريع وواضح لهذه اللقطة.',
         kind: 'tactical',
         durationMs: 4000,
-        paddingMs: 350,
+        paddingMs: MAX_INTER_SCENE_GAP_MS,
         players: structuredClone(base.players),
         events: [],
       };
@@ -557,13 +564,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const peaks = extractWaveformPeaks(finalBuffer, 32);
       setWaveforms((prev) => ({ ...prev, [sceneId]: peaks }));
 
-      updateScene(sceneId, (scene) =>
-        lockSceneToAudio(scene, finalBuffer.duration, {
+      const effectiveDurationSec =
+        source === 'tts' ? finalBuffer.duration / DEFAULT_TTS_PLAYBACK_RATE : finalBuffer.duration;
+
+      updateScene(sceneId, (scene) => {
+        const tightenedScene =
+          source === 'tts'
+            ? { ...scene, paddingMs: Math.min(scene.paddingMs, MAX_INTER_SCENE_GAP_MS) }
+            : scene;
+        return lockSceneToAudio(tightenedScene, effectiveDurationSec, {
           audioBlobId,
           source,
           textHash,
-        })
-      );
+        });
+      });
     },
     [updateScene]
   );

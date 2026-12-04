@@ -2,8 +2,11 @@ import { type ReelProject, getTotalDurationMs } from '../schema/projectSchema';
 import { getAudioBlob } from '../store/db';
 import { buildProjectSfxSchedule, dbToLinear, triggerSfx } from './sfxSynth';
 import { trimAudioBufferSilence } from './silenceSlicer';
-import { decodeAudioBlob } from './syncEngine';
+import { decodeAudioBlob, DEFAULT_TTS_PLAYBACK_RATE } from './syncEngine';
 import { createBroadcastMasteringChain, normalizeChannelsToDbfs } from './voiceMastering';
+
+/** Procedural SFX background level relative to voiceover (-16dB). */
+export const SFX_MIX_GAIN_DB = -16;
 
 export interface OfflineMixOptions {
   sampleRate?: number;
@@ -11,6 +14,8 @@ export interface OfflineMixOptions {
   enableSfx?: boolean;
   /** Automatically trim leading/trailing silence on TTS clips during offline mix (default true). */
   trimTtsSilence?: boolean;
+  /** Playback rate multiplier applied to TTS voiceover segments (default 1.10x). */
+  ttsPlaybackRate?: number;
 }
 
 export interface SceneAudioTimelineSlot {
@@ -113,11 +118,21 @@ export async function renderOfflineMasterMixWithSync(
               ? trimAudioBufferSilence(decoded).buffer
               : decoded;
 
+          const playbackRate =
+            slot.audioSource === 'tts'
+              ? Math.max(1, Math.min(1.25, options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE))
+              : 1;
           // Clamp playback strictly to scene duration so speech never bleeds into the next scene
-          const playableDurationSec = Math.min(finalBuffer.duration, slot.durationSec);
+          const playableDurationSec = Math.min(
+            finalBuffer.duration / playbackRate,
+            slot.durationSec
+          );
           if (playableDurationSec > 0.005) {
             const src = offline.createBufferSource();
             src.buffer = finalBuffer;
+            if (src.playbackRate && typeof src.playbackRate.value === 'number') {
+              src.playbackRate.value = playbackRate;
+            }
 
             if (enableBroadcastEq) {
               const chain = createBroadcastMasteringChain(offline);
@@ -141,10 +156,10 @@ export async function renderOfflineMasterMixWithSync(
     }
   }
 
-  // Schedule procedural Web Audio SFX
+  // Schedule procedural Web Audio SFX mixed cleanly at -16dB under voiceover
   if (enableSfx) {
     const sfxBus = offline.createGain();
-    sfxBus.gain.value = 0.72;
+    sfxBus.gain.value = dbToLinear(SFX_MIX_GAIN_DB);
     sfxBus.connect(offline.destination);
 
     const cues = buildProjectSfxSchedule(project);

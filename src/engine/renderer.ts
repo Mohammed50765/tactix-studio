@@ -236,18 +236,49 @@ export function renderFrame(
     }
   }
 
-  // 4. Evaluate Cinematic Camera Rig (POV Drop, Ball-Tracking Slow-Mo, & 3px 120ms Impact Shake)
+  // 4. Evaluate Cinematic & Smart Auto-Camera Rig (Smart-Auto easeInOutCubic, POV Drop, Ball-Tracking, Impact Shake)
+  const effectiveCameraRig =
+    scene.vfx?.cameraRig ??
+    (scene.kind === 'tactical' || scene.kind === 'wrong_vs_right'
+      ? { mode: 'smart-auto' as const, zoomLevel: 1.38, enableImpactShake: true }
+      : undefined);
+
   const rigState = computeCinematicCameraRig(
     baseCamera,
-    scene.vfx?.cameraRig,
+    effectiveCameraRig,
     activePlayers,
     scene.events,
     localTimeMs,
-    scene.durationMs
+    scene.durationMs,
+    { beatRole: scene.beatRole, kind: scene.kind, vfx: scene.vfx }
   );
   let camera = rigState.camera;
   extrusionFactor = Math.max(extrusionFactor, rigState.extrusionBoost);
   const sceneProgress = rigState.slowMoRemappedProgress;
+
+  // Frame-0 & continuous run-path player motion: smoothly glide players along active run events
+  if (scene.kind !== 'outro' && scene.events.length > 0) {
+    const activeRuns = scene.events.filter(
+      (ev): ev is Extract<typeof ev, { type: 'run' }> =>
+        ev.type === 'run' && Boolean(ev.playerId) && sceneProgress >= ev.startRatio
+    );
+    if (activeRuns.length > 0) {
+      activePlayers = activePlayers.map((pl) => {
+        const run = activeRuns.find((r) => r.playerId === pl.id);
+        if (!run) return pl;
+        const span = Math.max(0.01, run.endRatio - run.startRatio);
+        const rawT = clamp01((sceneProgress - run.startRatio) / span);
+        // Subtle head-start at Frame 0 when startRatio === 0 so players are visibly moving at t = 0.0s
+        const t = run.startRatio === 0 ? Math.max(0.08, rawT) : rawT;
+        const eased = easeMorphCubic(t);
+        return {
+          ...pl,
+          x: lerp(run.from.x, run.to.x, eased),
+          y: lerp(run.from.y, run.to.y, eased),
+        };
+      });
+    }
+  }
 
   // Seamless Infinite Loop: final 600ms of entire Reel morphs cleanly back to 00:00 frame coordinates
   const timeRemainingTotal = totalDurationMs - Math.min(totalDurationMs, Math.max(0, timeMs));
@@ -421,7 +452,22 @@ export function renderFrame(
       // Fog of War & Blindspot layer
       drawFogOfWar(ctx, scene.vfx?.fogOfWar, activePlayers, sceneTimeSec, camera, theme);
 
-      drawTacticalEvents(ctx, scene.events, effectiveProgress, scene.durationMs, camera, theme);
+      // Beat 2 (The Mistake) renders glowing Tactical Crimson-Red arrows; Beat 3 (The Fix) uses Champagne-Gold
+      const beatTintOverride =
+        scene.beatRole === 'mistake'
+          ? theme.danger
+          : scene.beatRole === 'fix'
+          ? theme.accent
+          : undefined;
+      drawTacticalEvents(
+        ctx,
+        scene.events,
+        effectiveProgress,
+        scene.durationMs,
+        camera,
+        theme,
+        beatTintOverride
+      );
 
       // Ghost Feint Trails & Pre-Receive Scan Radars
       drawGhostTrails(
@@ -549,7 +595,14 @@ export function renderFrame(
   // 12. Scene Header / Outro / Watermark
   const hasSeriesBadge = Boolean(project.brand.seriesTag?.replace(/\{\{|\}\}/g, '').trim());
   if (scene.kind === 'outro') {
-    drawOutroOverlay(ctx, scene, project.brand, localTimeMs, theme);
+    drawOutroOverlay(
+      ctx,
+      scene,
+      project.brand,
+      localTimeMs,
+      theme,
+      project.launchPack?.storyTeaser?.viralCommentCTA
+    );
   } else {
     drawSceneHeader(ctx, scene, localTimeMs, theme, hasSeriesBadge);
     drawWatermark(ctx, project.brand, theme);

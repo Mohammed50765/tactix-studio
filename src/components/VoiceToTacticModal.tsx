@@ -9,6 +9,10 @@ import {
   buildProjectFromIdeaBlueprint,
   sanitizeDocumentaryCopy,
 } from '../data/ideaVault';
+import {
+  buildMultiSignalArabicCaption,
+  toBroadcastTacticalArabic,
+} from '../data/masterSeries100';
 import { getTheme } from '../engine/themes';
 import { useStudioStore } from '../store/useStudioStore';
 
@@ -90,25 +94,29 @@ export const VoiceToTacticModal: React.FC<VoiceToTacticModalProps> = ({ open, on
 
       const prompt = `${PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT}
 
-حوّل الفكرة التكتيكية التالية (أو التسجيل الصوتي المرفق) إلى JSON كامل لمشروع ريل تكتيكي من 7 مشاهد (إجمالي المدة 26 إلى 38 ثانية) بالحقول التالية:
+حوّل الفكرة التكتيكية التالية (أو التسجيل الصوتي المرفق) إلى JSON كامل لريل سداسي 6v6 من 4 نبضات زمنية دقيقة (إجمالي المدة بين 25 و35 ثانية وإجمالي كلمات التعليق الصوتي بين 55 و75 كلمة فقط) بالحقول التالية:
 {
-  "title": "عنوان تكتيكي قصير وحاد (2-4 كلمات)",
-  "shockHook": "هوك صدمة يفضح الخطأ التكتيكي الشائع فوراً",
-  "curiosityHook": "هوك فضول يكشف السر التكتيكي بين الخطوط",
-  "challengeHook": "هوك تحدي بصري لمراقبة اللاعب رقم 10",
+  "title": "عنوان تكتيكي صادم (2-5 كلمات بحد أقصى)",
+  "shockHook": "جملة افتتاحية حادة تفضح الخطأ فوراً بدون أي تحية",
+  "curiosityHook": "عنوان فرعي يكشف السر التكتيكي",
+  "challengeHook": "تحدي بصري لمتابعة رقم 10",
   "openingLine": "بداية الجملة للحلقة اللانهائية",
   "closingLine": "نهاية الجملة المكملة للبداية",
   "promptSeed": "شرح التحرك التكتيكي بمصطلحات كروية أصيلة",
   "pinnedComment": "سؤال جدلي للتعليقات",
+  "storyTeaser": {
+    "storyHookTitle": "عنوان ستوري تشويقي (بحد أقصى 5 كلمات)",
+    "pollQuestion": "سؤال تصويت مباشر مرتبط بالحلقة",
+    "pollOption1": "خيار أول قصير (2-4 كلمات)",
+    "pollOption2": "خيار ثانٍ قصير (2-4 كلمات)",
+    "viralCommentCTA": "سؤال نقاشي أو طلب منشن زميل في آخر 6 ثوانٍ"
+  },
   "recommendedVfx": ["fog-of-war", "laser-lane", "ghost-trail", "scan-radar", "threat-meter", "open-space"],
   "scenes": [
-    { "title": "عنوان 2-4 كلمات", "subtitle": "عنوان فرعي", "narrationText": "12-22 كلمة بإيقاع وثائقي ووقفات (...)", "durationMs": 2400 },
-    { "title": "فخ المراقبة", "subtitle": "الخطأ الشائع", "narrationText": "12-22 كلمة تشرح لماذا يفشل 90% من اللاعبين (...)", "durationMs": 5000 },
-    { "title": "النقطة العمياء", "subtitle": "التحرك الخفي", "narrationText": "12-22 كلمة تشرح المسح المزدوج وسحب الرقيب (...)", "durationMs": 5200 },
-    { "title": "انكسار الخط!", "subtitle": "فتح زاوية التمرير", "narrationText": "12-22 كلمة تشرح انهيار الدفاع وانفتاح الممر (...)", "durationMs": 5500 },
-    { "title": "التوقيت القاتل", "subtitle": "الإنهاء الحاسم", "narrationText": "12-22 كلمة تشرح التمريرة بين الخطوط والتسديد (...)", "durationMs": 5000 },
-    { "title": "قواعد الحسم", "subtitle": "خلاصة التطبيق", "narrationText": "12-22 كلمة تلخص القواعد الثلاث بوضوح (...)", "durationMs": 4200 },
-    { "title": "حلقة التكتيك", "subtitle": "سؤال التعليقات", "narrationText": "12-22 كلمة تنتهي بجملة الجسر للحلقة اللانهائية (...)", "durationMs": 3900 }
+    { "title": "هوك صادم (≤5 كلمات)", "subtitle": "سلسلة ذكاء السداسي", "narrationText": "8-11 كلمة تفضح الخطأ فوراً", "durationMs": 3000 },
+    { "title": "الخطأ القاتل", "subtitle": "لماذا تخسر الكرة؟", "narrationText": "17-21 كلمة تشرح الخطأ التكتيكي باللون القرمزي", "durationMs": 9000 },
+    { "title": "الحل الذهبي", "subtitle": "فتح زاوية التمرير", "narrationText": "22-27 كلمة تشرح التصحيح ومسار التمرير والإنهاء", "durationMs": 13000 },
+    { "title": "شاركنا قرارك", "subtitle": "سؤال نقاشي للجمهور", "narrationText": "10-13 كلمة تحفز التعليق أو منشن زميل الفريق", "durationMs": 6000 }
   ]
 }
 وصف المستخدم: ${sanitizeDocumentaryCopy(spokenBrief)}`;
@@ -152,6 +160,10 @@ export const VoiceToTacticModal: React.FC<VoiceToTacticModalProps> = ({ open, on
         (typeof parsedAi?.shockHook === 'string' && parsedAi.shockHook) ||
           '90% من اللاعبين يقعون في فخ المراقبة قبل استلام الكرة!'
       );
+      const aiStory =
+        parsedAi?.storyTeaser && typeof parsedAi.storyTeaser === 'object'
+          ? (parsedAi.storyTeaser as Record<string, string>)
+          : undefined;
 
       const customBlueprint = {
         ...fallbackBase,
@@ -181,22 +193,39 @@ export const VoiceToTacticModal: React.FC<VoiceToTacticModalProps> = ({ open, on
         recommendedVfx: Array.isArray(parsedAi?.recommendedVfx)
           ? (parsedAi.recommendedVfx as string[])
           : detectedVfx,
-        promptSeed: sanitizeDocumentaryCopy(
+        promptSeed: toBroadcastTacticalArabic(
           (typeof parsedAi?.promptSeed === 'string' && parsedAi.promptSeed) || briefText
         ),
-        pinnedComment:
-          (typeof parsedAi?.pinnedComment === 'string' && parsedAi.pinnedComment) ||
-          'هل تعتمد على سحب الرقيب أم التمرير المباشر؟ شاركنا بالتعليقات 👇',
+        seoCaption: buildMultiSignalArabicCaption({
+          summaryLine: `${title} — ${toBroadcastTacticalArabic((typeof parsedAi?.promptSeed === 'string' && parsedAi.promptSeed) || briefText)}`,
+          debatePrompt:
+            aiStory?.viralCommentCTA ||
+            (typeof parsedAi?.pinnedComment === 'string' && parsedAi.pinnedComment) ||
+            'هل يطبّق فريقك هذه القاعدة في مباريات السداسي أم يعتمد على الحلول الفردية؟ شاركنا رأيك',
+          hashtags: [
+            '#تكتيك_السداسي',
+            '#كرة_القدم_السداسية',
+            '#تحليل_تكتيكي',
+            '#ذكاء_كروي',
+            '#موسوعة_ميدان',
+            '#ميدان_6v6',
+          ],
+        }),
+        pinnedComment: toBroadcastTacticalArabic(
+          aiStory?.viralCommentCTA ||
+            (typeof parsedAi?.pinnedComment === 'string' && parsedAi.pinnedComment) ||
+            'أشر إلى زميلك في فريق السداسي: هل يطبّق هذه القاعدة أم يفقد الكرة؟ 👇'
+        ),
       };
 
       const baseBuilt = buildProjectFromIdeaBlueprint(customBlueprint, project.brand);
       const aiScenes = Array.isArray(parsedAi?.scenes)
         ? (parsedAi.scenes as AiSceneBeat[])
         : undefined;
-      const finalProject = applyAiScriptDeckToProject(baseBuilt, aiScenes);
+      const finalProject = applyAiScriptDeckToProject(baseBuilt, aiScenes, aiStory);
 
       loadProject(finalProject);
-      pushToast('تم بناء ريل تكتيكي كامل (7 مشاهد • 31 ثانية) على الملعب ⚡', 'success');
+      pushToast('تم بناء ريل فيرال من 4 نبضات (31 ثانية) مع بطاقة ستوري مترابطة ⚡', 'success');
       onClose();
     } finally {
       setIsBuilding(false);

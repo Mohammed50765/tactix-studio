@@ -13,7 +13,8 @@ export type SfxKind =
   | 'heartbeatPulse'
   | 'netSwishAndRoar'
   | 'threatTick'
-  | 'laserShatter';
+  | 'laserShatter'
+  | 'errorBuzz';
 
 export interface ScheduledSfx {
   timeSec: number;
@@ -42,6 +43,7 @@ export const SFX_SPECS: Record<SfxKind, SfxParamSpec> = {
   netSwishAndRoar: { durationSec: 0.92, startFreqHz: 1800, endFreqHz: 420, gainDb: -8 },
   threatTick: { durationSec: 0.018, startFreqHz: 1200, endFreqHz: 1200, gainDb: -13 },
   laserShatter: { durationSec: 0.16, startFreqHz: 2200, endFreqHz: 640, gainDb: -9 },
+  errorBuzz: { durationSec: 0.24, startFreqHz: 115, endFreqHz: 58, gainDb: -8 },
 };
 
 export function dbToLinear(db: number): number {
@@ -303,6 +305,54 @@ export function playLaserShatter(
 }
 
 /**
+ * 6. Muted low buzz/thud when a tactical error zone or crimson arrow highlights.
+ */
+export function playErrorBuzz(
+  ctx: BaseAudioContext,
+  destination: AudioNode,
+  startTime = 0,
+  gainMultiplier = 1
+): void {
+  const t0 = Math.max(0, startTime);
+  const dur = 0.24;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(Math.max(0.0001, gainMultiplier), t0);
+  master.connect(destination);
+
+  // Muted low thud body (115Hz -> 58Hz triangle)
+  const thud = ctx.createOscillator();
+  thud.type = 'triangle';
+  thud.frequency.setValueAtTime(115, t0);
+  thud.frequency.exponentialRampToValueAtTime(58, t0 + dur);
+
+  // Subtle low-passed sawtooth buzz layer
+  const buzz = ctx.createOscillator();
+  buzz.type = 'sawtooth';
+  buzz.frequency.setValueAtTime(92, t0);
+  buzz.frequency.exponentialRampToValueAtTime(64, t0 + dur);
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(260, t0);
+  lp.Q.setValueAtTime(1.2, t0);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(dbToLinear(-8), t0 + 0.018);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  thud.connect(lp);
+  buzz.connect(lp);
+  lp.connect(env);
+  env.connect(master);
+
+  thud.start(t0);
+  buzz.start(t0);
+  thud.stop(t0 + dur + 0.02);
+  buzz.stop(t0 + dur + 0.02);
+}
+
+/**
  * 100% Procedural Web Audio Tactical SFX trigger (zero external MP3 assets).
  */
 export function triggerSfx(
@@ -329,6 +379,9 @@ export function triggerSfx(
       return;
     case 'laserShatter':
       playLaserShatter(ctx, destination, t0, gainMultiplier);
+      return;
+    case 'errorBuzz':
+      playErrorBuzz(ctx, destination, t0, gainMultiplier);
       return;
     default:
       break;
@@ -544,11 +597,19 @@ export function buildProjectSfxSchedule(project: ReelProject): ScheduledSfx[] {
     }
 
     if (scene.kind === 'intro_3d') {
-      cues.push({ timeSec: sceneStartSec + 0.04, kind: 'whoosh3D', gain: 0.9 });
-    } else if (scene.kind === 'outro') {
+      cues.push({ timeSec: sceneStartSec + 0.04, kind: 'whoosh3D', gain: 0.88 });
+    } else if (scene.kind === 'outro' || scene.beatRole === 'cta') {
       cues.push({ timeSec: sceneStartSec + 0.05, kind: 'logoImpact', gain: 0.95 });
+    } else if (scene.beatRole === 'fix') {
+      // Soft airy whoosh on Mistake -> Tactical Fix phase transition
+      cues.push({ timeSec: sceneStartSec, kind: 'whoosh3D', gain: 0.92 });
     } else if (i > 0) {
       cues.push({ timeSec: sceneStartSec, kind: 'sceneSwipe', gain: 0.85 });
+    }
+
+    // Muted low buzz/thud when Beat 2 tactical error zone highlights
+    if (scene.beatRole === 'mistake') {
+      cues.push({ timeSec: sceneStartSec + 0.14, kind: 'errorBuzz', gain: 0.92 });
     }
 
     // Pause-and-Guess / Debate trap heartbeat pulses
@@ -584,10 +645,16 @@ export function buildProjectSfxSchedule(project: ReelProject): ScheduledSfx[] {
     }
 
     if (scene.kind === 'wrong_vs_right' && scene.wrongRightConfig) {
-      cues.push({ timeSec: sceneStartSec + durSec * 0.42, kind: 'rewindSfx', gain: 0.95 });
+      cues.push({ timeSec: sceneStartSec + 0.12, kind: 'errorBuzz', gain: 0.9 });
+      cues.push({ timeSec: sceneStartSec + durSec * 0.42, kind: 'whoosh3D', gain: 0.9 });
+      cues.push({ timeSec: sceneStartSec + durSec * 0.44, kind: 'rewindSfx', gain: 0.88 });
       for (const ev of scene.wrongRightConfig.wrongEvents) {
         if (ev.type === 'pass' || ev.type === 'shot') {
-          cues.push({ timeSec: sceneStartSec + durSec * 0.42 * ev.startRatio, kind: 'ballKick' });
+          const evTime = sceneStartSec + durSec * 0.42 * ev.startRatio;
+          cues.push({ timeSec: evTime, kind: 'ballKick', gain: 0.8 });
+          if (ev.type === 'pass') {
+            cues.push({ timeSec: evTime + 0.012, kind: 'lineTick', gain: 0.85 });
+          }
         }
       }
       for (const ev of scene.wrongRightConfig.rightEvents) {
@@ -597,6 +664,9 @@ export function buildProjectSfxSchedule(project: ReelProject): ScheduledSfx[] {
             timeSec: shotStart,
             kind: 'ballKick',
           });
+          if (ev.type === 'pass') {
+            cues.push({ timeSec: shotStart + 0.012, kind: 'calloutPop', gain: 0.78 });
+          }
           if (ev.type === 'shot') {
             const shotEnd = sceneStartSec + durSec * (0.54 + 0.46 * ev.endRatio);
             cues.push({ timeSec: shotEnd, kind: 'netSwishAndRoar', gain: 0.9 });
@@ -604,7 +674,7 @@ export function buildProjectSfxSchedule(project: ReelProject): ScheduledSfx[] {
         } else if (ev.type === 'callout') {
           cues.push({
             timeSec: sceneStartSec + durSec * (0.54 + 0.46 * ev.startRatio),
-            kind: 'calloutPop',
+            kind: ev.tone === 'danger' ? 'errorBuzz' : 'calloutPop',
           });
         }
       }
@@ -612,14 +682,21 @@ export function buildProjectSfxSchedule(project: ReelProject): ScheduledSfx[] {
 
     for (const ev of scene.events) {
       const evTime = sceneStartSec + ev.startRatio * durSec;
-      if (ev.type === 'pass' || ev.type === 'shot') {
-        cues.push({ timeSec: evTime, kind: 'ballKick', gain: ev.type === 'shot' ? 1 : 0.85 });
-        if (ev.type === 'shot') {
-          const goalTime = sceneStartSec + ev.endRatio * durSec;
-          cues.push({ timeSec: goalTime, kind: 'netSwishAndRoar', gain: 0.92 });
-        }
+      if (ev.type === 'pass') {
+        // Crisp subtle pop/tick synced to ball pass + soft leather touch
+        cues.push({ timeSec: evTime, kind: 'calloutPop', gain: 0.78 });
+        cues.push({ timeSec: evTime + 0.014, kind: 'lineTick', gain: 0.86 });
+        cues.push({ timeSec: evTime, kind: 'ballKick', gain: 0.72 });
+      } else if (ev.type === 'shot') {
+        cues.push({ timeSec: evTime, kind: 'ballKick', gain: 1 });
+        const goalTime = sceneStartSec + ev.endRatio * durSec;
+        cues.push({ timeSec: goalTime, kind: 'netSwishAndRoar', gain: 0.92 });
       } else if (ev.type === 'callout') {
-        cues.push({ timeSec: evTime, kind: 'calloutPop', gain: 0.8 });
+        cues.push({
+          timeSec: evTime,
+          kind: ev.tone === 'danger' ? 'errorBuzz' : 'calloutPop',
+          gain: ev.tone === 'danger' ? 0.9 : 0.8,
+        });
       } else if (ev.type === 'formation_bands') {
         for (let b = 0; b < ev.bands.length; b++) {
           cues.push({ timeSec: evTime + b * 0.3, kind: 'lineTick', gain: 0.8 });

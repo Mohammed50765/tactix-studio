@@ -2,7 +2,7 @@ import { pitchNormalizedToStage } from '../../schema/defaults';
 import type { OpenSpaceZone } from '../../schema/projectSchema';
 import { clamp01, easeInOutSine, lerp } from '../easing';
 import { type Camera3D, project3D } from '../projection3d';
-import { makeFont } from '../textLayout';
+import { applyCanvasTextDirection, formatRtlCanvasText, makeFont } from '../textLayout';
 import { type BrandTheme, isMaydanGoldTheme } from '../themes';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -78,8 +78,11 @@ export function drawOpenSpaceZones(
     });
 
     const pulse = 0.72 + 0.28 * Math.sin(sceneTimeSec * 6.5);
-    // In Maydan Gold, open space corridors strictly use Metallic Royal Gold (#FACC15 / [250, 204, 21])
-    const [r, g, b] = isMaydan
+    const isDangerZone = zone.color === 'danger';
+    // Tactical Crimson-Red (#F43F5E) strictly for exposed error zones; Champagne-Gold (#FACC15) for Maydan Gold fix corridors
+    const [r, g, b] = isDangerZone
+      ? [244, 63, 94]
+      : isMaydan
       ? [250, 204, 21]
       : zone.color === 'emerald'
       ? [16, 185, 129]
@@ -97,8 +100,8 @@ export function drawOpenSpaceZones(
     }
     ctx.closePath();
 
-    // Base translucent glow fill (rgba(250, 204, 21, 0.24) peak for Maydan Gold)
-    const baseFillAlpha = isMaydan ? 0.24 * pulse : 0.16 * pulse;
+    // Base translucent glow fill
+    const baseFillAlpha = isDangerZone ? 0.28 * pulse : isMaydan ? 0.24 * pulse : 0.16 * pulse;
     ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${baseFillAlpha.toFixed(3)})`;
     ctx.fill();
 
@@ -134,6 +137,14 @@ export function drawOpenSpaceZones(
     ctx.stroke();
     ctx.restore();
 
+    // Rebuild polygon path before stroking perimeter (ctx.restore does not restore path)
+    ctx.beginPath();
+    ctx.moveTo(projectedPts[0]!.x, projectedPts[0]!.y);
+    for (let i = 1; i < projectedPts.length; i++) {
+      ctx.lineTo(projectedPts[i]!.x, projectedPts[i]!.y);
+    }
+    ctx.closePath();
+
     // Pulsing neon/gold perimeter border
     ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.88 * pulse).toFixed(3)})`;
     ctx.lineWidth = 3;
@@ -149,25 +160,34 @@ export function drawOpenSpaceZones(
       ctx.fill();
     }
 
-    // Floating tag at centroid ("مساحة مفتوحة!")
+    // Floating tag at centroid ("مساحة مفتوحة!" / "ثغرة مكشوفة!")
     const centroidNorm = computePolygonCentroid(activeNormPts);
     const centroidStage = pitchNormalizedToStage(centroidNorm.x, centroidNorm.y);
     const centroidProj = project3D(centroidStage.x, centroidStage.y, 0, camera);
-    const tagText = (zone.label || 'مساحة مفتوحة!').replace(/\{\{|\}\}/g, '');
+    const tagText = formatRtlCanvasText(zone.label || (isDangerZone ? 'مساحة مكشوفة!' : 'مساحة مفتوحة!'));
 
+    applyCanvasTextDirection(ctx, tagText);
     ctx.font = makeFont(700, 24);
-    const tagW = Math.max(145, ctx.measureText(tagText).width + 32);
-    const tagH = 40;
+    const tagW = Math.max(145, ctx.measureText(tagText).width + 36);
+    const tagH = 42;
 
-    ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.9)';
-    ctx.strokeStyle = isMaydan ? 'rgba(234, 179, 8, 0.4)' : `rgb(${r}, ${g}, ${b})`;
-    ctx.lineWidth = isMaydan ? 1.5 : 2;
+    ctx.fillStyle = isDangerZone
+      ? 'rgba(24, 9, 14, 0.92)'
+      : isMaydan
+      ? 'rgba(11, 14, 20, 0.88)'
+      : 'rgba(11, 13, 12, 0.9)';
+    ctx.strokeStyle = isDangerZone
+      ? '#F43F5E'
+      : isMaydan
+      ? 'rgba(234, 179, 8, 0.4)'
+      : `rgb(${r}, ${g}, ${b})`;
+    ctx.lineWidth = isDangerZone ? 2 : isMaydan ? 1.5 : 2;
     ctx.beginPath();
     ctx.roundRect(centroidProj.x - tagW * 0.5, centroidProj.y - tagH * 0.5, tagW, tagH, 12);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isMaydan ? '#FACC15' : `rgb(${r}, ${g}, ${b})`;
+    ctx.fillStyle = isDangerZone ? '#FDA4AF' : isMaydan ? '#FACC15' : `rgb(${r}, ${g}, ${b})`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(tagText, centroidProj.x, centroidProj.y + 1);

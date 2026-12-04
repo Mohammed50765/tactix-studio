@@ -8,6 +8,7 @@ import {
   trimAudioBlobSilence,
   trimAudioBufferSilence,
 } from './silenceSlicer';
+import { DEFAULT_TTS_PLAYBACK_RATE } from './syncEngine';
 import { VoicePlaybackController } from './voicePlaybackController';
 import { resolveSceneAtTime } from '../engine/renderer';
 import { resolveCaptionSyncState } from '../engine/vfx/kineticCaptions';
@@ -211,7 +212,7 @@ test('VoicePlaybackController reports real AudioContext playback time and freeze
   const mid = ctrl.getActiveAudioClock(scene, fakeCtx);
   assert.equal(mid.isPlaying, true);
   assert.ok(mid.elapsedMs !== null && Math.abs(mid.elapsedMs - 1250) < 20, `Expected ~1250ms, got ${mid.elapsedMs}`);
-  assert.equal(mid.durationMs, 2500);
+  assert.equal(mid.durationMs, Math.round(2500 / DEFAULT_TTS_PLAYBACK_RATE));
 
   mockCurrentTime = 12.8; // 2.8s elapsed > 2.5s speech duration -> silent tail
   const ended = ctrl.getActiveAudioClock(scene, fakeCtx);

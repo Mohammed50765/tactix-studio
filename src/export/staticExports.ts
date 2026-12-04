@@ -1,11 +1,69 @@
 import { buildRenderCaches } from '../engine/caches';
 import { type RenderAssets, renderFrame } from '../engine/renderer';
-import { computeWrappedLines, makeFont, stripTemplateBrackets } from '../engine/textLayout';
+import {
+  applyCanvasTextDirection,
+  computeWrappedLines,
+  formatRtlCanvasText,
+  makeFont,
+  stripTemplateBrackets,
+} from '../engine/textLayout';
 import { getTheme, isMaydanGoldTheme } from '../engine/themes';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, CAROUSEL_HEIGHT, CAROUSEL_WIDTH } from '../schema/defaults';
 import type { ReelProject } from '../schema/projectSchema';
 import { resolveProjectLaunchPack } from '../utils/viralAudit';
 import { sanitizeFilename, triggerBlobDownload } from './mp4Exporter';
+
+export interface StoryBridgeLayout {
+  cardX: number;
+  cardY: number;
+  cardW: number;
+  cardH: number;
+  badgeY: number;
+  badgeH: number;
+  titleStartY: number;
+  titleLineHeight: number;
+  pollX: number;
+  pollY: number;
+  pollW: number;
+  pollH: number;
+}
+
+/**
+ * Pure deterministic layout for the 1080x1920 Story Teaser PNG.
+ * Keeps the top title card tight around the typography (zero excess vertical void)
+ * and aligns the bottom dotted poll container neatly for Instagram's native Poll sticker.
+ */
+export function computeStoryBridgeLayout(titleLineCount: number): StoryBridgeLayout {
+  const clampedLines = Math.max(1, Math.min(2, Math.round(titleLineCount)));
+  const cx = CANVAS_WIDTH * 0.5;
+  const cardW = 880;
+  const cardY = 236;
+  const badgeY = cardY + 26;
+  const badgeH = 44;
+  const titleStartY = cardY + 94;
+  const titleLineHeight = 58;
+  const bottomPad = 26;
+  const cardH = 94 + clampedLines * titleLineHeight + bottomPad;
+
+  const pollW = 820;
+  const pollH = 300;
+  const pollY = 1230;
+
+  return {
+    cardX: cx - cardW * 0.5,
+    cardY,
+    cardW,
+    cardH,
+    badgeY,
+    badgeH,
+    titleStartY,
+    titleLineHeight,
+    pollX: cx - pollW * 0.5,
+    pollY,
+    pollW,
+    pollH,
+  };
+}
 
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise<Blob>((resolve, reject) => {
@@ -53,13 +111,14 @@ export async function exportReelCoverPng(
 
 /**
  * 5.3 Story Bridge PNG Exporter ("تصدير صورة ستوري تمهيدية (PNG)"):
- * Renders a 1080x1920 dramatic tactical frame with a darkened glass card, teaser title,
- * and a dedicated empty poll sticker zone ("ضع ملصق التصويت هنا 👇") to warm up the audience on Stories.
+ * Renders a 1080x1920 dramatic tactical frame with a tight obsidian-glass title card,
+ * properly formatted Arabic RTL typography, and a neatly aligned dotted Poll sticker container.
+ * When `hideGuideText` is true, exports a clean empty dotted box ready for Instagram's native Poll sticker.
  */
 export async function exportStoryBridgePng(
   project: ReelProject,
   timeMs: number,
-  options?: { assets?: RenderAssets }
+  options?: { assets?: RenderAssets; hideGuideText?: boolean }
 ): Promise<{ blob: Blob; filename: string }> {
   if (typeof document !== 'undefined' && document.fonts) {
     await document.fonts.ready;
@@ -75,6 +134,7 @@ export async function exportStoryBridgePng(
   const theme = getTheme(project.themeId);
   const isMaydan = isMaydanGoldTheme(theme.id);
   const caches = buildRenderCaches(theme);
+  const hideGuideText = Boolean(options?.hideGuideText);
 
   // Render the dramatic tactical frame at the selected timestamp
   renderFrame(ctx, timeMs, project, theme, caches, {
@@ -85,89 +145,133 @@ export async function exportStoryBridgePng(
   });
 
   const pack = resolveProjectLaunchPack(project);
+  const teaser = pack.storyTeaser;
   const cx = CANVAS_WIDTH * 0.5;
 
+  const rawHookTitle = stripTemplateBrackets(
+    teaser?.storyHookTitle || pack.coverTitles.shock || project.name
+  );
+  const titleFont = makeFont(900, 46);
+  const titleLines = computeWrappedLines(ctx, rawHookTitle, titleFont, 780).slice(0, 2);
+  const layout = computeStoryBridgeLayout(titleLines.length);
+
   ctx.save();
-  // Darkened glass overlay across the stage
-  ctx.fillStyle = isMaydan ? 'rgba(6, 7, 9, 0.72)' : 'rgba(8, 11, 10, 0.66)';
+  // Darkened matte obsidian glass veil across the stage
+  ctx.fillStyle = isMaydan ? 'rgba(6, 7, 9, 0.70)' : 'rgba(8, 11, 10, 0.64)';
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-  // Top Teaser Glass Card
-  const cardW = 900;
-  const cardH = 380;
-  const cardX = cx - cardW * 0.5;
-  const cardY = 260;
-
-  ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.92)' : 'rgba(14, 19, 17, 0.94)';
+  // Compact Top Teaser Glass Card (tight vertical proportions around typography)
+  ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.94)' : 'rgba(14, 19, 17, 0.94)';
   ctx.strokeStyle = theme.accent;
-  ctx.lineWidth = isMaydan ? 2.5 : 3.5;
+  ctx.lineWidth = isMaydan ? 2.5 : 3;
   ctx.beginPath();
-  ctx.roundRect(cardX, cardY, cardW, cardH, 32);
+  ctx.roundRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH, 28);
   ctx.fill();
   ctx.stroke();
 
-  // Badge pill
+  // Compact champagne-gold badge pill
+  const badgeW = 330;
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
-  ctx.roundRect(cx - 170, cardY + 34, 340, 48, 24);
+  ctx.roundRect(cx - badgeW * 0.5, layout.badgeY, badgeW, layout.badgeH, 22);
   ctx.fill();
 
+  const badgeText = formatRtlCanvasText('ريل تكتيكي جديد بعد قليل');
+  applyCanvasTextDirection(ctx, badgeText);
   ctx.fillStyle = '#090B10';
-  ctx.font = makeFont(900, 24);
+  ctx.font = makeFont(900, 22);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('🔥 ريل تكتيكي جديد بعد قليل', cx, cardY + 59);
+  ctx.fillText(badgeText, cx, layout.badgeY + layout.badgeH * 0.5 + 1);
 
-  // Teaser Shock Question / Title
-  const titleFont = makeFont(900, 46);
-  const titleLines = computeWrappedLines(
-    ctx,
-    stripTemplateBrackets(pack.coverTitles.shock),
-    titleFont,
-    780
-  );
+  // Tightly centered RTL Story Hook Title (max 2 crisp lines)
   ctx.font = titleFont;
   ctx.fillStyle = theme.textPrimary;
-  ctx.textBaseline = 'top';
-  let ty = cardY + 115;
-  for (const line of titleLines.slice(0, 3)) {
-    ctx.fillText(line.plainText, cx, ty);
-    ty += 62;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < titleLines.length; i++) {
+    const lineText = formatRtlCanvasText(titleLines[i]!.plainText);
+    applyCanvasTextDirection(ctx, lineText);
+    const lineCenterY = layout.titleStartY + i * layout.titleLineHeight + layout.titleLineHeight * 0.45;
+    ctx.fillText(lineText, cx, lineCenterY);
   }
 
-  // Dedicated Poll Sticker Zone ("ضع ملصق التصويت هنا 👇")
-  const pollW = 820;
-  const pollH = 340;
-  const pollX = cx - pollW * 0.5;
-  const pollY = 1140;
-
-  ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.88)';
+  // Dedicated Bottom Dotted Poll Container (aligned cleanly for Instagram native Poll sticker)
+  ctx.fillStyle = isMaydan ? 'rgba(10, 13, 18, 0.88)' : 'rgba(11, 13, 12, 0.88)';
   ctx.strokeStyle = theme.accent;
   ctx.lineWidth = 3;
-  ctx.setLineDash([18, 12]);
+  ctx.setLineDash([16, 12]);
   ctx.beginPath();
-  ctx.roundRect(pollX, pollY, pollW, pollH, 28);
+  ctx.roundRect(layout.pollX, layout.pollY, layout.pollW, layout.pollH, 26);
   ctx.fill();
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.fillStyle = theme.accent;
-  ctx.font = makeFont(900, 36);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('ضع ملصق التصويت هنا 👇', cx, pollY + 110);
+  // Render guide text & coupled poll preview ONLY when hideGuideText is false
+  if (!hideGuideText) {
+    const guideHeader = formatRtlCanvasText('ضع ملصق التصويت هنا 👇');
+    applyCanvasTextDirection(ctx, guideHeader);
+    ctx.fillStyle = theme.accent;
+    ctx.font = makeFont(900, 30);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(guideHeader, cx, layout.pollY + 56);
 
-  ctx.fillStyle = theme.textMuted;
-  ctx.font = makeFont(700, 28);
-  ctx.fillText(stripTemplateBrackets(pack.pinnedComment).slice(0, 58), cx, pollY + 185);
-  ctx.fillText('(نعم أعرف السبب ✅  /  أحتاج شرح التكتيك 🧠)', cx, pollY + 245);
+    const pollQuestion = formatRtlCanvasText(
+      stripTemplateBrackets(teaser?.pollQuestion || pack.pinnedComment)
+    );
+    const qFont = makeFont(700, 28);
+    const qLines = computeWrappedLines(ctx, pollQuestion, qFont, layout.pollW - 88).slice(0, 2);
+    ctx.font = qFont;
+    ctx.fillStyle = theme.textPrimary;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const qBaseY = qLines.length === 1 ? layout.pollY + 128 : layout.pollY + 114;
+    for (let i = 0; i < qLines.length; i++) {
+      const qLine = formatRtlCanvasText(qLines[i]!.plainText);
+      applyCanvasTextDirection(ctx, qLine);
+      ctx.fillText(qLine, cx, qBaseY + i * 38);
+    }
+
+    // Two neatly aligned Poll Option chips inside the guide box
+    const optGap = 24;
+    const optW = (layout.pollW - 96 - optGap) * 0.5;
+    const optH = 60;
+    const optY = layout.pollY + layout.pollH - optH - 28;
+    const opt1X = cx + optGap * 0.5; // Right chip in RTL
+    const opt2X = cx - optGap * 0.5 - optW; // Left chip in RTL
+
+    const drawPollChip = (x: number, text: string): void => {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = isMaydan ? 'rgba(250, 204, 21, 0.35)' : 'rgba(201, 247, 58, 0.35)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(x, optY, optW, optH, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      const formatted = formatRtlCanvasText(stripTemplateBrackets(text));
+      applyCanvasTextDirection(ctx, formatted);
+      ctx.fillStyle = theme.textMuted;
+      ctx.font = makeFont(700, 24);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(formatted, x + optW * 0.5, optY + optH * 0.5 + 1);
+    };
+
+    drawPollChip(opt1X, teaser?.pollOption1 || 'نعم، واضح');
+    drawPollChip(opt2X, teaser?.pollOption2 || 'نحتاج شرحها');
+  }
 
   ctx.restore();
 
   const blob = await canvasToPngBlob(canvas);
   return {
     blob,
-    filename: sanitizeFilename(`${project.name}_story_bridge`, 'png'),
+    filename: sanitizeFilename(
+      `${project.name}_story_${hideGuideText ? 'clean_poll' : 'bridge'}`,
+      'png'
+    ),
   };
 }
 
@@ -240,10 +344,12 @@ export async function exportCarouselSlidesPng(
     outCtx.fillText(`${i + 1} / ${project.scenes.length}`, CAROUSEL_WIDTH - 48, CAROUSEL_HEIGHT - 44);
 
     if (i < project.scenes.length - 1) {
+      const swipeText = formatRtlCanvasText('اسحب ←');
+      applyCanvasTextDirection(outCtx, swipeText);
       outCtx.fillStyle = theme.accent;
       outCtx.font = makeFont(700, 26);
       outCtx.textAlign = 'left';
-      outCtx.fillText('← اسحب', 48, CAROUSEL_HEIGHT - 44);
+      outCtx.fillText(swipeText, 48, CAROUSEL_HEIGHT - 44);
     }
     outCtx.restore();
 
@@ -263,3 +369,4 @@ export async function exportCarouselSlidesPng(
 export function downloadStaticExport(blob: Blob, filename: string): void {
   triggerBlobDownload(blob, filename);
 }
+

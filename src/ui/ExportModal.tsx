@@ -130,6 +130,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
 
   const [fps, setFps] = useState<30 | 60>(60);
   const [showProfileCrop, setShowProfileCrop] = useState(true);
+  const [hideStoryGuideText, setHideStoryGuideText] = useState(false);
   const [enableAbHookExport, setEnableAbHookExport] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -317,9 +318,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
     try {
       const { blob, filename } = await exportStoryBridgePng(project, currentTimeMs, {
         assets: { freezeImages },
+        hideGuideText: hideStoryGuideText,
       });
       downloadStaticExport(blob, filename);
-      pushToast('تم تصدير صورة الستوري التمهيدية مع إطار التصويت PNG 🔥', 'success');
+      pushToast(
+        hideStoryGuideText
+          ? 'تم تصدير الستوري بإطار تصويت فارغ وجاهز لملصق إنستغرام'
+          : 'تم تصدير صورة الستوري التمهيدية مع دليل التصويت PNG',
+        'success'
+      );
     } catch (err) {
       pushToast(
         err instanceof Error ? err.message : 'تعذر تصدير صورة الستوري [EXPORT/PNG_ERROR]',
@@ -636,15 +643,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({ open, onClose }) => {
                   ستوري تمهيدية + إطار تصويت
                 </span>
                 <p className="mt-1 text-[11px] text-[#8A948E]">
-                  لقطة 1080×1920 مع بطاقة تشويقية ومنطقة «ضع ملصق التصويت هنا 👇» لتسخين التفاعل.
+                  بطاقة عنوان مشدودة وإطار منقط متناسق لملصق التصويت الأصلي في إنستغرام.
                 </p>
+                <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#242B27] bg-[#0B0D0C] px-2.5 py-1.5 text-[11px] text-[#D0D8D3]">
+                  <span>إخفاء نص الدليل قبل الحفظ</span>
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-hide-story-guide"
+                    checked={hideStoryGuideText}
+                    onChange={(e) => setHideStoryGuideText(e.target.checked)}
+                    className="accent-[#FACC15]"
+                  />
+                </label>
               </div>
               <button
                 type="button"
                 onClick={() => void handleExportStoryBridge()}
-                className="rounded-lg border border-[#C9F73A]/50 bg-[#C9F73A]/15 py-2 text-xs font-bold text-[#C9F73A] hover:bg-[#C9F73A]/25"
+                className="rounded-lg border border-[#FACC15]/50 bg-[#FACC15]/15 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#FACC15]/25"
               >
-                تصدير صورة ستوري تمهيدية (PNG)
+                {hideStoryGuideText
+                  ? 'تصدير ستوري نظيفة لملصق التصويت (PNG)'
+                  : 'تصدير صورة ستوري تمهيدية (PNG)'}
               </button>
             </div>
 

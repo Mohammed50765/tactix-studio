@@ -13,7 +13,8 @@ import {
   ScanEye,
   TrendingUp,
 } from 'lucide-react';
-import { buildProjectSfxSchedule, triggerSfx } from '../audio/sfxSynth';
+import { SFX_MIX_GAIN_DB } from '../audio/offlineMixer';
+import { buildProjectSfxSchedule, dbToLinear, triggerSfx } from '../audio/sfxSynth';
 import { trimAudioBufferSilence } from '../audio/silenceSlicer';
 import { decodeAudioBlob } from '../audio/syncEngine';
 import { VoicePlaybackController } from '../audio/voicePlaybackController';
@@ -294,10 +295,17 @@ export const StageCanvas: React.FC = () => {
       // Trigger procedural Web Audio SFX on exact cue times
       if (audioCtx && sfxEnabled) {
         const nowSec = nextTime / 1000;
+        const sfxBgGain = dbToLinear(SFX_MIX_GAIN_DB);
         while (nextSfxIdx < sfxSchedule.length) {
           const cue = sfxSchedule[nextSfxIdx]!;
           if (cue.timeSec <= nowSec) {
-            triggerSfx(audioCtx, audioCtx.destination, cue.kind, audioCtx.currentTime, (cue.gain ?? 1) * 0.65);
+            triggerSfx(
+              audioCtx,
+              audioCtx.destination,
+              cue.kind,
+              audioCtx.currentTime,
+              (cue.gain ?? 1) * sfxBgGain
+            );
             nextSfxIdx++;
           } else {
             break;

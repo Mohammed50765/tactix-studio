@@ -356,8 +356,8 @@ export function trimAudioBufferSilence(
     return { buffer, trimmedLeadingMs: 0, trimmedTrailingMs: 0, wasSilent: true };
   }
 
-  const leadingPadSamples = Math.max(0, Math.round((sampleRate * (options?.leadingPadMs ?? 15)) / 1000));
-  const trailingPadSamples = Math.max(0, Math.round((sampleRate * (options?.trailingPadMs ?? 25)) / 1000));
+  const leadingPadSamples = Math.max(0, Math.round((sampleRate * (options?.leadingPadMs ?? 12)) / 1000));
+  const trailingPadSamples = Math.max(0, Math.round((sampleRate * (options?.trailingPadMs ?? 18)) / 1000));
 
   const trimStart = Math.max(0, firstActiveWin * windowSamples - leadingPadSamples);
   const trimEnd = Math.min(length, (lastActiveWin + 1) * windowSamples + trailingPadSamples);

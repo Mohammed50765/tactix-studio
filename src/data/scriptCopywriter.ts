@@ -2,55 +2,76 @@ import {
   applyDualThemeBrandDefaults,
   loadPersistedDualTheme,
 } from '../engine/themes';
+import { formatRtlCanvasText } from '../engine/textLayout';
 import type {
   BrandConfig,
   PlayerToken,
   ReelProject,
   ReelScene,
   SceneVfxConfig,
+  StoryTeaser,
 } from '../schema/projectSchema';
 import type { IdeaBlueprint, IdeaCategory } from './ideaVault';
 
+export const MIN_EPISODE_DURATION_MS = 25000;
+export const MAX_EPISODE_DURATION_MS = 35000;
+export const MIN_EPISODE_WORDS = 55;
+export const MAX_EPISODE_WORDS = 75;
+export const DEFAULT_VIRAL_BEAT_PADDING_MS = 120; // Strictly under 150ms
+
 /**
- * Forbidden robotic AI clichés that destroy retention on frame 1.
+ * Forbidden robotic AI clichés and slow greetings that destroy retention on Frame 0.
  */
 export const FORBIDDEN_AI_CLICHES: readonly string[] = [
+  'أهلاً بكم في ميدان',
+  'أهلا بكم في ميدان',
+  'أهلاً بكم',
+  'أهلا بكم',
+  'مرحباً بكم',
+  'مرحبا بكم',
+  'السلام عليكم',
   'في عالم كرة القدم',
   'اليوم سنتحدث عن',
+  'اليوم سنشرح',
   'اليوم بدي اشرح',
-  'هذا التكتيك المذهل',
-  'مرحباً بكم',
-  'أهلاً بكم',
-  'في الختام',
+  'سنتحدث اليوم',
   'دعونا نتعرف',
   'سنتعرف اليوم',
   'في هذا الفيديو',
+  'هذا التكتيك المذهل',
+  'في الختام',
 ];
 
 /**
- * Strict Broadcast-Documentary & Viral Reels Copywriting System Prompt
- * used by the AI Scene & Script Factory.
+ * Strict 25–35s 4-Beat Viral 6v6 Copywriting & Story System Prompt
+ * used by the AI Scene, Idea & Script Factory.
  */
-export const PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT = `أنت كاتب سيناريو ومخرج وثائقي كروي محترف متخصص في ريلز التكتيك السريعة (1080x1920).
-التزم بالقواعد الصارمة التالية في كل مشهد:
-1. ممنوع منعاً باتاً أي مقدمات أو كليشيهات ذكاء اصطناعي مثل: "في عالم كرة القدم"، "اليوم سنتحدث عن"، "هذا التكتيك المذهل"، "مرحباً بكم"، أو "في الختام". ابدأ فوراً من الإطار الأول بتوتر تكتيكي، خطأ شائع، أو حقيقة صادمة.
-2. كتابة للأذن بإيقاع وثائقي (Broadcast Rhythm): جمل قصيرة وحادة (5 إلى 9 كلمات في كل نبضة) تفصل بينها وقفات درامية طبيعية (...) ليبدو الإلقاء الصوتي واثقاً وسينمائياً، بمجموع 12 إلى 22 كلمة لكل مشهد.
-3. مصطلحات كروية عربية أصيلة بفصحى بيضاء معاصرة: استخدم مصطلحات دقيقة مثل "بين الخطوط"، "النقطة العمياء"، "سحب الرقيب"، "التوقيت القاتل"، "فتح زاوية التمرير"، "الوقفة النصف مفتوحة".
-4. عناوين الشاشة (title) والنداءات البصرية (callouts): قصيرة جداً (كلمتان إلى 4 كلمات كحد أقصى مثل: "فخ المراقبة"، "النقطة العمياء"، "انكسار الخط!"، "التوقيت القاتل") لتُقرأ في 0.4 ثانية دون منافسة الصوت.
-5. هيكل الريل الكامل من 6 إلى 7 مشاهد بمدة إجمالية بين 26 و38 ثانية:
-   - المشهد 1 (Hook - 2.4s): كسر النمط وكشف الخطأ أو السر فوراً.
-   - المشهد 2 (The Trap - 5.0s): الخطأ الذي يقع فيه 90% من اللاعبين ولماذا يقتل الهجمة.
-   - المشهد 3 (The Shift - 5.2s): التفصيلة الخفية (مسح مزدوج، تمويه جسد، أو تحرك في النقطة العمياء).
-   - المشهد 4 (The Opening - 5.5s): انهيار التغطية الدفاعية وانفتاح ممر التمرير القاتل.
-   - المشهد 5 (The Execution - 5.0s): لحظة الحسم بتمريرة مقوسة بين الخطوط وإنهاء R2 في الزاوية.
-   - المشهد 6 (Pro Rules - 4.2s): 3 قواعد تكتيكية سريعة للتطبيق الفوري.
-   - المشهد 7 (The Loop / CTA - 3.9s): خلاصة حاسمة تنتهي بجملة الجسر التي تتصل عضوياً ببداية المشهد الأول.`;
+export const PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT = `أنت محلل تكتيكي نخبوي ومخرج ريلز كرة القدم السداسية (ميدان 6v6 — 1080x1920).
+التزم بالقواعد الصارمة التالية حرفياً دون أي استثناء:
+1. الفصحى التحليلية العصرية فقط: لغة تحريرية حادة وواثقة تليق بالاستوديوهات الاحترافية. يُمنع منعاً باتاً أي لهجة عامية (مثل: مو، دايم، ليش، شلون، حجز، بيخسر، وين، إنت، مين، وش، شو، اللي) أو أي تحيات بطيئة ("أهلاً بكم في ميدان"، "اليوم سنتحدث عن"، "مرحباً بكم"، "في عالم كرة القدم"، "في الختام") أو أي إشارة إلى FIFA.
+2. سقف صارم للمدة والكلمات: إجمالي مدة الريل بين 25 و35 ثانية فقط (الهدف 31 ثانية)، وإجمالي كلمات التعليق الصوتي للحلقة كاملة بين 55 و75 كلمة عربية كحد أقصى.
+3. مصطلحات كروية عربية أصيلة بفصحى تحليلية عصرية: "بين الخطوط"، "النقطة العمياء"، "سحب الرقيب"، "التوقيت القاتل"، "فتح زاوية التمرير"، "الوقفة النصف مفتوحة".
+4. هندسة الإشارات الأربع على 4 نبضات زمنية دقيقة (4-Beat × 4-Signal Architecture):
+   - النبضة 1 (0s–3s | Retention Hook): حركة فورية على الملعب من الإطار 0 + عنوان تحليلي صادم (بحد أقصى 5 كلمات) + افتتاحية سريعة تفضح خطأ 6v6.
+   - النبضة 2 (3s–12s | Share Trigger — The Mistake): عرض الخطأ التكتيكي الأسبوعي المألوف باللون الأحمر القرمزي مع المساحة المكشوفة لدفع المشاهد لإرساله لمجموعة فريقه.
+   - النبضة 3 (12s–25s | Save Trigger — The Tactical Fix): الانتقال السلس لقاعدة تكتيكية أو هندسية واحدة واضحة باللون الذهبي قابلة للتطبيق الفوري ليحفظها المشاهد لمباراته القادمة.
+   - النبضة 4 (25s–31s | Comment + Binge Trigger): سؤال جدلي حاد على الشاشة (viralCommentCTA) + شارة السلسلة (الحلقة XX / 100) مع شعار ميدان.
+5. كابشن عربي جاهز للنسخ من 4 عناصر إلزامية:
+   - سطر خلاصة تكتيكية حادة،
+   - دعوة مشاركة ("أرسلها لزملائك قبل المباراة القادمة")،
+   - سؤال نقاشي للتعليقات،
+   - من 5 إلى 7 وسوم عربية مستهدفة لكرة القدم السداسية.
+6. كائن الستوري والتفاعل المترابط (storyTeaser): يجب أن يتطابق منطقياً مع الحلقة:
+   - storyHookTitle: عنوان ستوري تشويقي (بحد أقصى 5 كلمات عربية).
+   - pollQuestion: سؤال تصويت مباشر مرتبط بالحلقة.
+   - pollOption1 و pollOption2: خياران قصيران (2 إلى 4 كلمات لكل خيار) يجيبان مباشرة وبشكل منطقي على pollQuestion.
+   - viralCommentCTA: سؤال نقاشي أو إشارة لزميل في آخر 6 ثوانٍ من الريل.`;
 
 /**
- * Strips any forbidden AI clichés from Arabic narration or titles and ensures clean documentary punctuation.
+ * Strips any forbidden AI clichés / slow greetings from Arabic narration or titles.
  */
 export function sanitizeDocumentaryCopy(raw: string): string {
-  let cleaned = raw.replace(/\{\{|\}\}/g, '').trim();
+  let cleaned = raw.replace(/\{\{|\}\}/g, '').replace(/\bfifa\b|فيفا/gi, '').trim();
   for (const cliche of FORBIDDEN_AI_CLICHES) {
     const regex = new RegExp(cliche.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     cleaned = cleaned.replace(regex, '');
@@ -63,46 +84,160 @@ export function sanitizeDocumentaryCopy(raw: string): string {
 }
 
 /**
- * Enforces an ultra-short 2-to-4 word punchy headline for on-screen display.
+ * Counts Arabic/text words cleanly after stripping template brackets.
  */
-export function enforceShortHeadline(rawTitle: string, fallbackHeadline: string): string {
+export function countArabicWords(text: string): number {
+  return sanitizeDocumentaryCopy(text)
+    .split(/\s+/)
+    .filter((w) => w.replace(/[^\p{L}\p{N}]/gu, '').length > 0).length;
+}
+
+/**
+ * Enforces a punchy on-screen Arabic headline (2 to maxWords words, default 4; max 5 for hooks).
+ */
+export function enforceShortHeadline(
+  rawTitle: string,
+  fallbackHeadline: string,
+  maxWords = 4
+): string {
   const stripped = sanitizeDocumentaryCopy(rawTitle.replace(/\{\{|\}\}/g, ''))
     .replace(/[()[\]—–:]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const words = stripped.split(' ').filter(Boolean);
-  if (words.length >= 2 && words.length <= 4) {
+  if (words.length >= 2 && words.length <= maxWords) {
     return words.join(' ');
   }
-  if (words.length > 4) {
-    return words.slice(0, 3).join(' ');
+  if (words.length > maxWords) {
+    return words.slice(0, Math.min(maxWords, 3)).join(' ');
   }
   return fallbackHeadline;
 }
 
 /**
- * Guarantees every scene narration has 12 to 22 punchy Arabic documentary words with dramatic pauses (...).
+ * Enforces a short 2-to-4 word Arabic poll option label.
  */
-export function ensureBroadcastNarrationLength(rawNarration: string, supplementalBeat: string): string {
+export function enforceShortPollOption(rawOption: string, fallbackOption: string): string {
+  const cleaned = sanitizeDocumentaryCopy(rawOption)
+    .replace(/[()[\]—–:،.!?؟]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = cleaned.split(' ').filter(Boolean);
+  if (words.length >= 2 && words.length <= 4) {
+    return words.join(' ');
+  }
+  if (words.length > 4) {
+    return words.slice(0, 4).join(' ');
+  }
+  return fallbackOption;
+}
+
+/**
+ * Guarantees a single scene narration beat has punchy documentary pacing within [minWords, maxWords].
+ */
+export function ensureBroadcastNarrationLength(
+  rawNarration: string,
+  supplementalBeat: string,
+  minWords = 12,
+  maxWords = 22
+): string {
   let clean = sanitizeDocumentaryCopy(rawNarration);
   let words = clean.split(/\s+/).filter(Boolean);
 
-  if (words.length < 12) {
+  if (words.length < minWords) {
     const extra = sanitizeDocumentaryCopy(supplementalBeat);
     clean = `${clean}... ${extra}`.replace(/\.{4,}/g, '...');
     words = clean.split(/\s+/).filter(Boolean);
   }
 
-  if (words.length < 12) {
+  if (words.length < minWords) {
     clean = `${clean}... في التوقيت القاتل بين الخطوط.`;
     words = clean.split(/\s+/).filter(Boolean);
   }
 
-  if (words.length > 22) {
-    clean = `${words.slice(0, 21).join(' ')}.`;
+  if (words.length > maxWords) {
+    clean = `${words.slice(0, maxWords).join(' ').replace(/[،,:.\-—…]+$/, '')}.`;
   }
 
   return clean;
+}
+
+/**
+ * Enforces the strict 55–75 total word cap across the 4 episode beats while keeping
+ * every beat punchy, Arabic-clean, and free of banned greetings.
+ */
+export function enforceEpisodeWordBudget(
+  narrations: [string, string, string, string],
+  minTotal = MIN_EPISODE_WORDS,
+  maxTotal = MAX_EPISODE_WORDS
+): [string, string, string, string] {
+  const cleaned = narrations.map((n) => sanitizeDocumentaryCopy(n)) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  // Ensure each beat stays within balanced per-beat caps first
+  const perBeatCaps: [number, number, number, number] = [12, 22, 27, 13];
+  for (let i = 0; i < 4; i++) {
+    const words = cleaned[i]!.split(/\s+/).filter(Boolean);
+    if (words.length > perBeatCaps[i]!) {
+      cleaned[i] = `${words
+        .slice(0, perBeatCaps[i]!)
+        .join(' ')
+        .replace(/[،,:.\-—…]+$/, '')}.`;
+    }
+  }
+
+  const totalCount = (): number => cleaned.reduce((sum, s) => sum + countArabicWords(s), 0);
+
+  // Trim proportionally from longest beats if still above maxTotal (75)
+  let safety = 0;
+  while (totalCount() > maxTotal && safety < 40) {
+    safety += 1;
+    let longestIdx = 2;
+    let maxLen = 0;
+    for (let i = 0; i < 4; i++) {
+      const len = cleaned[i]!.split(/\s+/).filter(Boolean).length;
+      const minFloor = i === 0 ? 7 : i === 3 ? 8 : 13;
+      if (len > maxLen && len > minFloor) {
+        maxLen = len;
+        longestIdx = i;
+      }
+    }
+    const words = cleaned[longestIdx]!.split(/\s+/).filter(Boolean);
+    if (words.length <= 7) break;
+    cleaned[longestIdx] = `${words
+      .slice(0, words.length - 1)
+      .join(' ')
+      .replace(/[،,:.\-—…]+$/, '')}.`;
+  }
+
+  // Pad concisely into Beat 2 / Beat 3 if total drops below minTotal (55)
+  const padPhrases = [
+    'خطوة واحدة متأخرة تفتح العمق بالكامل أمام الخصم.',
+    'سحب الرقيب خطوة للطرف يفتح ممر التمرير القاتل بين الخطوط.',
+    'الوقفة النصف مفتوحة تمنحك زاوية تسديد نظيفة قبل وصول الضغط.',
+  ];
+  let padIdx = 0;
+  while (totalCount() < minTotal && padIdx < padPhrases.length) {
+    const targetIdx = padIdx % 2 === 0 ? 2 : 1;
+    cleaned[targetIdx] = `${cleaned[targetIdx]} ${padPhrases[padIdx]}`.trim();
+    padIdx += 1;
+  }
+
+  // Final guard in case padding pushed slightly over maxTotal
+  while (totalCount() > maxTotal) {
+    const words = cleaned[2].split(/\s+/).filter(Boolean);
+    if (words.length <= 16) break;
+    cleaned[2] = `${words
+      .slice(0, words.length - 1)
+      .join(' ')
+      .replace(/[،,:.\-—…]+$/, '')}.`;
+  }
+
+  return cleaned;
 }
 
 /**
@@ -129,205 +264,158 @@ export function normalizeVfxTags(vfxList: string[]): Set<string> {
   return normalized;
 }
 
-interface CategoryCopyDeck {
+interface CategoryViralDeck {
   hookHeadline: string;
-  trapHeadline: string;
-  shiftHeadline: string;
-  openingHeadline: string;
-  executionHeadline: string;
-  rulesHeadline: string;
-  loopHeadline: string;
-  trapCalloutWrong: string;
-  trapCalloutRight: string;
-  shiftCallout: string;
-  openingCallout: string;
-  executionCallout: string;
-  trapBeatPrefix: string;
-  shiftBeatCore: string;
-  openingBeatCore: string;
-  executionBeatCore: string;
-  rulesNarration: string;
-  checklist: [
-    { text: string; accentWord: string },
-    { text: string; accentWord: string },
-    { text: string; accentWord: string },
-  ];
+  mistakeHeadline: string;
+  fixHeadline: string;
+  ctaHeadline: string;
+  mistakeCallout: string;
+  exposedZoneLabel: string;
+  fixCallout: string;
+  shotCallout: string;
+  hookLead: string;
+  mistakeNarration: string;
+  fixNarration: string;
+  ctaNarration: string;
+  storyHookTitle: string;
+  pollQuestion: string;
+  pollOption1: string;
+  pollOption2: string;
+  viralCommentCTA: string;
 }
 
-const CATEGORY_COPY_DECKS: Record<IdeaCategory, CategoryCopyDeck> = {
+const CATEGORY_VIRAL_DECKS: Record<IdeaCategory, CategoryViralDeck> = {
   cam_mastery: {
-    hookHeadline: 'خديعة صانع الألعاب',
-    trapHeadline: 'فخ المراقبة اللصيقة',
-    shiftHeadline: 'سر النقطة العمياء',
-    openingHeadline: 'انكسار خط الوسط!',
-    executionHeadline: 'التمريرة القاتلة R2',
-    rulesHeadline: 'قواعد الرقم 10',
-    loopHeadline: 'حسم الهجمة بلمسة',
-    trapCalloutWrong: 'رقابة خانقة',
-    trapCalloutRight: 'وقفة نصف مفتوحة',
-    shiftCallout: 'مسح مزدوج',
-    openingCallout: 'ممر التمرير',
-    executionCallout: 'توقيت قاتل',
-    trapBeatPrefix:
-      'أغلب اللاعبين يطلبون الكرة في قدمهم وظهرهم للمرمى... فيغلق المحور زاوية الدوران فوراً.',
-    shiftBeatCore:
-      'السر يبدأ قبل الاستلام بثانية... مسح مزدوج خلف الكتف وتمويه جسد يسقط الرقيب في الاتجاه الخاطئ.',
-    openingBeatCore:
-      'بمجرد سحب المحور خطوة للطرف... ينكسر خط الوسط وينفتح الممر الأخضر بين الخطوط تماماً.',
-    executionBeatCore:
-      'استلام بالوقفة النصف مفتوحة... تمريرة مقوسة تضرب النقطة العمياء، وإنهاء حاسم في الزاوية البعيدة.',
-    rulesNarration:
-      'امسح الملعب قبل تحرك الكرة... استلم بوقفة نصف مفتوحة... واضرب الممر المفتوح بالتوقيت القاتل.',
-    checklist: [
-      { text: 'امسح الملعب مرتين قبل وصول الكرة لقدمك', accentWord: 'امسح' },
-      { text: 'اسحب الرقيب بتمويه الجسد في النقطة العمياء', accentWord: 'العمياء' },
-      { text: 'استلم بالوقفة النصف مفتوحة واكسر الخط بلمسة', accentWord: 'النصف' },
-    ],
+    hookHeadline: 'لماذا يختفي رقم 10؟',
+    mistakeHeadline: 'فخ الاستلام بظهرك للمرمى',
+    fixHeadline: 'سحب الرقيب والوقفة المفتوحة',
+    ctaHeadline: 'منشن صانع ألعاب فريقك',
+    mistakeCallout: 'رقابة خانقة',
+    exposedZoneLabel: 'خطأ التمركز!',
+    fixCallout: 'ممر ذهبي مفتوح',
+    shotCallout: 'إنهاء قاتل',
+    hookLead: 'تطلب الكرة بظهرك للمرمى؟ هكذا تقتل هجمة السداسي فوراً!',
+    mistakeNarration:
+      'أغلب صناع الألعاب يقفون ثابتين أمام المحور... فيغلق الرقيب زاوية الدوران ويخسر الفريق الكرة في أخطر منطقة.',
+    fixNarration:
+      'الحل يبدأ قبل الاستلام بثانية... مسح مزدوج وتمويه يسحب المحور خطوة للطرف، لتستلم بوقفة نصف مفتوحة وتمرر في العمق ثم تسديدة حاسمة بالزاوية.',
+    ctaNarration:
+      'منشن صانع الألعاب في فريقك... هل يطبق المسح قبل الاستلام أم يضيع الكرة؟ اكتب رأيك بالتعليقات.',
+    storyHookTitle: 'لماذا يختفي رقم 10؟',
+    pollQuestion: 'أكبر خطأ لصانع الألعاب في السداسي؟',
+    pollOption1: 'الاستلام وظهره للمرمى',
+    pollOption2: 'الاحتفاظ الزائد بالكرة',
+    viralCommentCTA: 'منشن صانع الألعاب بفريقك: هل يمسح الملعب قبل الاستلام؟ 👇',
   },
   tactics_6v6: {
-    hookHeadline: 'هندسة ملعب السداسي',
-    trapHeadline: 'فخ التكدس بالعمق',
-    shiftHeadline: 'سحب الرقيب للطرف',
-    openingHeadline: 'خلق المساحة المفتوحة',
-    executionHeadline: 'الاختراق والتسديد',
-    rulesHeadline: 'مفاتيح السداسي 6v6',
-    loopHeadline: 'منظومة السداسي الذكية',
-    trapCalloutWrong: 'زحام بالعمق',
-    trapCalloutRight: 'توسيع الماسة',
-    shiftCallout: 'سحب الرقيب',
-    openingCallout: 'مساحة خالية',
-    executionCallout: 'إنهاء حاسم',
-    trapBeatPrefix:
-      'في ملاعب السداسي الضيقة، الركض العشوائي نحو الكرة يجمع المدافعين... ويغلق كل ممرات التمرير.',
-    shiftBeatCore:
-      'الحل هو تثبيت الجناح على الخط لسحب الرقيب... بينما يتحرك صانع الألعاب بهدوء بين الخطوط.',
-    openingBeatCore:
-      'هذا التباعد الهندسي يجبر دفاع الخصم على الانقسام... فيظهر ممر ليزري مباشر نحو منطقة الجزاء.',
-    executionBeatCore:
-      'تمريرة أرضية سريعة تكسر خط الضغط الأول... لمسة تحضير للجناح القادم من الخلف وهدف محقق.',
-    rulesNarration:
-      'وسّع الملعب لتفكيك التكتل... اسحب المحور خارج منطقته... واستغل الممر المفتوح بلمستين فقط.',
-    checklist: [
-      { text: 'ثبّت الجناحين على الخط لتوسيع دفاع الخصم', accentWord: 'توسيع' },
-      { text: 'اسحب المحور خارج العمق بتحرك وهمي', accentWord: 'اسحب' },
-      { text: 'اخترق المساحة المفتوحة بلمستين دون تباطؤ', accentWord: 'المساحة' },
-    ],
+    hookHeadline: 'خطأ يدمر السداسي!',
+    mistakeHeadline: 'فخ التكدس بالعمق',
+    fixHeadline: 'توسيع الماسة وكسر الخط',
+    ctaHeadline: 'شاركها مع فريق السداسي',
+    mistakeCallout: 'زحام يقتل الهجمة',
+    exposedZoneLabel: 'عمق مكشوف!',
+    fixCallout: 'تمريرة كسر الخط',
+    shotCallout: 'هدف محقق',
+    hookLead: 'ثلاثة لاعبين فوق نفس الكرة؟ هذا الخطأ يدمر فريقك بالسداسي!',
+    mistakeNarration:
+      'في ملاعب السداسي الضيقة، الركض العشوائي نحو الكرة يجمع المدافعين ويغلق كل ممرات التمرير ويكشف ظهرك للمرتدة.',
+    fixNarration:
+      'ثبّت الجناح على الخط لتوسيع الدفاع... اسحب المحور خطوة للطرف، فينفتح الممر الذهبي بين الخطوط لتمريرة أرضية ولمسة إنهاء باردة في الشباك.',
+    ctaNarration:
+      'أشر إلى زميلك الذي يترك مركزه ويركض خلف الكرة، وأخبرنا بأكثر خطأ يتكرر في مبارياتكم.',
+    storyHookTitle: 'خطأ يدمر ملعب السداسي!',
+    pollQuestion: 'ما أكبر سبب للخسارة في مباريات السداسي؟',
+    pollOption1: 'التكدس فوق الكرة',
+    pollOption2: 'غياب التغطية الدفاعية',
+    viralCommentCTA: 'أشر إلى زميلك الذي يترك مركزه دائماً ويركض نحو الكرة 👇',
   },
   smart_vs_average: {
-    hookHeadline: 'الذكي ضد العادي',
-    trapHeadline: 'خطأ اللاعب العادي',
-    shiftHeadline: 'قراءة اللاعب الذكي',
-    openingHeadline: 'فارق التوقيت والزاوية',
-    executionHeadline: 'حسم الانفراد بهدوء',
-    rulesHeadline: 'عقلية اللاعب الذكي',
-    loopHeadline: 'فارق الذكاء الكروي',
-    trapCalloutWrong: 'قرار متسرع',
-    trapCalloutRight: 'تأخير ذكي',
-    shiftCallout: 'قراءة المدافع',
-    openingCallout: 'زاوية مفتوحة',
-    executionCallout: 'حسم هادئ',
-    trapBeatPrefix:
-      'اللاعب العادي يركض نحو الكرة فور رؤيتها... فيصطدم بالمدافع ويفقد زاوية التمرير في ثانية.',
-    shiftBeatCore:
-      'أما اللاعب الذكي فيقرأ اتجاه نظر المدافع أولاً... ويتسلل خلف ظهره في اللحظة التي يلتفت فيها للكرة.',
-    openingBeatCore:
-      'خطوتان فقط في التوقيت الصحيح تخرجان الرقيب من اللقطة... وتفتحان زاوية تمرير صافية تماماً.',
-    executionBeatCore:
-      'استلام هادئ بعيداً عن متناول القدم... تثبيت الحارس بنظرة مخادعة ووضع الكرة في الشباك.',
-    rulesNarration:
-      'لا تركض نحو الزحام... انتظر لحظة انشغال المدافع بالكرة... واطلب التمريرة في المساحة الفارغة.',
-    checklist: [
-      { text: 'راقب اتجاه جسد المدافع قبل أن تبدأ الركض', accentWord: 'جسد' },
-      { text: 'تحرك في اللحظة التي ينظر فيها الرقيب للكرة', accentWord: 'ينظر' },
-      { text: 'اطلب الكرة في المساحة لا في قدمك تحت الضغط', accentWord: 'المساحة' },
-    ],
+    hookHeadline: 'الذكي ضد العادي 6v6',
+    mistakeHeadline: 'اندفاع اللاعب العادي',
+    fixHeadline: 'توقيت النقطة العمياء',
+    ctaHeadline: 'أي نوع أنت بالملعب؟',
+    mistakeCallout: 'ركض عشوائي',
+    exposedZoneLabel: 'زاوية مغلقة!',
+    fixCallout: 'تسلل خلف الرقيب',
+    shotCallout: 'انفراد هادئ',
+    hookLead: 'ثانية واحدة فقط تصنع الفارق بين اللاعب العادي والذكي بالسداسي!',
+    mistakeNarration:
+      'اللاعب العادي يركض مباشرة نحو الكرة فور رؤيتها، فيصطدم بالمدافع وتضيع زاوية التمرير قبل أن تكتمل الهجمة.',
+    fixNarration:
+      'اللاعب الذكي يراقب التفاتة المدافع أولاً، يتسلل خطوتين في النقطة العمياء، يستلم في المساحة المفتوحة ويمرر الكرة القاتلة لإنهاء هادئ بالمرمى.',
+    ctaNarration:
+      'بصراحة في فريقكم: كم لاعب يقرأ المساحة قبل التمرير؟ أشر إلى أذكى لاعب تلعب معه بالتعليقات.',
+    storyHookTitle: 'الذكي ضد العادي بالسداسي!',
+    pollQuestion: 'أيهما أهم في ملعب السداسي الضيق؟',
+    pollOption1: 'ذكاء التحرك بدون كرة',
+    pollOption2: 'سرعة المراوغة الفردية',
+    viralCommentCTA: 'أشر إلى أذكى لاعب بفريق السداسي… ومن اللاعب المتسرع؟ 👇',
   },
   pro_to_6v6: {
-    hookHeadline: 'تكتيك المحترفين للسداسي',
-    trapHeadline: 'فخ النسخ العشوائي',
-    shiftHeadline: 'تحويل الملعب 6v6',
-    openingHeadline: 'أنصاف المساحات القاتلة',
-    executionHeadline: 'تنفيذ بمستوى الأبطال',
-    rulesHeadline: 'خلاصة التكييف التكتيكي',
-    loopHeadline: 'تكتيك النخبة بملعبكم',
-    trapCalloutWrong: 'تباعد مفرط',
-    trapCalloutRight: 'مثلث مضغوط',
-    shiftCallout: 'نصف المساحة',
-    openingCallout: 'ممر قوسي',
-    executionCallout: 'إنهاء الأبطال',
-    trapBeatPrefix:
-      'تطبيق تكتيكات الملاعب الكبيرة حرفياً في السداسي يفشل... لأن المسافات أقصر والضغط أسرع بمرتين.',
-    shiftBeatCore:
-      'السر هو ضغط المثلث التكتيكي في أنصاف المساحات... بحركة واحدة ينتقل المفهوم من 11 لاعباً إلى سداسي.',
-    openingBeatCore:
-      'عندما يستلم صانع الألعاب في الممر الفاصل بين المدافعين... يتجمد الخط الخلفي بالكامل.',
-    executionBeatCore:
-      'تمريرة مقوسة تضرب المساحة خلف المدافع المتقدم... وتحول الهجمة إلى هدف لا يُصد.',
-    rulesNarration:
-      'اضغط مسافات التمرير للملعب الصغير... تمركز في أنصاف المساحات... واضرب خلف المدافع المندفع.',
-    checklist: [
-      { text: 'قلّص مسافات المثلث الهجومي لتناسب ملعب السداسي', accentWord: 'المثلث' },
-      { text: 'تمركز في نصف المساحة بين المدافع والجناح', accentWord: 'نصف' },
-      { text: 'اضرب التمريرة القوسية خلف المدافع فور تقدمه', accentWord: 'القوسية' },
-    ],
+    hookHeadline: 'تكتيك النخبة للسداسي!',
+    mistakeHeadline: 'خطأ التباعد المفرط',
+    fixHeadline: 'مثلث أنصاف المساحات',
+    ctaHeadline: 'طبّقها في مباراتك القادمة',
+    mistakeCallout: 'مسافات مقطوعة',
+    exposedZoneLabel: 'عزل المهاجم!',
+    fixCallout: 'نصف المساحة الذهبي',
+    shotCallout: 'تسديدة الزاوية',
+    hookLead: 'نسخ تكتيك الملاعب الكبيرة حرفياً في السداسي؟ وصفة مضمونة للخسارة!',
+    mistakeNarration:
+      'تباعد الخطوط في ملعب صغير يعزل المهاجم ويجعل التمريرة سهلة القطع لأن الضغط هنا أسرع بمرتين.',
+    fixNarration:
+      'الحل هو ضغط المثلث الهجومي داخل أنصاف المساحات؛ استلام سريع بين المدافع والجناح، تمريرة مقوسة خلف الظهر وتسديدة متقنة تحسم اللقطة.',
+    ctaNarration:
+      'هل تطبقون المثلثات في مباريات السداسي أم اللعب الفردي يغلب؟ اكتب أسلوب فريقك بالتعليقات.',
+    storyHookTitle: 'سر مثلثات النخبة بالسداسي!',
+    pollQuestion: 'ما هو التشكيل الأفضل في السداسي؟',
+    pollOption1: 'تشكيل الماسة 1-2-1-2',
+    pollOption2: 'تشكيل متوازن 2-2-1',
+    viralCommentCTA: 'اكتب تشكيل فريقك المفضل في السداسي (ماسة أم 2-2-1)؟ 👇',
   },
   comedy_characters: {
-    hookHeadline: 'واقع حجز السداسي',
-    trapHeadline: 'فوضى التمركز العشوائي',
-    shiftHeadline: 'الحل التكتيكي البسيط',
-    openingHeadline: 'انضباط يقلب النتيجة',
-    executionHeadline: 'مرتدة خاطفة وهدف!',
-    rulesHeadline: 'قوانين الفوز بالحجز',
-    loopHeadline: 'أرسلها لفريق السداسي',
-    trapCalloutWrong: 'فوضى دفاعية',
-    trapCalloutRight: 'تغطية ذكية',
-    shiftCallout: 'تنظيم الخطوط',
-    openingCallout: 'تحول خاطف',
-    executionCallout: 'هدف الحسم',
-    trapBeatPrefix:
-      'في كل حجز سداسي يتكرر نفس المشهد... ثلاثة لاعبين يطاردون نفس الكرة ويتركون ظهرهم مكشوفاً تماماً.',
-    shiftBeatCore:
-      'تفصيلة واحدة تقلب الفوضى إلى سيطرة... لاعب يثبت في المحور، وصانع الألعاب يستلم بين الخطوط.',
-    openingBeatCore:
-      'فور قطع الكرة، ينفتح ملعب الخصم المندفع... وتتحول العشوائية إلى ممر هجومي مفتوح بالكامل.',
-    executionBeatCore:
-      'تمريرتان سريعتان تضربان العمق المكشوف... وإنهاء بارد يحسم المباراة وسط دهشة الجميع.',
-    rulesNarration:
-      'ثبّت محور التغطية دائماً... لا تطارد الكرة بشكل جماعي... واضرب المرتدة في المساحة الخالية.',
-    checklist: [
-      { text: 'لا تترك منطقة المحور فارغة مهما كانت النتيجة', accentWord: 'المحور' },
-      { text: 'استغل اندفاع الخصم بتمريرة عمودية سريعة', accentWord: 'عمودية' },
-      { text: 'وزّع الأدوار قبل صافرة البداية لتجنب الفوضى', accentWord: 'الأدوار' },
-    ],
+    hookHeadline: 'كارثة كل مباراة سداسي!',
+    mistakeHeadline: 'الكل يهاجم ولا أحد يدافع',
+    fixHeadline: 'تثبيت المحور والمرتدة',
+    ctaHeadline: 'أشر إلى نجم فريقكم!',
+    mistakeCallout: 'فوضى دفاعية',
+    exposedZoneLabel: 'مرمى مكشوف!',
+    fixCallout: 'محور التوازن',
+    shotCallout: 'مرتدة خاطفة',
+    hookLead: 'في كل مباراة سداسي أربعة يهاجمون وصفر يدافعون... والنتيجة كارثة!',
+    mistakeNarration:
+      'عندما يندفع الجميع للأمام وتنقطع الكرة، تتحول الهجمة فوراً إلى انفرادين على الحارس بدون أي تغطية بالعمق.',
+    fixNarration:
+      'تفصيلة واحدة تقلب المباراة: لاعب واحد يثبت كمحور أمان، يقطع المرتدة ويمرر تمريرة عمودية ذهبية تضرب دفاع الخصم المندفع بهدف خاطف.',
+    ctaNarration:
+      'أشر إلى زميلك الذي لا يعود للدفاع أبداً وينتظر الكرة عند المرمى، وشاركه هذه القاعدة.',
+    storyHookTitle: 'كارثة كل مباراة سداسي!',
+    pollQuestion: 'من أكثر لاعب يتسبب بأهداف ضدكم؟',
+    pollOption1: 'المهاجم الذي لا يدافع',
+    pollOption2: 'المدافع المندفع دائماً',
+    viralCommentCTA: 'أشر إلى زميلك الذي لا يعود للدفاع أبداً في مباريات السداسي 👇',
   },
   debate_and_maydan: {
-    hookHeadline: 'اختبار الذكاء الكروي',
-    trapHeadline: 'الفخ الذي يخدع الجميع',
-    shiftHeadline: 'القرار التكتيكي الأذكى',
-    openingHeadline: 'انفتاح زاوية الحسم',
-    executionHeadline: 'الحل الصحيح بالملعب',
-    rulesHeadline: 'مقياس الوعي التكتيكي',
-    loopHeadline: 'شارك قرارك بالتعليقات',
-    trapCalloutWrong: 'خيار متوقع',
-    trapCalloutRight: 'قرار عبقري',
-    shiftCallout: 'زاوية الرؤية',
-    openingCallout: 'ممر مخفي',
-    executionCallout: 'حسم اللقطة',
-    trapBeatPrefix:
-      'في هذه اللقطة الحاسمة يتسرع أغلب اللاعبين بالخيار المكشوف... وهو بالضبط ما ينتظره المدافع وحارس المرمى.',
-    shiftBeatCore:
-      'لكن لو أوقفت اللقطة وقرأت تمركز الرقيب... ستكتشف الممر المخفي في النقطة العمياء خلف المحور.',
-    openingBeatCore:
-      'تمويه بسيط بالجسد يجبر المدافع على كشف الزاوية... ليتحول الموقف المعقد إلى فرصة صافية.',
-    executionBeatCore:
-      'تمريرة موزونة في التوقيت القاتل... تكسر التكتل وتضع المهاجم وجهاً لوجه أمام الشباك.',
-    rulesNarration:
-      'اقرأ وزن جسد المدافع قبل القرار... تجنب الخيار المكشوف... واضرب الزاوية العكسية.',
-    checklist: [
-      { text: 'اقرأ ميلان جسد المدافع قبل اتخاذ قرار التمرير', accentWord: 'ميلان' },
-      { text: 'اختر الممر المخفي في النقطة العمياء للخصم', accentWord: 'المخفي' },
-      { text: 'استخدم التمويه البصري لفتح زاوية التسديد', accentWord: 'التمويه' },
-    ],
+    hookHeadline: 'اختبار ذكاء السداسي!',
+    mistakeHeadline: 'فخ التمريرة المكشوفة',
+    fixHeadline: 'خدعة الزاوية العكسية',
+    ctaHeadline: 'ما هو قرارك التكتيكي؟',
+    mistakeCallout: 'خيار مكشوف',
+    exposedZoneLabel: 'توقعها المدافع!',
+    fixCallout: 'ممر عكسي قاتل',
+    shotCallout: 'هدف الحسم',
+    hookLead: 'المدافع ينتظر تمريرتك قبل أن تلمس الكرة! هل تقع بالفخ؟',
+    mistakeNarration:
+      'أغلب اللاعبين يختارون التمريرة المباشرة المكشوفة نحو الجناح، وهو بالضبط المسار الذي يغلقه المدافع لقطع الهجمة فوراً.',
+    fixNarration:
+      'اقرأ ميلان جسد المدافع أولاً؛ تمويه بسيط بنظرة للطرف يجبره على التحرك، لتضرب الممر العكسي الذهبي في العمق وتنهي الكرة بالشباك.',
+    ctaNarration:
+      'لو كنت مكان رقم 10 في هذه اللقطة، هل تمرر للعمق أم تسدد مباشرة؟ اكتب قرارك بالتعليقات.',
+    storyHookTitle: 'ما قرارك بهذه اللقطة؟',
+    pollQuestion: 'لو كانت الكرة معك هنا، ما قرارك؟',
+    pollOption1: 'تمريرة بالعمق العكسي',
+    pollOption2: 'تسديدة مباشرة للمرمى',
+    viralCommentCTA: 'لو كنت مكان رقم 10: تمرر بالعمق أم تسدد مباشرة؟ اكتب قرارك 👇',
   },
 };
 
@@ -346,286 +434,359 @@ export function buildStandard6v6Players(): PlayerToken[] {
   ];
 }
 
+/**
+ * Builds a tightly coupled StoryTeaser object where storyHookTitle (<=5 words),
+ * pollQuestion, pollOption1, pollOption2 (2-4 words each), and viralCommentCTA
+ * logically align with the episode topic & category.
+ */
+export function buildCoupledStoryTeaser(
+  idea: Pick<IdeaBlueprint, 'category' | 'title' | 'pinnedComment'>,
+  override?: Partial<StoryTeaser>
+): StoryTeaser {
+  const deck = CATEGORY_VIRAL_DECKS[idea.category] ?? CATEGORY_VIRAL_DECKS.cam_mastery;
+  const rawTitle = override?.storyHookTitle?.trim() || deck.storyHookTitle;
+  const storyHookTitle = enforceShortHeadline(rawTitle, deck.storyHookTitle, 5);
+  const pollQuestion = sanitizeDocumentaryCopy(
+    override?.pollQuestion?.trim() || deck.pollQuestion
+  );
+  const pollOption1 = enforceShortPollOption(
+    override?.pollOption1?.trim() || deck.pollOption1,
+    deck.pollOption1
+  );
+  const pollOption2 = enforceShortPollOption(
+    override?.pollOption2?.trim() || deck.pollOption2,
+    deck.pollOption2
+  );
+  const viralCommentCTA = sanitizeDocumentaryCopy(
+    override?.viralCommentCTA?.trim() || deck.viralCommentCTA || idea.pinnedComment
+  );
+
+  return {
+    storyHookTitle: formatRtlCanvasText(storyHookTitle).replace(/\u200F/g, ''),
+    pollQuestion,
+    pollOption1,
+    pollOption2,
+    viralCommentCTA,
+  };
+}
+
 export function buildSceneVfxForStage(
   vfxList: string[],
   question: string,
-  stage: 'trap' | 'shift' | 'opening' | 'execution'
+  stage: 'mistake' | 'fix'
 ): SceneVfxConfig {
   const tags = normalizeVfxTags(vfxList);
   const has = (tag: string): boolean => tags.has(tag);
 
-  return {
-    openSpaceZones:
-      has('open-space') && (stage === 'opening' || stage === 'execution')
-        ? [
-            {
-              id: `osz-${stage}`,
-              label: 'مساحة قاتلة!',
-              color: stage === 'execution' ? 'emerald' : 'accent',
-              startRatio: 0.08,
-              endRatio: 0.94,
-              points: [
-                { x: 0.52, y: 0.32 },
-                { x: 0.78, y: 0.26 },
-                { x: 0.76, y: 0.46 },
-                { x: 0.48, y: 0.44 },
-              ],
-              targetMorphPoints: [
-                { x: 0.48, y: 0.22 },
-                { x: 0.82, y: 0.18 },
-                { x: 0.78, y: 0.38 },
-                { x: 0.46, y: 0.36 },
-              ],
-            },
-          ]
-        : undefined,
-    fogOfWar:
-      has('fog-of-war') && (stage === 'shift' || stage === 'trap')
+  if (stage === 'mistake') {
+    return {
+      // Pulsing Crimson-Red exposed space on Beat 2 (The Mistake)
+      openSpaceZones: [
+        {
+          id: 'osz-mistake-exposed',
+          label: 'مساحة مكشوفة!',
+          color: 'danger',
+          startRatio: 0.08,
+          endRatio: 0.96,
+          points: [
+            { x: 0.34, y: 0.36 },
+            { x: 0.66, y: 0.36 },
+            { x: 0.64, y: 0.56 },
+            { x: 0.36, y: 0.56 },
+          ],
+          targetMorphPoints: [
+            { x: 0.31, y: 0.34 },
+            { x: 0.69, y: 0.34 },
+            { x: 0.66, y: 0.58 },
+            { x: 0.34, y: 0.58 },
+          ],
+        },
+      ],
+      fogOfWar: has('fog-of-war')
         ? {
             enabled: true,
             defenderIds: ['a4', 'a5', 'a6'],
             coneSpreadDeg: 68,
             coneLengthNorm: 0.34,
-            darknessOpacity: 0.72,
+            darknessOpacity: 0.68,
             blindspotTargetPlayerId: 'h10',
             blindspotLabel: 'نقطة عمياء 👁️',
           }
         : undefined,
-    laserLanes:
-      has('laser-lane') && (stage === 'opening' || stage === 'execution')
+      elasticTethers: has('elastic-tether')
         ? [
             {
-              id: `ll-${stage}`,
-              fromDefenderId: 'a4',
-              toDefenderId: 'a5',
-              breakAtSec: 1.5,
-              corridorTarget: { x: 0.5, y: 0.14 },
-              corridorWidthNorm: 0.095,
-            },
-          ]
-        : undefined,
-    ghostTrails:
-      has('ghost-trail') && (stage === 'shift' || stage === 'execution')
-        ? [
-            {
-              id: `gt-${stage}`,
-              playerId: 'h10',
-              feintAtRatio: 0.18,
-              endRatio: 0.74,
-              fakeDirection: { x: 0.28, y: 0.52 },
-              burstDirection: { x: 0.66, y: 0.36 },
-            },
-          ]
-        : undefined,
-    scanRadars:
-      has('scan-radar') && (stage === 'shift' || stage === 'opening')
-        ? [
-            {
-              id: `sr-${stage}`,
-              playerId: 'h10',
-              triggerRatio: 0.12,
-              durationSec: 0.65,
-              tags: ['خصم 1.5م ⚠️', 'ممر مفتوح ✅'],
-            },
-          ]
-        : undefined,
-    elasticTethers:
-      has('elastic-tether') && (stage === 'shift' || stage === 'opening')
-        ? [
-            {
-              id: `et-${stage}`,
+              id: 'et-mistake',
               fromPlayerId: 'a6',
               toPlayerId: 'h10',
-              startRatio: 0.05,
-              endRatio: 0.9,
-              label: 'سحب الرقيب',
+              startRatio: 0.08,
+              endRatio: 0.92,
+              label: 'رقابة لصيقة',
             },
           ]
         : undefined,
-    cameraRig: {
-      mode:
-        has('pov-drop') && stage === 'shift'
-          ? 'pov-drop'
-          : has('ball-tracking') && (stage === 'opening' || stage === 'execution')
-          ? 'ball-tracking'
-          : 'standard',
-      povTargetPlayerId: 'h10',
-      povStartRatio: 0.16,
-      povEndRatio: 0.76,
-      zoomLevel: 1.28,
-      slowMoStartRatio:
-        has('ball-tracking') && (stage === 'opening' || stage === 'execution') ? 0.34 : undefined,
-      slowMoEndRatio:
-        has('ball-tracking') && (stage === 'opening' || stage === 'execution') ? 0.62 : undefined,
-      slowMoFactor: 0.25,
-      enableImpactShake: true,
-    },
-    threatMeter:
-      has('threat-meter')
+      cameraRig: {
+        mode: 'smart-auto',
+        povTargetPlayerId: 'h10',
+        zoomLevel: 1.38,
+        enableImpactShake: true,
+      },
+      threatMeter: has('threat-meter')
         ? {
             enabled: true,
             label: 'نسبة الخطورة',
-            keyframes:
-              stage === 'trap'
-                ? [
-                    { atRatio: 0, percent: 14 },
-                    { atRatio: 0.8, percent: 24 },
-                  ]
-                : stage === 'shift'
-                ? [
-                    { atRatio: 0, percent: 24 },
-                    { atRatio: 0.8, percent: 54 },
-                  ]
-                : stage === 'opening'
-                ? [
-                    { atRatio: 0, percent: 54 },
-                    { atRatio: 0.85, percent: 79 },
-                  ]
-                : [
-                    { atRatio: 0, percent: 79 },
-                    { atRatio: 0.85, percent: 96, label: 'هدف محقق ⚡' },
-                  ],
+            keyframes: [
+              { atRatio: 0, percent: 18 },
+              { atRatio: 0.75, percent: 12 },
+            ],
           }
         : undefined,
-    pitchScaleMorph:
-      has('pitch-morph') && (stage === 'shift' || stage === 'opening')
-        ? {
-            enabled: true,
-            fromFormat: '11v11',
-            toFormat: '6v6',
-            startRatio: 0.12,
-            endRatio: 0.72,
-          }
-        : undefined,
-    debateTrap:
-      has('debate-trap') && stage === 'opening'
-        ? {
-            enabled: true,
-            triggerAtSec: 1.3,
-            pauseDurationSec: 2.5,
-            question,
-            optionA: 'خيار A: تمريرة بالعمق',
-            optionB: 'خيار B: سحب الرقيب للطرف',
-            leaveOpenForComments: true,
-          }
-        : undefined,
+    };
+  }
+
+  // Beat 3: The Tactical Fix (Champagne-Gold passing lanes, open space, smart-auto full pitch -> shot zoom)
+  return {
+    openSpaceZones: [
+      {
+        id: 'osz-fix-corridor',
+        label: 'ممر ذهبي مفتوح!',
+        color: 'accent',
+        startRatio: 0.14,
+        endRatio: 0.94,
+        points: [
+          { x: 0.52, y: 0.32 },
+          { x: 0.78, y: 0.24 },
+          { x: 0.76, y: 0.44 },
+          { x: 0.48, y: 0.42 },
+        ],
+        targetMorphPoints: [
+          { x: 0.48, y: 0.2 },
+          { x: 0.82, y: 0.16 },
+          { x: 0.78, y: 0.36 },
+          { x: 0.46, y: 0.34 },
+        ],
+      },
+    ],
+    laserLanes: has('laser-lane')
+      ? [
+          {
+            id: 'll-fix',
+            fromDefenderId: 'a4',
+            toDefenderId: 'a5',
+            breakAtSec: 3.4,
+            corridorTarget: { x: 0.5, y: 0.14 },
+            corridorWidthNorm: 0.095,
+          },
+        ]
+      : undefined,
+    ghostTrails: has('ghost-trail')
+      ? [
+          {
+            id: 'gt-fix',
+            playerId: 'h10',
+            feintAtRatio: 0.14,
+            endRatio: 0.55,
+            fakeDirection: { x: 0.3, y: 0.5 },
+            burstDirection: { x: 0.64, y: 0.36 },
+          },
+        ]
+      : undefined,
+    scanRadars: has('scan-radar')
+      ? [
+          {
+            id: 'sr-fix',
+            playerId: 'h10',
+            triggerRatio: 0.08,
+            durationSec: 0.75,
+            tags: ['خصم 1.5م ⚠️', 'ممر مفتوح ✅'],
+          },
+        ]
+      : undefined,
+    pitchScaleMorph: has('pitch-morph')
+      ? {
+          enabled: true,
+          fromFormat: '11v11',
+          toFormat: '6v6',
+          startRatio: 0.08,
+          endRatio: 0.42,
+        }
+      : undefined,
+    cameraRig: {
+      mode: has('pov-drop') ? 'pov-drop' : 'smart-auto',
+      povTargetPlayerId: 'h10',
+      povStartRatio: 0.14,
+      povEndRatio: 0.52,
+      zoomLevel: 1.32,
+      slowMoStartRatio: has('ball-tracking') ? 0.56 : undefined,
+      slowMoEndRatio: has('ball-tracking') ? 0.74 : undefined,
+      slowMoFactor: 0.35,
+      enableImpactShake: true,
+    },
+    threatMeter: has('threat-meter')
+      ? {
+          enabled: true,
+          label: 'نسبة الخطورة',
+          keyframes: [
+            { atRatio: 0, percent: 26 },
+            { atRatio: 0.48, percent: 68 },
+            { atRatio: 0.88, percent: 95, label: 'هدف محقق ⚡' },
+          ],
+        }
+      : undefined,
+    debateTrap: has('debate-trap')
+      ? {
+          enabled: true,
+          triggerAtSec: 2.2,
+          pauseDurationSec: 2.2,
+          question,
+          optionA: 'خيار A: تمريرة بالعمق',
+          optionB: 'خيار B: سحب الرقيب للطرف',
+          leaveOpenForComments: true,
+        }
+      : undefined,
   };
 }
 
 /**
- * Deterministically builds a complete 7-scene (31.2s, strictly within 26s-38s) broadcast-documentary
- * ReelProject from any IdeaBlueprint, with ultra-short 2-4 word titles, 12-22 word punchy Arabic narration
- * per scene, zero AI clichés, and recommended VFX wired across the tactical progression.
+ * Deterministically builds a strict 4-beat, 31.0-second (strictly within 25s–35s)
+ * high-retention viral 6v6 ReelProject with 55–75 Arabic words total, Frame-0 motion,
+ * Smart Auto-Camera, Crimson Mistake -> Gold Fix choreography, and coupled StoryTeaser.
  */
 export function buildBroadcastProjectFromIdea(
   idea: IdeaBlueprint,
   baseBrand: BrandConfig
 ): ReelProject {
-  const deck = CATEGORY_COPY_DECKS[idea.category] ?? CATEGORY_COPY_DECKS.cam_mastery;
+  const deck = CATEGORY_VIRAL_DECKS[idea.category] ?? CATEGORY_VIRAL_DECKS.cam_mastery;
   const basePlayers = buildStandard6v6Players();
   const normalizedTags = normalizeVfxTags(idea.recommendedVfx);
   const isSplit = normalizedTags.has('split-screen') || idea.category === 'smart_vs_average';
 
-  const shiftPlayers: PlayerToken[] = basePlayers.map((p) => {
-    if (p.id === 'h10') return { ...p, x: 0.58, y: 0.44, facingDeg: -75 };
-    if (p.id === 'h7') return { ...p, x: 0.84, y: 0.3, facingDeg: -90 };
-    if (p.id === 'a6') return { ...p, x: 0.44, y: 0.46, facingDeg: 110 };
+  const mistakePlayers: PlayerToken[] = basePlayers.map((p) => {
+    if (p.id === 'h10') return { ...p, x: 0.5, y: 0.5, facingDeg: 90 };
+    if (p.id === 'a6') return { ...p, x: 0.5, y: 0.42, facingDeg: 90 };
+    if (p.id === 'a8') return { ...p, x: 0.38, y: 0.46, facingDeg: 65 };
     return p;
   });
 
-  const openingPlayers: PlayerToken[] = shiftPlayers.map((p) => {
-    if (p.id === 'h10') return { ...p, x: 0.64, y: 0.38, facingDeg: -65 };
-    if (p.id === 'h7') return { ...p, x: 0.78, y: 0.22 };
-    if (p.id === 'h9') return { ...p, x: 0.36, y: 0.18 };
-    if (p.id === 'a5') return { ...p, x: 0.7, y: 0.28 };
-    if (p.id === 'a6') return { ...p, x: 0.4, y: 0.48 };
-    return p;
-  });
-
-  const executionPlayers: PlayerToken[] = openingPlayers.map((p) => {
-    if (p.id === 'h10') return { ...p, x: 0.6, y: 0.34 };
-    if (p.id === 'h9') return { ...p, x: 0.44, y: 0.15 };
-    if (p.id === 'h7') return { ...p, x: 0.74, y: 0.16 };
+  const fixPlayers: PlayerToken[] = basePlayers.map((p) => {
+    if (p.id === 'h10') return { ...p, x: 0.62, y: 0.38, facingDeg: -68 };
+    if (p.id === 'h7') return { ...p, x: 0.8, y: 0.24 };
+    if (p.id === 'h9') return { ...p, x: 0.44, y: 0.16 };
+    if (p.id === 'a5') return { ...p, x: 0.7, y: 0.3 };
+    if (p.id === 'a6') return { ...p, x: 0.4, y: 0.47 };
     return p;
   });
 
   const cleanShock = sanitizeDocumentaryCopy(idea.hookOptions.shock);
   const cleanCuriosity = sanitizeDocumentaryCopy(idea.hookOptions.curiosity);
-  const cleanChallenge = sanitizeDocumentaryCopy(idea.hookOptions.challenge);
-  const cleanSeed = sanitizeDocumentaryCopy(idea.promptSeed);
-  const cleanOpen = sanitizeDocumentaryCopy(idea.loopBridge.openingLine);
-  const cleanClose = sanitizeDocumentaryCopy(idea.loopBridge.closingLine);
+  const hookShortTitle = enforceShortHeadline(idea.title, deck.hookHeadline, 5);
+  const storyTeaser = buildCoupledStoryTeaser(idea, idea.storyTeaser);
 
-  const hookShortTitle = enforceShortHeadline(idea.title, deck.hookHeadline);
+  // Enforce strict 55–75 Arabic words total across the 4 exact beats
+  const [beat1Narration, beat2Narration, beat3Narration, beat4Narration] =
+    enforceEpisodeWordBudget([
+      cleanShock.split(/\s+/).length >= 6 && cleanShock.split(/\s+/).length <= 13
+        ? cleanShock
+        : deck.hookLead,
+      deck.mistakeNarration,
+      deck.fixNarration,
+      deck.ctaNarration,
+    ]);
 
-  // 7-Scene Broadcast Arc totaling 31,200ms (31.2 seconds — right in the 26s-38s golden window)
+  // 4 Exact Time-Locked Beats = 3,000 + 9,000 + 13,000 + 6,000 = 31,000ms (31.0s, strictly 25s–35s)
   const scenes: ReelScene[] = [
-    // Beat 1: Hook (2.4s)
+    // Beat 1 (0s–3s | Hook): Immediate Frame-0 motion + punchy <=5-word Arabic headline
     {
-      id: `${idea.id}-sc-1`,
+      id: `${idea.id}-beat-1`,
       kind: 'intro_3d',
+      beatRole: 'hook',
       badge: '01',
       title: hookShortTitle,
-      subtitle: idea.seriesTag,
-      narrationText: ensureBroadcastNarrationLength(
-        `${cleanOpen}... ${cleanShock}`,
-        'تفصيلة تكتيكية واحدة بين الخطوط تغير شكل الهجمة بالكامل.'
-      ),
-      durationMs: 2400,
-      paddingMs: 350,
+      subtitle: 'تحليل سداسي سريع • 6 ضد 6',
+      narrationText: beat1Narration,
+      durationMs: 3000,
+      paddingMs: DEFAULT_VIRAL_BEAT_PADDING_MS,
       players: basePlayers,
       events: [
-        { id: 'e-sc1-pulse', type: 'pulse', startRatio: 0.1, endRatio: 0.9, x: 0.5, y: 0.52 },
         {
-          id: 'e-sc1-call',
-          type: 'callout',
-          startRatio: 0.2,
-          endRatio: 0.92,
-          x: 0.5,
-          y: 0.44,
-          text: deck.hookHeadline,
-          emoji: '⚡',
-          tone: 'accent',
+          id: 'e-b1-pass',
+          type: 'pass',
+          startRatio: 0,
+          endRatio: 0.72,
+          from: { x: 0.3, y: 0.74 },
+          to: { x: 0.5, y: 0.52 },
+          curveOffset: 0.08,
         },
+        {
+          id: 'e-b1-run',
+          type: 'run',
+          startRatio: 0,
+          endRatio: 0.85,
+          from: { x: 0.5, y: 0.54 },
+          to: { x: 0.56, y: 0.44 },
+          playerId: 'h10',
+        },
+        { id: 'e-b1-pulse', type: 'pulse', startRatio: 0, endRatio: 0.92, x: 0.5, y: 0.52 },
       ],
       vfx: {
         openingWhistle: true,
+        cameraRig: {
+          mode: 'smart-auto',
+          zoomLevel: 1.12,
+          enableImpactShake: true,
+        },
       },
     },
 
-    // Beat 2: The Trap / Common Mistake (5.0s)
+    // Beat 2 (3s–12s | The Mistake): Glowing crimson arrows, pulsing exposed space, error marker & auto-zoom (1.3x–1.45x)
     {
-      id: `${idea.id}-sc-2`,
-      kind: isSplit ? 'split_screen' : 'wrong_vs_right',
+      id: `${idea.id}-beat-2`,
+      kind: isSplit ? 'split_screen' : 'tactical',
+      beatRole: 'mistake',
       mode: isSplit ? 'split-screen' : 'standard',
       badge: '02',
-      title: deck.trapHeadline,
+      title: enforceShortHeadline(deck.mistakeHeadline, 'الخطأ القاتل بالسداسي', 5),
       subtitle: cleanCuriosity,
-      narrationText: ensureBroadcastNarrationLength(
-        `${deck.trapBeatPrefix}... ${cleanCuriosity}.`,
-        'وهنا تقع الكارثة ويفقد الفريق الكرة في أخطر منطقة.'
-      ),
-      durationMs: 5000,
-      paddingMs: 350,
-      players: basePlayers,
+      narrationText: beat2Narration,
+      durationMs: 9000,
+      paddingMs: DEFAULT_VIRAL_BEAT_PADDING_MS,
+      players: mistakePlayers,
       events: [
         {
-          id: 'e-sc2-pass',
+          id: 'e-b2-err-pass',
           type: 'pass',
-          startRatio: 0.16,
-          endRatio: 0.68,
+          startRatio: 0.06,
+          endRatio: 0.48,
           from: { x: 0.3, y: 0.74 },
-          to: { x: 0.5, y: 0.52 },
-          curveOffset: 0.06,
+          to: { x: 0.5, y: 0.44 },
+          curveOffset: 0.04,
         },
         {
-          id: 'e-sc2-call',
+          id: 'e-b2-err-run',
+          type: 'run',
+          startRatio: 0.14,
+          endRatio: 0.65,
+          from: { x: 0.5, y: 0.5 },
+          to: { x: 0.5, y: 0.44 },
+          playerId: 'h10',
+        },
+        {
+          id: 'e-b2-err-counter',
+          type: 'pass',
+          startRatio: 0.52,
+          endRatio: 0.92,
+          from: { x: 0.5, y: 0.44 },
+          to: { x: 0.38, y: 0.66 },
+          curveOffset: -0.08,
+        },
+        {
+          id: 'e-b2-err-callout',
           type: 'callout',
-          startRatio: 0.25,
-          endRatio: 0.9,
+          startRatio: 0.18,
+          endRatio: 0.94,
           x: 0.5,
-          y: 0.48,
-          text: deck.trapCalloutWrong,
+          y: 0.44,
+          text: deck.mistakeCallout,
           emoji: '❌',
           tone: 'danger',
         },
@@ -635,14 +796,14 @@ export function buildBroadcastProjectFromIdea(
             enabled: true,
             topLabel: 'اللاعب العادي ❌',
             bottomLabel: 'اللاعب الذكي ✅',
-            topPlayers: basePlayers,
-            bottomPlayers: openingPlayers,
+            topPlayers: mistakePlayers,
+            bottomPlayers: fixPlayers,
             topEvents: [
               {
                 id: 'sp-top-1',
                 type: 'pass',
-                startRatio: 0.15,
-                endRatio: 0.7,
+                startRatio: 0.1,
+                endRatio: 0.68,
                 from: { x: 0.5, y: 0.52 },
                 to: { x: 0.5, y: 0.44 },
                 curveOffset: 0,
@@ -650,11 +811,11 @@ export function buildBroadcastProjectFromIdea(
               {
                 id: 'sp-top-c',
                 type: 'callout',
-                startRatio: 0.3,
-                endRatio: 0.9,
+                startRatio: 0.22,
+                endRatio: 0.92,
                 x: 0.5,
                 y: 0.42,
-                text: deck.trapCalloutWrong,
+                text: deck.mistakeCallout,
                 emoji: '❌',
                 tone: 'danger',
               },
@@ -663,236 +824,128 @@ export function buildBroadcastProjectFromIdea(
               {
                 id: 'sp-bot-1',
                 type: 'pass',
-                startRatio: 0.15,
+                startRatio: 0.14,
                 endRatio: 0.72,
-                from: { x: 0.64, y: 0.38 },
-                to: { x: 0.36, y: 0.18 },
+                from: { x: 0.62, y: 0.38 },
+                to: { x: 0.44, y: 0.16 },
                 curveOffset: -0.14,
               },
               {
                 id: 'sp-bot-c',
                 type: 'callout',
-                startRatio: 0.3,
-                endRatio: 0.9,
-                x: 0.64,
+                startRatio: 0.26,
+                endRatio: 0.92,
+                x: 0.62,
                 y: 0.35,
-                text: deck.trapCalloutRight,
+                text: deck.fixCallout,
                 emoji: '✅',
                 tone: 'accent',
               },
             ],
           }
         : undefined,
-      wrongRightConfig: !isSplit
-        ? {
-            wrongLabel: 'اللاعب العادي ❌',
-            rightLabel: 'اللاعب الذكي ✅',
-            wrongEvents: [
-              {
-                id: 'wr-w1',
-                type: 'pass',
-                startRatio: 0.15,
-                endRatio: 0.85,
-                from: { x: 0.5, y: 0.52 },
-                to: { x: 0.5, y: 0.44 },
-                curveOffset: 0,
-              },
-            ],
-            rightEvents: [
-              {
-                id: 'wr-r1',
-                type: 'pass',
-                startRatio: 0.15,
-                endRatio: 0.85,
-                from: { x: 0.5, y: 0.52 },
-                to: { x: 0.78, y: 0.22 },
-                curveOffset: 0.16,
-              },
-            ],
-          }
-        : undefined,
-      vfx: buildSceneVfxForStage(idea.recommendedVfx, idea.pinnedComment, 'trap'),
+      vfx: buildSceneVfxForStage(idea.recommendedVfx, storyTeaser.pollQuestion, 'mistake'),
     },
 
-    // Beat 3: The Shift / Tactical Key #1 (5.2s)
+    // Beat 3 (12s–25s | The Tactical Fix): Full-pitch gold passing lanes -> subtle zoom on decisive pass/shot
     {
-      id: `${idea.id}-sc-3`,
+      id: `${idea.id}-beat-3`,
       kind: 'tactical',
+      beatRole: 'fix',
       badge: '03',
-      title: deck.shiftHeadline,
-      subtitle: cleanChallenge,
-      narrationText: ensureBroadcastNarrationLength(
-        `${deck.shiftBeatCore}... ${cleanSeed}.`,
-        'حركة واحدة في النقطة العمياء تضرب تمركز المحور.'
-      ),
-      durationMs: 5200,
-      paddingMs: 350,
-      players: shiftPlayers,
+      title: enforceShortHeadline(deck.fixHeadline, 'الحل التكتيكي الذكي', 5),
+      subtitle: 'فتح المساحة والتمريرة الحاسمة',
+      narrationText: beat3Narration,
+      durationMs: 13000,
+      paddingMs: DEFAULT_VIRAL_BEAT_PADDING_MS,
+      players: fixPlayers,
       events: [
         {
-          id: 'e-sc3-cone',
+          id: 'e-b3-vision',
           type: 'vision_cone',
-          startRatio: 0.08,
-          endRatio: 0.72,
-          origin: { x: 0.58, y: 0.44 },
-          angleDeg: -75,
-          spreadDeg: 64,
-          length: 0.36,
+          startRatio: 0.04,
+          endRatio: 0.42,
+          origin: { x: 0.62, y: 0.38 },
+          angleDeg: -72,
+          spreadDeg: 62,
+          length: 0.34,
         },
         {
-          id: 'e-sc3-run',
+          id: 'e-b3-run-cam',
           type: 'run',
-          startRatio: 0.18,
-          endRatio: 0.84,
-          from: { x: 0.5, y: 0.52 },
-          to: { x: 0.64, y: 0.38 },
+          startRatio: 0.06,
+          endRatio: 0.46,
+          from: { x: 0.5, y: 0.5 },
+          to: { x: 0.62, y: 0.38 },
           playerId: 'h10',
-          feintAt: 0.38,
-          feintTarget: { x: 0.36, y: 0.5 },
+          feintAt: 0.22,
+          feintTarget: { x: 0.38, y: 0.48 },
         },
         {
-          id: 'e-sc3-call',
+          id: 'e-b3-pass-1',
+          type: 'pass',
+          startRatio: 0.24,
+          endRatio: 0.52,
+          from: { x: 0.7, y: 0.72 },
+          to: { x: 0.62, y: 0.38 },
+          curveOffset: -0.1,
+        },
+        {
+          id: 'e-b3-pass-2',
+          type: 'pass',
+          startRatio: 0.52,
+          endRatio: 0.74,
+          from: { x: 0.62, y: 0.38 },
+          to: { x: 0.44, y: 0.16 },
+          curveOffset: -0.14,
+        },
+        {
+          id: 'e-b3-shot',
+          type: 'shot',
+          startRatio: 0.74,
+          endRatio: 0.96,
+          from: { x: 0.44, y: 0.16 },
+          to: { x: 0.5, y: 0.02 },
+          curveOffset: 0.15,
+          targetCorner: 'top_right',
+        },
+        {
+          id: 'e-b3-callout-fix',
           type: 'callout',
-          startRatio: 0.28,
-          endRatio: 0.92,
-          x: 0.58,
-          y: 0.4,
-          text: deck.shiftCallout,
-          emoji: '👁️',
+          startRatio: 0.26,
+          endRatio: 0.64,
+          x: 0.62,
+          y: 0.32,
+          text: deck.fixCallout,
+          emoji: '✨',
           tone: 'accent',
         },
-      ],
-      vfx: buildSceneVfxForStage(idea.recommendedVfx, idea.pinnedComment, 'shift'),
-    },
-
-    // Beat 4: The Opening / Tactical Key #2 (5.5s)
-    {
-      id: `${idea.id}-sc-4`,
-      kind: 'tactical',
-      badge: '04',
-      title: deck.openingHeadline,
-      subtitle: 'تفكيك التغطية وفتح زاوية التمرير',
-      narrationText: ensureBroadcastNarrationLength(
-        `${deck.openingBeatCore}... ${cleanChallenge}`,
-        'سحب الرقيب يفتح زاوية التمرير بين الخطوط فوراً.'
-      ),
-      durationMs: 5500,
-      paddingMs: 350,
-      players: openingPlayers,
-      events: [
         {
-          id: 'e-sc4-run-wing',
-          type: 'run',
-          startRatio: 0.1,
-          endRatio: 0.68,
-          from: { x: 0.84, y: 0.3 },
-          to: { x: 0.78, y: 0.18 },
-          playerId: 'h7',
-        },
-        {
-          id: 'e-sc4-pass-break',
-          type: 'pass',
-          startRatio: 0.22,
-          endRatio: 0.78,
-          from: { x: 0.7, y: 0.72 },
-          to: { x: 0.64, y: 0.38 },
-          curveOffset: -0.12,
-        },
-        {
-          id: 'e-sc4-call',
+          id: 'e-b3-callout-shot',
           type: 'callout',
-          startRatio: 0.32,
-          endRatio: 0.92,
-          x: 0.64,
-          y: 0.32,
-          text: deck.openingCallout,
+          startRatio: 0.68,
+          endRatio: 0.96,
+          x: 0.44,
+          y: 0.14,
+          text: deck.shotCallout,
           emoji: '🎯',
           tone: 'accent',
         },
       ],
-      vfx: buildSceneVfxForStage(idea.recommendedVfx, idea.pinnedComment, 'opening'),
+      vfx: buildSceneVfxForStage(idea.recommendedVfx, storyTeaser.pollQuestion, 'fix'),
     },
 
-    // Beat 5: The Execution (5.0s)
+    // Beat 4 (25s–31s | Viral Comment CTA): Debate-sparking viralCommentCTA + Maydan logo + subtle profile cue
     {
-      id: `${idea.id}-sc-5`,
-      kind: 'tactical',
-      badge: '05',
-      title: deck.executionHeadline,
-      subtitle: 'تمريرة بين الخطوط وإنهاء حاسم',
-      narrationText: ensureBroadcastNarrationLength(
-        `${deck.executionBeatCore}... لمسة واحدة بالوقفة النصف مفتوحة تحسم الهجمة في الشباك.`,
-        'التوقيت القاتل يحول التمريرة إلى هدف لا يُصد.'
-      ),
-      durationMs: 5000,
-      paddingMs: 350,
-      players: executionPlayers,
-      events: [
-        {
-          id: 'e-sc5-pass',
-          type: 'pass',
-          startRatio: 0.1,
-          endRatio: 0.52,
-          from: { x: 0.6, y: 0.34 },
-          to: { x: 0.44, y: 0.15 },
-          curveOffset: -0.15,
-        },
-        {
-          id: 'e-sc5-shot',
-          type: 'shot',
-          startRatio: 0.54,
-          endRatio: 0.92,
-          from: { x: 0.44, y: 0.15 },
-          to: { x: 0.5, y: 0.02 },
-          curveOffset: 0.14,
-          targetCorner: 'top_right',
-        },
-        {
-          id: 'e-sc5-call',
-          type: 'callout',
-          startRatio: 0.25,
-          endRatio: 0.9,
-          x: 0.44,
-          y: 0.14,
-          text: deck.executionCallout,
-          emoji: '🔥',
-          tone: 'accent',
-        },
-      ],
-      vfx: buildSceneVfxForStage(idea.recommendedVfx, idea.pinnedComment, 'execution'),
-    },
-
-    // Beat 6: Pro Tip / Tactical Checklist (4.2s)
-    {
-      id: `${idea.id}-sc-6`,
-      kind: 'checklist',
-      badge: '06',
-      title: deck.rulesHeadline,
-      subtitle: 'احفظ القواعد الثلاث لمباراتك القادمة',
-      narrationText: ensureBroadcastNarrationLength(
-        deck.rulesNarration,
-        'ثلاث خطوات تمنحك السيطرة الكاملة بين الخطوط في السداسي.'
-      ),
-      durationMs: 4200,
-      paddingMs: 350,
-      players: executionPlayers,
-      events: [],
-      checklistItems: deck.checklist,
-    },
-
-    // Beat 7: The Loop / CTA (3.9s)
-    {
-      id: `${idea.id}-sc-7`,
+      id: `${idea.id}-beat-4`,
       kind: 'outro',
-      badge: '07',
-      title: deck.loopHeadline,
-      subtitle: idea.pinnedComment,
-      narrationText: ensureBroadcastNarrationLength(
-        `احفظ الخطة وطبقها مع فريقك في الحجز القادم... ${cleanClose}`,
-        'لأن التفوق في الملعب يبدأ دائماً عندما...'
-      ),
-      durationMs: 3900,
-      paddingMs: 350,
+      beatRole: 'cta',
+      badge: '04',
+      title: enforceShortHeadline(deck.ctaHeadline, 'شاركنا رأيك بالتعليقات', 5),
+      subtitle: storyTeaser.viralCommentCTA,
+      narrationText: beat4Narration,
+      durationMs: 6000,
+      paddingMs: DEFAULT_VIRAL_BEAT_PADDING_MS,
       players: basePlayers,
       events: [],
     },
@@ -916,12 +969,14 @@ export function buildBroadcastProjectFromIdea(
       enabled: true,
       targetPlayerNumber: 7,
       targetTimeSec: 4,
-      promptText: 'انتبهت شو ساوى رقم 7 بالثانية 4؟ ارجع شوفه 👀',
+      promptText: 'هل لاحظت تحرك رقم 7 في الثانية 4؟ أعد اللقطة 👀',
     },
     launchPack: {
+      ideaId: idea.id,
       coverTitles: idea.hookOptions,
+      storyTeaser,
       seoCaption: idea.seoCaption,
-      pinnedComment: idea.pinnedComment,
+      pinnedComment: storyTeaser.viralCommentCTA || idea.pinnedComment,
       altText: idea.altText,
       instagramTopics: idea.instagramTopics,
       seoFilename: idea.seoFilename,
@@ -930,7 +985,8 @@ export function buildBroadcastProjectFromIdea(
       ...themedBrand,
       seriesTag: idea.seriesTag,
       showTopProgressBar: true,
-      shareBaitText: '«ابعته لصاحبك اللي ما بيدافع بس بيسجل ⚽😂»',
+      promoCtaText: storyTeaser.viralCommentCTA,
+      shareBaitText: storyTeaser.viralCommentCTA,
       showMaydanPlug: false,
       maydanPlugText: 'رتّب فريقك السداسي مجاناً على تطبيق ميدان • الرابط بالبايو',
     },
@@ -946,64 +1002,120 @@ export interface AiSceneBeat {
 }
 
 /**
- * Merges AI-generated 6-to-7 beat documentary copy onto the 7-scene tactical project
- * while strictly enforcing 2-4 word titles, 12-22 word narration, zero AI clichés,
- * and total reel duration between 26,000ms and 38,000ms.
+ * Merges AI-generated 4-beat (or legacy multi-beat) viral copy onto the 4-beat tactical project
+ * while strictly enforcing:
+ * - <= 5 word hook headline (and concise beat titles)
+ * - 55 to 75 Arabic words total across the episode
+ * - zero forbidden greetings/clichés
+ * - hard total duration between 25,000ms and 35,000ms
+ * - optional coupled StoryTeaser metadata
  */
 export function applyAiScriptDeckToProject(
   project: ReelProject,
-  aiBeats?: AiSceneBeat[]
+  aiBeats?: AiSceneBeat[],
+  storyTeaserOverride?: Partial<StoryTeaser>
 ): ReelProject {
-  if (!Array.isArray(aiBeats) || aiBeats.length < 6) {
-    return project;
-  }
+  const beatCount = project.scenes.length;
+  const hasBeats = Array.isArray(aiBeats) && aiBeats.length >= 4;
 
-  const nextScenes = project.scenes.map((scene, idx) => {
-    const beat = aiBeats[idx];
+  const mergedScenes = project.scenes.map((scene, idx) => {
+    const beat = hasBeats ? aiBeats[idx] : undefined;
     if (!beat) return scene;
 
     const cleanHeadline = beat.title
-      ? enforceShortHeadline(beat.title, scene.title.replace(/\{\{|\}\}/g, ''))
+      ? enforceShortHeadline(beat.title, scene.title.replace(/\{\{|\}\}/g, ''), idx === 0 ? 5 : 4)
       : scene.title.replace(/\{\{|\}\}/g, '');
-    const formattedTitle = cleanHeadline;
-
-    const cleanNarration = beat.narrationText
-      ? ensureBroadcastNarrationLength(beat.narrationText, scene.narrationText)
-      : scene.narrationText;
 
     const cleanSubtitle = beat.subtitle
-      ? sanitizeDocumentaryCopy(beat.subtitle).slice(0, 120)
+      ? sanitizeDocumentaryCopy(beat.subtitle).slice(0, 140)
       : scene.subtitle;
 
+    const cleanNarration = beat.narrationText
+      ? sanitizeDocumentaryCopy(beat.narrationText) || scene.narrationText
+      : scene.narrationText;
+
+    const minBeatMs = idx === 0 ? 2400 : idx === 1 ? 7500 : idx === 2 ? 10500 : 4500;
+    const maxBeatMs = idx === 0 ? 3200 : idx === 1 ? 10000 : idx === 2 ? 14000 : 7500;
     const boundedDuration =
       typeof beat.durationMs === 'number' && Number.isFinite(beat.durationMs)
-        ? Math.max(2200, Math.min(6000, Math.round(beat.durationMs)))
+        ? Math.max(minBeatMs, Math.min(maxBeatMs, Math.round(beat.durationMs)))
         : scene.durationMs;
 
     return {
       ...scene,
-      title: formattedTitle,
+      title: cleanHeadline,
       subtitle: cleanSubtitle || scene.subtitle,
       narrationText: cleanNarration,
       durationMs: boundedDuration,
+      paddingMs: Math.min(scene.paddingMs, DEFAULT_VIRAL_BEAT_PADDING_MS),
     };
   });
 
-  const totalMs = nextScenes.reduce((acc, s) => acc + s.durationMs, 0);
-  if (totalMs < 26000 || totalMs > 38000) {
-    // Keep original calibrated 31,200ms durations if AI durations drift outside 26s-38s
-    return {
-      ...project,
-      scenes: nextScenes.map((s, idx) => ({
-        ...s,
-        durationMs: project.scenes[idx]!.durationMs,
-      })),
+  // Enforce 55–75 word budget when we have the 4-beat structure
+  let finalScenes = mergedScenes;
+  if (beatCount === 4) {
+    const budgeted = enforceEpisodeWordBudget([
+      mergedScenes[0]!.narrationText,
+      mergedScenes[1]!.narrationText,
+      mergedScenes[2]!.narrationText,
+      mergedScenes[3]!.narrationText,
+    ]);
+    finalScenes = mergedScenes.map((s, idx) => ({
+      ...s,
+      narrationText: budgeted[idx] ?? s.narrationText,
+    }));
+  }
+
+  // Enforce hard 25s–35s total duration
+  const totalMs = finalScenes.reduce((acc, s) => acc + s.durationMs, 0);
+  if (totalMs < MIN_EPISODE_DURATION_MS || totalMs > MAX_EPISODE_DURATION_MS) {
+    const defaultDurs = [3000, 9000, 13000, 6000];
+    finalScenes = finalScenes.map((s, idx) => ({
+      ...s,
+      durationMs:
+        beatCount === 4 ? defaultDurs[idx]! : project.scenes[idx]?.durationMs ?? s.durationMs,
+    }));
+  }
+
+  // Merge optional StoryTeaser updates onto LaunchPack & Beat 4 CTA
+  const mergedStoryTeaser = storyTeaserOverride
+    ? buildCoupledStoryTeaser(
+        {
+          category: 'tactics_6v6',
+          title: project.name,
+          pinnedComment: project.launchPack?.pinnedComment ?? '',
+        },
+        {
+          ...project.launchPack?.storyTeaser,
+          ...storyTeaserOverride,
+        }
+      )
+    : project.launchPack?.storyTeaser;
+
+  if (mergedStoryTeaser && finalScenes.length >= 4) {
+    const lastIdx = finalScenes.length - 1;
+    finalScenes[lastIdx] = {
+      ...finalScenes[lastIdx]!,
+      subtitle: mergedStoryTeaser.viralCommentCTA,
     };
   }
 
   return {
     ...project,
-    scenes: nextScenes,
+    launchPack: project.launchPack
+      ? {
+          ...project.launchPack,
+          storyTeaser: mergedStoryTeaser,
+          pinnedComment: mergedStoryTeaser?.viralCommentCTA || project.launchPack.pinnedComment,
+        }
+      : project.launchPack,
+    brand: mergedStoryTeaser
+      ? {
+          ...project.brand,
+          promoCtaText: mergedStoryTeaser.viralCommentCTA,
+          shareBaitText: mergedStoryTeaser.viralCommentCTA,
+        }
+      : project.brand,
+    scenes: finalScenes,
   };
 }
-

@@ -1,6 +1,7 @@
 import {
   type LaunchPack,
   type ReelProject,
+  type StoryTeaser,
   getTotalDurationMs,
 } from '../schema/projectSchema';
 
@@ -74,19 +75,48 @@ export function buildSeoMp4Filename(project: ReelProject, variantSuffix?: 'hook-
   return variantSuffix ? `${baseSlug}-${variantSuffix}.mp4` : `${baseSlug}.mp4`;
 }
 
+function buildFallbackStoryTeaser(project: ReelProject, fallbackTitle: string): StoryTeaser {
+  const cleanShort = fallbackTitle
+    .replace(/\{\{|\}\}/g, '')
+    .replace(/[()[\]—–:]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 5)
+    .join(' ');
+
+  return {
+    storyHookTitle: cleanShort || 'خطأ يدمر السداسي!',
+    pollQuestion: 'أكبر خطأ يضيع هجمات فريقك في السداسي؟',
+    pollOption1: 'التكدس فوق الكرة',
+    pollOption2: 'التمرير المتسرع بالعمق',
+    viralCommentCTA:
+      project.brand.promoCtaText?.trim() ||
+      project.scenes[project.scenes.length - 1]?.subtitle?.trim() ||
+      'منشن زميلك اللي دايم يكرر هالخطأ في حجز السداسي 👇',
+  };
+}
+
 /**
- * Resolves a complete LaunchPack for any ReelProject (using project.launchPack or generating smart defaults).
+ * Resolves a complete LaunchPack for any ReelProject (using project.launchPack or generating smart defaults),
+ * always guaranteeing a logically coupled `storyTeaser`.
  */
 export function resolveProjectLaunchPack(project: ReelProject): LaunchPack {
+  const cleanTitle = (project.scenes[0]?.title ?? project.name).replace(/\{\{|\}\}/g, '').trim();
+  const fallbackStory = buildFallbackStoryTeaser(project, cleanTitle);
+
   if (project.launchPack) {
     return {
       ...project.launchPack,
+      storyTeaser: {
+        ...fallbackStory,
+        ...project.launchPack.storyTeaser,
+      },
       seoFilename: buildSeoMp4Filename(project),
     };
   }
 
-  const cleanTitle = (project.scenes[0]?.title ?? project.name).replace(/\{\{|\}\}/g, '').trim();
-  const shortWords = cleanTitle.split(/\s+/).slice(0, 5).join(' ');
+  const shortWords = cleanTitle.split(/\s+/).slice(0, 4).join(' ');
 
   const coverTitles = {
     shock: `خطأ يدمر ${shortWords}! ❌`,
@@ -107,16 +137,15 @@ export function resolveProjectLaunchPack(project: ReelProject): LaunchPack {
     takeaways || '1️⃣ المسح البصري قبل الاستلام\n2️⃣ التحرك في النقطة العمياء\n3️⃣ التمرير في المساحة المفتوحة',
     '',
     'احفظ الريل للتطبيق وشاركه مع فريقك قبل الحجز القادم ⚽🔥',
-    '#تكتيك_كرة_القدم #سداسي #صانع_الألعاب #ذكاء_كروي #تكتيكس',
+    '#تكتيك_كرة_القدم #سداسي #صانع_الألعاب #ذكاء_كروي #ميدان',
   ].join('\n');
 
-  const pinnedComment =
-    'بصراحة: كم لاعب في فريقكم يطبق هذه القاعدة في المباريات؟ اكتب رأيك بالتعليقات 👇';
-
+  const pinnedComment = fallbackStory.viralCommentCTA;
   const altText = `تحليل تكتيكي لكرة القدم السداسي (${project.format}) يشرح ${cleanTitle} بالرسوم المتحركة مع مسارات التمرير والركض`;
 
   return {
     coverTitles,
+    storyTeaser: fallbackStory,
     seoCaption,
     pinnedComment,
     altText,
@@ -134,13 +163,13 @@ export function evaluateViralAudit(project: ReelProject): ViralAuditReport {
   const totalDurationMs = getTotalDurationMs(project);
   const totalSec = totalDurationMs / 1000;
 
-  // 1. Hook Scene <= 2.8s (20 pts; partial 12 pts if <= 3.3s)
-  const hookPassed = hookDurationMs <= 2800;
-  const hookPoints = hookPassed ? 20 : hookDurationMs <= 3300 ? 12 : 5;
+  // 1. Hook Scene <= 3.0s (20 pts; partial 12 pts if <= 3.5s)
+  const hookPassed = hookDurationMs <= 3000;
+  const hookPoints = hookPassed ? 20 : hookDurationMs <= 3500 ? 12 : 5;
 
-  // 2. Total Reel Duration in Golden Window (18s - 42s) (20 pts)
-  const goldenPassed = totalSec >= 18 && totalSec <= 42;
-  const goldenPoints = goldenPassed ? 20 : totalSec >= 14 && totalSec <= 52 ? 12 : 6;
+  // 2. Total Reel Duration in Viral Golden Window (25s - 35s) (20 pts)
+  const goldenPassed = totalSec >= 25 && totalSec <= 35;
+  const goldenPoints = goldenPassed ? 20 : totalSec >= 20 && totalSec <= 42 ? 12 : 5;
 
   // 3. Seamless Infinite Loop Enabled (20 pts)
   const loopPassed = Boolean(project.loopSeamless);
@@ -172,15 +201,15 @@ export function evaluateViralAudit(project: ReelProject): ViralAuditReport {
   const checks: ViralAuditCheckItem[] = [
     {
       id: 'hook_duration',
-      label: 'مشهد الهوك الافتتاحي ≤ 2.8 ثانية',
-      detail: `مدة المشهد الأول الحالية: ${(hookDurationMs / 1000).toFixed(1)} ثانية (الهدف ≤ 2.8s لمنع التمرير)`,
+      label: 'مشهد الهوك الافتتاحي ≤ 3.0 ثانية (حركة من الإطار 0)',
+      detail: `مدة المشهد الأول الحالية: ${(hookDurationMs / 1000).toFixed(1)} ثانية (الهدف ≤ 3.0s لمنع التمرير)`,
       passed: hookPassed,
       points: hookPoints,
       maxPoints: 20,
     },
     {
       id: 'golden_window',
-      label: 'مدة الريل في النافذة الذهبية (18s – 42s)',
+      label: 'مدة الريل في النافذة الفيرال الصارمة (25s – 35s)',
       detail: `إجمالي المدة الحالية: ${totalSec.toFixed(1)} ثانية`,
       passed: goldenPassed,
       points: goldenPoints,

@@ -199,7 +199,7 @@ export const OpenSpaceZoneSchema = z.object({
   label: z.string().min(1).max(48).default('مساحة مفتوحة!'),
   points: z.array(Point2DSchema).min(3).max(8),
   targetMorphPoints: z.array(Point2DSchema).min(3).max(8).optional(),
-  color: z.enum(['accent', 'emerald', 'amber']).default('accent').optional(),
+  color: z.enum(['accent', 'emerald', 'amber', 'danger']).default('accent').optional(),
   startRatio: RatioSchema.default(0.1),
   endRatio: RatioSchema.default(0.95),
 });
@@ -262,7 +262,7 @@ export type ElasticTether = z.infer<typeof ElasticTetherSchema>;
 export type ElasticTetherConfig = ElasticTether;
 
 export const CameraRigConfigSchema = z.object({
-  mode: z.enum(['standard', 'pov-drop', 'ball-tracking']).default('standard'),
+  mode: z.enum(['standard', 'pov-drop', 'ball-tracking', 'smart-auto']).default('standard'),
   povTargetPlayerId: z.string().optional(),
   povStartRatio: RatioSchema.default(0.14).optional(),
   povEndRatio: RatioSchema.default(0.78).optional(),
@@ -337,10 +337,11 @@ export const ReelSceneSchema = z.object({
   subtitle: z.string().max(180).default(''),
   narrationText: z.string().min(1).max(1200),
   kind: SceneKindSchema,
+  beatRole: z.enum(['hook', 'mistake', 'fix', 'cta']).optional(),
   mode: z.enum(['standard', 'split-screen']).optional(),
   enableKineticCaptions: z.boolean().optional(),
   durationMs: z.number().int().min(1500).max(60000),
-  paddingMs: z.number().int().min(0).max(2000).default(350),
+  paddingMs: z.number().int().min(0).max(2000).default(120),
   freezeImageBlobId: z.string().optional(),
   freezeDim: z.number().min(0).max(0.85).optional(),
   freezeKenBurns: z.boolean().optional(),
@@ -395,6 +396,15 @@ export const HiddenDetailHookSchema = z.object({
 });
 export type HiddenDetailHook = z.infer<typeof HiddenDetailHookSchema>;
 
+export const StoryTeaserSchema = z.object({
+  storyHookTitle: z.string().max(120),
+  pollQuestion: z.string().max(160),
+  pollOption1: z.string().max(60),
+  pollOption2: z.string().max(60),
+  viralCommentCTA: z.string().max(180),
+});
+export type StoryTeaser = z.infer<typeof StoryTeaserSchema>;
+
 export const LaunchPackSchema = z.object({
   ideaId: z.string().optional(),
   coverTitles: z.object({
@@ -402,6 +412,7 @@ export const LaunchPackSchema = z.object({
     curiosity: z.string().max(160),
     challenge: z.string().max(160),
   }),
+  storyTeaser: StoryTeaserSchema.optional(),
   seoCaption: z.string().max(2200),
   pinnedComment: z.string().max(500),
   altText: z.string().max(600),

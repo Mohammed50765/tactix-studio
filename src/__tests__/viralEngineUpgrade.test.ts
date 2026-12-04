@@ -20,6 +20,7 @@ import {
   PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT,
   applyAiScriptDeckToProject,
   buildProjectFromIdeaBlueprint,
+  countArabicWords,
   enforceShortHeadline,
   ensureBroadcastNarrationLength,
   sanitizeDocumentaryCopy,
@@ -287,42 +288,49 @@ describe('Viral Idea Vault (60 Arabic Blueprints) & Viral Audit Score', () => {
       expect(idea.seoFilename.endsWith('.mp4')).toBe(true);
     }
 
-    // Verify ALL 60 blueprints build complete 6-to-8 scene reels (26s-38s) obeying documentary standards
+    // Verify ALL 60 blueprints build complete strict 4-beat reels (25s-35s, 55-75 words)
     for (const idea of IDEA_VAULT_BLUEPRINTS) {
       const built = buildProjectFromIdeaBlueprint(idea);
       const parsed = ReelProjectSchema.safeParse(built);
       expect(parsed.success).toBe(true);
 
-      // Must be 6 to 8 scenes
-      expect(built.scenes.length).toBeGreaterThanOrEqual(6);
-      expect(built.scenes.length).toBeLessThanOrEqual(8);
+      // Must be exact 4 viral beats: hook, mistake, fix, cta
+      expect(built.scenes.length).toBe(4);
+      expect(built.scenes.map((s) => s.beatRole)).toEqual(['hook', 'mistake', 'fix', 'cta']);
 
-      // Total duration must be strictly 26s to 38s (26000ms - 38000ms)
+      // Total duration must be strictly 25s to 35s (25000ms - 35000ms)
       const totalMs = built.scenes.reduce((acc, s) => acc + s.durationMs, 0);
-      expect(totalMs).toBeGreaterThanOrEqual(26000);
-      expect(totalMs).toBeLessThanOrEqual(38000);
+      expect(totalMs).toBeGreaterThanOrEqual(25000);
+      expect(totalMs).toBeLessThanOrEqual(35000);
+
+      // Total episode voiceover strictly capped at 55 to 75 Arabic words
+      const totalWords = built.scenes.reduce((acc, s) => acc + countArabicWords(s.narrationText), 0);
+      expect(totalWords).toBeGreaterThanOrEqual(55);
+      expect(totalWords).toBeLessThanOrEqual(75);
 
       for (const sc of built.scenes) {
-        // Ultra-short on-screen headlines: 2 to 4 words max
+        // Ultra-short on-screen headlines: 2 to 5 words max
         const cleanTitleWords = sc.title
           .replace(/\{\{|\}\}/g, '')
           .trim()
           .split(/\s+/)
           .filter(Boolean);
         expect(cleanTitleWords.length).toBeGreaterThanOrEqual(2);
-        expect(cleanTitleWords.length).toBeLessThanOrEqual(4);
+        expect(cleanTitleWords.length).toBeLessThanOrEqual(5);
 
-        // Rich Arabic documentary narration: 12 to 22 words per scene
-        const narrationWords = sc.narrationText.trim().split(/\s+/).filter(Boolean);
-        expect(narrationWords.length).toBeGreaterThanOrEqual(12);
-        expect(narrationWords.length).toBeLessThanOrEqual(22);
-
-        // Zero forbidden AI clichés
+        // Zero forbidden AI clichés or slow greetings
         for (const cliche of FORBIDDEN_AI_CLICHES) {
           expect(sc.narrationText).not.toContain(cliche);
           expect(sc.title).not.toContain(cliche);
         }
       }
+
+      // Tightly coupled Story Teaser & Viral CTA must be populated
+      expect(built.launchPack?.storyTeaser?.storyHookTitle).toBeTruthy();
+      expect(built.launchPack?.storyTeaser?.pollQuestion).toBeTruthy();
+      expect(built.launchPack?.storyTeaser?.pollOption1).toBeTruthy();
+      expect(built.launchPack?.storyTeaser?.pollOption2).toBeTruthy();
+      expect(built.launchPack?.storyTeaser?.viralCommentCTA).toBeTruthy();
 
       // Recommended VFX must be wired into the generated scenes
       if (idea.recommendedVfx.includes('split-screen') || idea.category === 'smart_vs_average') {
@@ -346,24 +354,21 @@ describe('Viral Idea Vault (60 Arabic Blueprints) & Viral Audit Score', () => {
     expect(PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT).toContain('بين الخطوط');
     expect(PRO_DOCUMENTARY_COPYWRITING_SYSTEM_PROMPT).toContain('النقطة العمياء');
     expect(sanitizeDocumentaryCopy('في عالم كرة القدم اليوم سنتحدث عن سحب الرقيب')).toBe('سحب الرقيب');
-    expect(enforceShortHeadline('خدعة الجسد لصانع الألعاب قبل الاستلام في الملعب', 'فخ المراقبة')).toBe(
+    expect(enforceShortHeadline('خدعة الجسد لصانع الألعاب قبل الاستلام في الملعب', 'فخ المراقبة', 4)).toBe(
       'خدعة الجسد لصانع'
     );
     const padded = ensureBroadcastNarrationLength('سحب الرقيب يفتح الزاوية.', 'استلم بالوقفة النصف مفتوحة بين الخطوط.');
-    expect(padded.split(/\s+/).length).toBeGreaterThanOrEqual(12);
+    expect(padded.split(/\s+/).length).toBeGreaterThanOrEqual(10);
 
     // Build a full ReelProject from each of the 6 categories and validate Viral Audit & AI beat merger
     for (const cat of categories) {
       const sample = IDEA_VAULT_BLUEPRINTS.find((i) => i.category === cat)!;
       const built = buildProjectFromIdeaBlueprint(sample);
       const merged = applyAiScriptDeckToProject(built, [
-        { title: 'فخ المراقبة', narrationText: 'في عالم كرة القدم سحب الرقيب في النقطة العمياء يفتح زاوية التمرير.' },
-        { title: 'خطأ الاستلام', narrationText: 'طلب الكرة في القدم والظهر للمرمى يغلق زاوية الدوران فوراً.' },
-        { title: 'النقطة العمياء', narrationText: 'مسح مزدوج خلف الكتف وتمويه جسد يسقط المحور في الاتجاه الخاطئ.' },
-        { title: 'انكسار الخط!', narrationText: 'سحب المحور خطوة للطرف يكسر خط الوسط ويفتح الممر الأخضر.' },
-        { title: 'التوقيت القاتل', narrationText: 'استلام بالوقفة النصف مفتوحة وتمريرة مقوسة تحسم الهجمة في الزاوية.' },
-        { title: 'قواعد الحسم', narrationText: 'امسح الملعب مبكراً واستلم بنصف دوران واضرب الممر بالتوقيت القاتل.' },
-        { title: 'حلقة التكتيك', narrationText: 'طبق هذه القاعدة في حجزك القادم لأن التفوق يبدأ عندما...' },
+        { title: 'فخ المراقبة', narrationText: 'أهلاً بكم في ميدان، سحب الرقيب يفتح زاوية التمرير فوراً.' },
+        { title: 'خطأ الاستلام', narrationText: 'طلب الكرة في القدم والظهر للمرمى يغلق زاوية الدوران ويكشف ظهرك.' },
+        { title: 'الحل التكتيكي', narrationText: 'مسح خلف الكتف وتمويه جسد يكسر خط الوسط ويفتح ممر التسديد الذهبي.' },
+        { title: 'منشن صاحبك', narrationText: 'منشن زميلك اللي دايم يوقف بظهره للخصم في السداسي وجربها الليلة.' },
       ]);
       expect(merged.scenes[0]!.narrationText).not.toContain('في عالم كرة القدم');
 

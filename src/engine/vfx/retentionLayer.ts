@@ -6,7 +6,12 @@ import type {
 } from '../../schema/projectSchema';
 import { clamp01, easeOutCubic, easeSpringCallout } from '../easing';
 import { type Camera3D, project3D } from '../projection3d';
-import { computeWrappedLines, makeFont } from '../textLayout';
+import {
+  applyCanvasTextDirection,
+  computeWrappedLines,
+  formatRtlCanvasText,
+  makeFont,
+} from '../textLayout';
 import { type BrandTheme, isMaydanGoldTheme } from '../themes';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -48,10 +53,11 @@ export function drawSeriesBadgeAndTopProgressBar(
   }
 
   // 2. Top-Right Episode Series Badge
-  const seriesTag = project.brand.seriesTag?.replace(/\{\{|\}\}/g, '').trim();
+  const seriesTag = formatRtlCanvasText(project.brand.seriesTag ?? '');
   if (seriesTag) {
+    applyCanvasTextDirection(ctx, seriesTag);
     ctx.font = makeFont(700, 22);
-    const pillW = Math.min(440, Math.max(210, ctx.measureText(seriesTag).width + 38));
+    const pillW = Math.min(460, Math.max(210, ctx.measureText(seriesTag).width + 42));
     const pillH = 38;
     const pillX = CANVAS_WIDTH - 78 - pillW;
     const pillY = isMaydan
@@ -114,11 +120,13 @@ export function drawDebateTrapOverlay(
     ctx.fill();
     ctx.stroke();
 
+    const prompt = formatRtlCanvasText('اكتب قرارك بالتعليقات (A أم B؟) 👇');
+    applyCanvasTextDirection(ctx, prompt);
     ctx.fillStyle = theme.accent;
     ctx.font = makeFont(700, 25);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('اكتب قرارك بالتعليقات 👇 (A أم B؟)', cx, y + 27);
+    ctx.fillText(prompt, cx, y + 27);
     ctx.restore();
     return false;
   }
@@ -160,7 +168,9 @@ export function drawDebateTrapOverlay(
   ctx.textBaseline = 'top';
   let ly = cardY + 20;
   for (const line of qLines) {
-    ctx.fillText(line.plainText, cx, ly);
+    const formatted = formatRtlCanvasText(line.plainText);
+    applyCanvasTextDirection(ctx, formatted);
+    ctx.fillText(formatted, cx, ly);
     ly += 46;
   }
 
@@ -170,6 +180,7 @@ export function drawDebateTrapOverlay(
   const optH = 74;
 
   const drawOptionBox = (label: string, x: number, borderCol: string): void => {
+    const formattedLabel = formatRtlCanvasText(label);
     ctx.save();
     ctx.translate(x + optW * 0.5, optY + optH * 0.5);
     ctx.scale(pulse, pulse);
@@ -181,11 +192,12 @@ export function drawDebateTrapOverlay(
     ctx.fill();
     ctx.stroke();
 
+    applyCanvasTextDirection(ctx, formattedLabel);
     ctx.fillStyle = borderCol;
     ctx.font = makeFont(900, 26);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 0, 2);
+    ctx.fillText(formattedLabel, 0, 2);
     ctx.restore();
   };
 
@@ -261,14 +273,16 @@ export function drawHiddenDetailRewatchHook(
     const enterP = easeSpringCallout(clamp01((1650 - remainingMs) / 320));
     const cx = SAFE_ZONES.pitchLeft + SAFE_ZONES.pitchWidth * 0.5;
     const y = SAFE_ZONES.headerBottom + 36;
-    const text =
+    const text = formatRtlCanvasText(
       hook.promptText ||
-      `انتبهت شو ساوى رقم ${hook.targetPlayerNumber} بالثانية ${hook.targetTimeSec}؟ ارجع شوفه 👀`;
+        `انتبهت شو ساوى رقم ${hook.targetPlayerNumber} بالثانية ${hook.targetTimeSec}؟ ارجع شوفه 👀`
+    );
 
     ctx.save();
     ctx.translate(cx, y);
     ctx.scale(0.88 + 0.12 * enterP, 0.88 + 0.12 * enterP);
 
+    applyCanvasTextDirection(ctx, text);
     ctx.font = makeFont(900, 26);
     const w = Math.min(720, Math.max(360, ctx.measureText(text).width + 48));
     const h = 58;
@@ -311,7 +325,8 @@ export function drawSeamlessLoopBridgeCue(
   ctx.save();
   ctx.globalAlpha = p;
   ctx.font = makeFont(700, 24);
-  const text = `${project.loopBridge.closingLine} ↺`;
+  const text = formatRtlCanvasText(`${project.loopBridge.closingLine} ↺`);
+  applyCanvasTextDirection(ctx, text);
   const w = Math.min(700, Math.max(240, ctx.measureText(text).width + 42));
 
   ctx.fillStyle = 'rgba(11, 13, 12, 0.9)';

@@ -24,6 +24,10 @@ import {
   saveCustomIdeas,
   saveIdeaStatus,
 } from '../data/ideaVault';
+import {
+  loadProVaultOverrides,
+  rewriteLegacyIdeasBatch,
+} from '../data/masterSeries100';
 import { getTheme } from '../engine/themes';
 import { useStudioStore } from '../store/useStudioStore';
 
@@ -44,12 +48,15 @@ export const IdeaVaultModal: React.FC<IdeaVaultModalProps> = ({ open, onClose })
     loadIdeaStatusMap()
   );
   const [customIdeas, setCustomIdeas] = useState<IdeaBlueprint[]>(() => loadCustomIdeas());
+  const [proOverrides, setProOverrides] = useState<Record<string, IdeaBlueprint>>(() =>
+    loadProVaultOverrides()
+  );
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
 
-  const allIdeas = useMemo(
-    () => [...customIdeas, ...IDEA_VAULT_BLUEPRINTS],
-    [customIdeas]
-  );
+  const allIdeas = useMemo(() => {
+    const mergedVault = IDEA_VAULT_BLUEPRINTS.map((bp) => proOverrides[bp.id] ?? bp);
+    return [...customIdeas, ...mergedVault];
+  }, [customIdeas, proOverrides]);
 
   const filteredIdeas = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -162,12 +169,28 @@ export const IdeaVaultModal: React.FC<IdeaVaultModalProps> = ({ open, onClose })
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="vault-batch-rewrite-btn"
+              onClick={() => {
+                const res = rewriteLegacyIdeasBatch(customIdeas);
+                setCustomIdeas(res.upgradedCustomIdeas);
+                setProOverrides(res.upgradedVaultOverrides);
+                pushToast(
+                  `تمت إعادة صياغة وترتيب ${res.totalUpgradedCount} فكرة بمعيار المحلل المحترف ✨`,
+                  'success'
+                );
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-[#FACC15]/50 bg-[#FACC15]/14 px-3 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#FACC15]/24"
+            >
+              <span>✨ إعادة صياغة وترتيب الأفكار القديمة بمعيار المحلل المحترف</span>
+            </button>
             <button
               type="button"
               onClick={() => void handleGenerateTrendingBatch()}
               disabled={isGeneratingAi}
-              className="flex items-center gap-1.5 rounded-xl border border-[#C9F73A]/50 bg-[#C9F73A]/15 px-3.5 py-2 text-xs font-bold text-[#C9F73A] hover:bg-[#C9F73A]/25 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-xl border border-[#C9F73A]/50 bg-[#C9F73A]/15 px-3 py-2 text-xs font-bold text-[#C9F73A] hover:bg-[#C9F73A]/25 disabled:opacity-50"
             >
               <Sparkles className="h-4 w-4" />
               <span>
