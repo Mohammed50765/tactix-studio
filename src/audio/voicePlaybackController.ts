@@ -5,7 +5,7 @@ import { createBroadcastMasteringChain } from './voiceMastering';
 export interface VoiceSyncOptions {
   broadcastEqEnabled: boolean;
   loadAudioBuffer: (audioBlobId: string) => Promise<AudioBuffer | null>;
-  /** Playback rate multiplier applied to TTS voiceover clips (default 1.10x). */
+  /** Playback rate multiplier applied to TTS voiceover clips (locked to 1.0x natural pitch). */
   ttsPlaybackRate?: number;
 }
 
@@ -239,7 +239,7 @@ export class VoicePlaybackController {
 
       const playbackRate =
         scene.audioMeta?.source === 'tts'
-          ? Math.max(1, Math.min(1.25, options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE))
+          ? options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE
           : 1;
       const exactOffsetSec = Math.max(0, requestedOffsetSec + Math.max(0, elapsedSinceRequestSec));
       const scaledBufDurSec = buffer.duration / playbackRate;

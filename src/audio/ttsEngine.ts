@@ -23,9 +23,11 @@ export const GEMINI_TTS_MODELS = [
 export const QUOTA_EXHAUSTED_ARABIC_MESSAGE =
   'انتهت الحصة اليومية المجانية للمفاتيح الحالية — أضف مفتاحاً من مشروع جديد أو استخدم التسجيل بصوتك / استيراد MP3.';
 
+export const LOCKED_GEMINI_TTS_VOICE = 'Charon' as const;
+
 export interface TtsConfig {
   provider: TtsProvider;
-  geminiVoice: 'Charon' | 'Orus' | 'Fenrir';
+  geminiVoice: typeof LOCKED_GEMINI_TTS_VOICE;
   /** Supports a single key OR multiple Gemini API keys separated by newlines or commas. */
   geminiApiKey: string;
   elevenLabsApiKey: string;
@@ -36,7 +38,7 @@ export interface TtsConfig {
 
 export const DEFAULT_TTS_CONFIG: TtsConfig = {
   provider: 'gemini',
-  geminiVoice: 'Charon',
+  geminiVoice: LOCKED_GEMINI_TTS_VOICE,
   geminiApiKey: '',
   elevenLabsApiKey: '',
   elevenLabsVoiceId: 'pNInz6obpgDQGcFmaJgB',
@@ -92,6 +94,7 @@ export function loadTtsConfig(): TtsConfig {
     return {
       ...DEFAULT_TTS_CONFIG,
       ...parsed,
+      geminiVoice: LOCKED_GEMINI_TTS_VOICE,
     };
   } catch {
     return { ...DEFAULT_TTS_CONFIG };
@@ -100,7 +103,13 @@ export function loadTtsConfig(): TtsConfig {
 
 export function saveTtsConfig(config: TtsConfig): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY_TTS_CONFIG, JSON.stringify(config));
+  window.localStorage.setItem(
+    STORAGE_KEY_TTS_CONFIG,
+    JSON.stringify({
+      ...config,
+      geminiVoice: LOCKED_GEMINI_TTS_VOICE,
+    })
+  );
 }
 
 /**
@@ -121,7 +130,7 @@ export function computeTtsHash(provider: TtsProvider, voiceId: string, formatted
 }
 
 function getActiveVoiceId(config: TtsConfig): string {
-  if (config.provider === 'gemini') return config.geminiVoice;
+  if (config.provider === 'gemini') return LOCKED_GEMINI_TTS_VOICE;
   if (config.provider === 'elevenlabs') return config.elevenLabsVoiceId.trim() || 'pNInz6obpgDQGcFmaJgB';
   return config.openAiVoice;
 }
@@ -384,7 +393,6 @@ interface GeminiGenerateContentJson {
 
 async function requestGeminiDirectSingle(
   formattedText: string,
-  voiceName: string,
   modelName: string,
   apiKey: string,
   signal?: AbortSignal
@@ -410,7 +418,7 @@ async function requestGeminiDirectSingle(
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
-                voiceName,
+                voiceName: 'Charon',
               },
             },
           },
@@ -468,7 +476,6 @@ async function synthesizeGeminiWithRotation(
       try {
         return await requestGeminiDirectSingle(
           formattedText,
-          config.geminiVoice,
           modelName,
           apiKey,
           signal

@@ -11,7 +11,6 @@ export const AudioTab: React.FC = () => {
     project,
     selectedSceneId,
     ttsConfig,
-    updateTtsConfig,
     broadcastEqEnabled,
     setBroadcastEqEnabled,
     sfxEnabled,
@@ -254,30 +253,15 @@ export const AudioTab: React.FC = () => {
         )}
       </div>
 
-      {/* Quick Gemini Documentary Voice Switch */}
+      {/* Locked Gemini Documentary Voice: Charon */}
       <div className="border-t border-[#1E2420] pt-3">
         <div className="mb-2 flex items-center justify-between text-xs">
           <span className="font-semibold text-[#B5BDB8]">صوت الراوي (Gemini TTS)</span>
           <span className="font-mono-tabular text-[11px] text-[#8A948E]">{ttsConfig.provider}</span>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {(['Charon', 'Orus', 'Fenrir'] as const).map((voice) => {
-            const active = ttsConfig.geminiVoice === voice;
-            return (
-              <button
-                key={voice}
-                type="button"
-                onClick={() => updateTtsConfig({ provider: 'gemini', geminiVoice: voice })}
-                className={`rounded-lg border py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? 'border-[#C9F73A] bg-[#C9F73A]/15 text-[#C9F73A]'
-                    : 'border-[#242B27] bg-[#141916] text-[#B5BDB8]'
-                }`}
-              >
-                {voice}
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-3 py-2 text-xs">
+          <span className="font-semibold text-[#E8C96D]">Charon</span>
+          <span className="text-[11px] text-[#B5BDB8]">صوت وثائقي عميق وهادئ (1.0x · مقفل)</span>
         </div>
         {scene && (
           <div className="mt-2.5 rounded-lg bg-[#0B0D0C] p-2.5 text-[11px] leading-relaxed text-[#8A948E]">

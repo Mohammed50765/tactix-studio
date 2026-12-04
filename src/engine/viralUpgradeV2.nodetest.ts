@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { SFX_MIX_GAIN_DB } from '../audio/offlineMixer';
 import { SFX_SPECS, buildProjectSfxSchedule, dbToLinear } from '../audio/sfxSynth';
 import { DEFAULT_TTS_PLAYBACK_RATE, MAX_INTER_SCENE_GAP_MS } from '../audio/syncEngine';
+import { LOCKED_GEMINI_TTS_VOICE } from '../audio/ttsEngine';
 import {
   IDEA_VAULT_BLUEPRINTS,
   buildProjectFromIdeaBlueprint,
@@ -21,7 +22,8 @@ import { computeStoryBridgeLayout } from '../export/staticExports';
 import { resolveProjectLaunchPack } from '../utils/viralAudit';
 
 test('1. Strict 25-35s 4-beat viral architecture, 55-75 word cap, zero slow greetings & zero FIFA refs', () => {
-  assert.ok(DEFAULT_TTS_PLAYBACK_RATE >= 1.08 && DEFAULT_TTS_PLAYBACK_RATE <= 1.12);
+  assert.equal(DEFAULT_TTS_PLAYBACK_RATE, 1);
+  assert.equal(LOCKED_GEMINI_TTS_VOICE, 'Charon');
   assert.ok(MAX_INTER_SCENE_GAP_MS > 0 && MAX_INTER_SCENE_GAP_MS < 150);
 
   const sanitized = sanitizeDocumentaryCopy('أهلاً بكم في ميدان! اليوم سنتحدث عن اختراق العمق.');

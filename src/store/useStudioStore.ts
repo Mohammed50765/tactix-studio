@@ -325,7 +325,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateTtsConfig = useCallback((patch: Partial<TtsConfig>) => {
     setTtsConfig((prev) => {
-      const next = { ...prev, ...patch };
+      const next: TtsConfig = { ...prev, ...patch, geminiVoice: 'Charon' };
       saveTtsConfig(next);
       return next;
     });

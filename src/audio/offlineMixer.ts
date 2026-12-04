@@ -14,7 +14,7 @@ export interface OfflineMixOptions {
   enableSfx?: boolean;
   /** Automatically trim leading/trailing silence on TTS clips during offline mix (default true). */
   trimTtsSilence?: boolean;
-  /** Playback rate multiplier applied to TTS voiceover segments (default 1.10x). */
+  /** Playback rate multiplier applied to TTS voiceover segments (locked to 1.0x natural pitch). */
   ttsPlaybackRate?: number;
 }
 
@@ -120,7 +120,7 @@ export async function renderOfflineMasterMixWithSync(
 
           const playbackRate =
             slot.audioSource === 'tts'
-              ? Math.max(1, Math.min(1.25, options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE))
+              ? options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE
               : 1;
           // Clamp playback strictly to scene duration so speech never bleeds into the next scene
           const playableDurationSec = Math.min(

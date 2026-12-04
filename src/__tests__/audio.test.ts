@@ -398,8 +398,18 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
         const sentText = contents?.[0]?.parts?.[0]?.text ?? '';
         expect(sentText.length).toBeGreaterThan(0);
         expect(sentText).not.toContain('اقرأ النص');
-        const genConfig = payload.generationConfig as { responseModalities?: string[] };
+        const genConfig = payload.generationConfig as {
+          responseModalities?: string[];
+          speechConfig?: {
+            voiceConfig?: {
+              prebuiltVoiceConfig?: {
+                voiceName?: string;
+              };
+            };
+          };
+        };
         expect(genConfig?.responseModalities).toEqual(['AUDIO']);
+        expect(genConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe('Charon');
       }
 
       // Verify PCM-to-WAV wrapping works cleanly and does NOT double-wrap existing RIFF/WAVE bytes

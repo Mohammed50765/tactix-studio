@@ -172,7 +172,6 @@ async function startServer(): Promise<void> {
       }
 
       const text = typeof body.text === 'string' ? body.text.trim() : '';
-      const voiceName = typeof body.voiceName === 'string' && body.voiceName ? body.voiceName : 'Charon';
       const requestedModel =
         typeof body.model === 'string' && body.model.trim()
           ? body.model.trim()
@@ -215,7 +214,7 @@ async function startServer(): Promise<void> {
                 responseModalities: ['AUDIO'],
                 speechConfig: {
                   voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName },
+                    prebuiltVoiceConfig: { voiceName: 'Charon' },
                   },
                 },
               },
