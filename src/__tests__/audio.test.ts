@@ -7,14 +7,17 @@ import {
 } from '../audio/pacingFormatter';
 import { SFX_SPECS, buildProjectSfxSchedule, triggerSfx } from '../audio/sfxSynth';
 import {
+  GEMINI_PCM_SAMPLE_RATE,
   computeLockedSceneDurationMs,
+  decodeAudioBlob,
+  decodeRawPcm16Mono24kToAudioBuffer,
   lockSceneToAudio,
   moveEventCueRatio,
 } from '../audio/syncEngine';
 import {
   DEFAULT_TTS_CONFIG,
-  GEMINI_DIRECT_TTS_BASE_URL,
-  MISSING_GEMINI_KEY_ARABIC_MESSAGE,
+  GEMINI_SERVER_TTS_ENDPOINT,
+  GEMINI_TTS_SAMPLE_RATE,
   TTS_CACHE_VERSION,
   TTS_SEQUENTIAL_COOLDOWN_MS,
   computeTtsHash,
@@ -283,20 +286,22 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     const fallback = prepareArabicForTTS('🔥⚽️', 'مشهد التحول الدفاعي');
     expect(fallback).toBe('مشهد التحول الدفاعي.');
 
-    // Cache version prefix invalidates old instruction-leaking clips
-    expect(TTS_CACHE_VERSION).toBe('v3_ar_clean_');
+    // Cache version prefix invalidates old trimmed/processed clips
+    expect(TTS_CACHE_VERSION).toBe('v_charon_pure_');
+    expect(GEMINI_TTS_SAMPLE_RATE).toBe(24000);
+    expect(GEMINI_PCM_SAMPLE_RATE).toBe(24000);
     const hash = computeTtsHash('gemini', 'Charon', prepared);
-    expect(hash.startsWith('v3_ar_clean_')).toBe(true);
+    expect(hash.startsWith('v_charon_pure_')).toBe(true);
   });
 
-  it('calls Gemini REST directly from the browser with custom keys (no /api), wraps raw PCM cleanly, rotates on 429, and enforces custom key presence', async () => {
+  it('calls server-side /api/tts/gemini (never direct browser googleapis), works without client key, retries on 429, and preserves 24kHz PCM WAV', async () => {
     const calledUrls: string[] = [];
     const sentPayloads: Array<Record<string, unknown>> = [];
     let callCount = 0;
 
-    // 0.5s of 24kHz 16-bit mono PCM (24000 bytes) base64-encoded
+    // 0.5s of 24kHz 16-bit mono PCM wrapped in WAV
     const samplePcm = new Uint8Array(24000);
-    const samplePcmBase64 = Buffer.from(samplePcm).toString('base64');
+    const sampleWav = pcmBytesToWavBytes(samplePcm, 24000, 1, 16);
 
     const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
       callCount += 1;
@@ -304,68 +309,37 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       sentPayloads.push(body);
 
-      // Simulate transient 429 rate limit on the very first attempt (rotates to fallback model)
+      // Simulate transient 429 rate limit on the very first attempt (retried automatically)
       if (callCount === 1) {
         return new Response(
-          JSON.stringify({ error: { message: 'Quota exceeded for TTS', status: 'RESOURCE_EXHAUSTED' } }),
+          JSON.stringify({ code: 'TTS/HTTP_429', error: 'Quota exceeded for TTS' }),
           { status: 429, headers: { 'Content-Type': 'application/json' } }
         );
       }
 
-      return new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    inlineData: {
-                      mimeType: 'audio/L16;codec=pcm;rate=24000',
-                      data: samplePcmBase64,
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }
-      );
+      return new Response(new Uint8Array(sampleWav), {
+        status: 200,
+        headers: { 'Content-Type': 'audio/wav' },
+      });
     });
 
     vi.stubGlobal('fetch', fakeFetch);
     try {
-      // 0. Missing custom key rejects immediately with TTS/AUTH_INVALID without calling fetch
-      await expect(
-        synthesizeSceneNarration('جملة اختبار بدون مفتاح مخصص', DEFAULT_TTS_CONFIG, undefined, {
-          retryBackoffMs: 1,
-        })
-      ).rejects.toThrow(new RegExp(`\\[TTS/AUTH_INVALID\\].*${MISSING_GEMINI_KEY_ARABIC_MESSAGE.slice(0, 18)}`));
-      expect(fakeFetch).not.toHaveBeenCalled();
-
-      // 1. Direct client-side synthesis with custom Gemini key
-      const customConfig = {
-        ...DEFAULT_TTS_CONFIG,
-        geminiApiKey: 'test_gemini_key_1234',
-      };
-
+      // Works automatically with DEFAULT_TTS_CONFIG (empty client geminiApiKey — server handles GEMINI_API_KEY)
       const tpl = getDefaultTemplate();
       const miniProject = {
         ...tpl,
         scenes: [
-          { ...tpl.scenes[0]!, narrationText: '🔥' }, // empties out -> falls back to scene.title
-          { ...tpl.scenes[1]!, narrationText: 'تحكم بالعمق في 6v6 بدون أخطاء.' },
-          { ...tpl.scenes[2]!, id: 'empty-both', title: '🔥', narrationText: '⚽' }, // skips cleanly
+          { ...tpl.scenes[0]!, narrationText: '   ', title: 'عنوان المشهد الأول' }, // blank narration -> raw title fallback
+          { ...tpl.scenes[1]!, narrationText: 'تحكم بالعمق في السداسي بدون أخطاء.' },
+          { ...tpl.scenes[2]!, id: 'empty-both', title: '  ', narrationText: '  ' }, // skips cleanly
         ],
       };
 
       const syncedIds: string[] = [];
       const results = await generateAllScenes(
         miniProject,
-        customConfig,
+        DEFAULT_TTS_CONFIG,
         () => undefined,
         undefined,
         {
@@ -381,56 +355,53 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       expect(syncedIds).toEqual([miniProject.scenes[0]!.id, miniProject.scenes[1]!.id]);
       expect(results.get('empty-both')?.skipped).toBe(true);
 
-      // Verify direct client-side Gemini URLs (never /api/tts/gemini)
-      expect(calledUrls.length).toBe(2);
+      // Verify server-side /api/tts/gemini endpoint (never direct generativelanguage.googleapis.com): 1 retry on 429 + 2 scenes = 3 calls
+      expect(calledUrls.length).toBe(3);
       for (const url of calledUrls) {
-        expect(url.startsWith(`${GEMINI_DIRECT_TTS_BASE_URL}/`)).toBe(true);
-        expect(url).toContain('key=test_gemini_key_1234');
-        expect(url).not.toContain('/api/tts/gemini');
+        expect(url).toBe(GEMINI_SERVER_TTS_ENDPOINT);
+        expect(url).not.toContain('generativelanguage.googleapis.com');
       }
 
-      // Verify zero director instructions or systemInstruction were sent in any payload
+      // Verify zero director instructions, raw scene text, and hard-locked Charon voiceName
       for (const payload of sentPayloads) {
         expect(payload.directorPrompt).toBeUndefined();
         expect(payload.systemInstruction).toBeUndefined();
         expect(payload.instructions).toBeUndefined();
-        const contents = payload.contents as Array<{ parts?: Array<{ text?: string }> }>;
-        const sentText = contents?.[0]?.parts?.[0]?.text ?? '';
+        expect(payload.voiceName).toBe('Charon');
+        const sentText = String(payload.text ?? '');
         expect(sentText.length).toBeGreaterThan(0);
         expect(sentText).not.toContain('اقرأ النص');
-        const genConfig = payload.generationConfig as {
-          responseModalities?: string[];
-          speechConfig?: {
-            voiceConfig?: {
-              prebuiltVoiceConfig?: {
-                voiceName?: string;
-              };
-            };
-          };
-        };
-        expect(genConfig?.responseModalities).toEqual(['AUDIO']);
-        expect(genConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe('Charon');
       }
 
-      // Verify PCM-to-WAV wrapping works cleanly and does NOT double-wrap existing RIFF/WAVE bytes
+      // Verify strict 24000 Hz PCM-to-WAV wrapping & explicit 24000 Hz AudioBuffer decoding
+      const pcm24k = new Uint8Array(4800); // 0.1s at 24000 Hz mono 16-bit
       const wrappedPcmBlob = ensurePlayableGeminiAudioBlob(
-        new Uint8Array([1, 2, 3, 4]),
-        'audio/L16;codec=pcm;rate=24000'
+        pcm24k,
+        'audio/L16;codec=pcm;rate=48000'
       );
       const wrappedBytes = new Uint8Array(await wrappedPcmBlob.arrayBuffer());
-      expect(wrappedBytes.length).toBe(48);
+      expect(wrappedBytes.length).toBe(44 + pcm24k.length);
       expect(String.fromCharCode(...wrappedBytes.slice(0, 4))).toBe('RIFF');
       expect(String.fromCharCode(...wrappedBytes.slice(8, 12))).toBe('WAVE');
+      expect(new DataView(wrappedBytes.buffer).getUint32(24, true)).toBe(24000);
+
+      const decoded24k = await decodeAudioBlob(wrappedPcmBlob);
+      expect(decoded24k.sampleRate).toBe(24000);
+      expect(decoded24k.duration).toBeCloseTo(0.1, 3);
+
+      const direct24k = decodeRawPcm16Mono24kToAudioBuffer(pcm24k);
+      expect(direct24k.sampleRate).toBe(24000);
+      expect(direct24k.duration).toBeCloseTo(0.1, 3);
 
       const alreadyWav = pcmBytesToWavBytes(new Uint8Array([5, 6, 7, 8]), 24000);
       const preservedWavBlob = ensurePlayableGeminiAudioBlob(alreadyWav, 'audio/wav');
       expect(preservedWavBlob.size).toBe(alreadyWav.length);
 
-      // Now verify HTTP 400 surfaces exact status code & error message
+      // Now verify HTTP 400 from server surfaces exact status code & error message
       vi.stubGlobal(
         'fetch',
         vi.fn(async () =>
-          new Response(JSON.stringify({ error: { message: 'Invalid field in TTS request' } }), {
+          new Response(JSON.stringify({ code: 'TTS/HTTP_400', error: 'Invalid field in TTS request' }), {
             status: 400,
             headers: { 'Content-Type': 'application/json' },
           })
@@ -438,7 +409,7 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
       );
 
       await expect(
-        synthesizeSceneNarration('جملة تجريبية فريدة لاختبار الخطأ', customConfig, undefined, {
+        synthesizeSceneNarration('جملة تجريبية فريدة لاختبار الخطأ', DEFAULT_TTS_CONFIG, undefined, {
           retryBackoffMs: 1,
         })
       ).rejects.toThrow(/\[TTS\/HTTP_400\].*Invalid field in TTS request/);
@@ -455,8 +426,12 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     const fakeCtx = {
       sampleRate: 48000,
       destination: { connect: () => undefined },
+      createBiquadFilter: () => {
+        throw new Error('TTS playback must NOT apply BiquadFilter EQ!');
+      },
       createBufferSource: () => ({
         buffer: null as AudioBuffer | null,
+        playbackRate: { value: 1 },
         onended: null as (() => void) | null,
         connect: () => undefined,
         disconnect: () => {
@@ -484,9 +459,9 @@ describe('syncEngine, pacingFormatter, voiceMastering, and sfxSynth', () => {
     const fakeBuffer = { duration: 4.0 } as AudioBuffer;
     const controller = new VoicePlaybackController();
 
-    // 1. Triggering same scene multiple times in one pass starts only ONCE
+    // 1. Triggering same scene multiple times in one pass starts only ONCE (and bypasses Broadcast EQ on TTS even if enabled)
     const first = await controller.syncToScene(sceneA, 0, fakeCtx, {
-      broadcastEqEnabled: false,
+      broadcastEqEnabled: true,
       loadAudioBuffer: async () => fakeBuffer,
     });
     const duplicate = await controller.syncToScene(sceneA, 0.25, fakeCtx, {

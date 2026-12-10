@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { SFX_MIX_GAIN_DB } from '../audio/offlineMixer';
 import { buildProjectSfxSchedule, dbToLinear, triggerSfx } from '../audio/sfxSynth';
-import { trimAudioBufferSilence } from '../audio/silenceSlicer';
 import { decodeAudioBlob } from '../audio/syncEngine';
 import { VoicePlaybackController } from '../audio/voicePlaybackController';
 import type { RenderCaches } from '../engine/caches';
@@ -63,6 +62,7 @@ export const StageCanvas: React.FC = () => {
     setIsFullscreen,
     broadcastEqEnabled,
     sfxEnabled,
+    audioCacheEpoch,
     freezeImages,
     totalDurationMs,
     commitProject,
@@ -93,6 +93,11 @@ export const StageCanvas: React.FC = () => {
   useEffect(() => {
     selectedSceneIdRef.current = selectedSceneId;
   }, [selectedSceneId]);
+
+  // Flush decoded in-memory audio buffers whenever cached TTS audio is force-cleared
+  useEffect(() => {
+    voiceControllerRef.current?.clearDecodedCache();
+  }, [audioCacheEpoch]);
 
   // Sync ref when user scrubs/seeks externally (and immediately halt old voiceover so exact offset plays)
   useEffect(() => {
@@ -232,20 +237,11 @@ export const StageCanvas: React.FC = () => {
       }
     }
 
-    const ttsBlobIds = new Set(
-      project.scenes
-        .filter((s) => s.audioMeta?.source === 'tts' && s.audioMeta.audioBlobId)
-        .map((s) => s.audioMeta!.audioBlobId)
-    );
-
     const loadAudioBuffer = async (audioBlobId: string): Promise<AudioBuffer | null> => {
       const blob = await getAudioBlob(audioBlobId).catch(() => null);
       if (!blob || cancelled) return null;
       const decoded = await decodeAudioBlob(blob).catch(() => null);
       if (!decoded || cancelled) return null;
-      if (ttsBlobIds.has(audioBlobId)) {
-        return trimAudioBufferSilence(decoded).buffer;
-      }
       return decoded;
     };
 

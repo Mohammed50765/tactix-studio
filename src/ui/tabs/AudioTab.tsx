@@ -1,8 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, Mic, Music, Square, Upload, Volume2, Wand2, X } from 'lucide-react';
+import { AlertCircle, Mic, Music, RefreshCw, Square, Upload, Volume2, Wand2, X } from 'lucide-react';
 import { type ActiveMicSession, startMicRecording } from '../../audio/micRecorder';
-import { prepareArabicForTTS } from '../../audio/pacingFormatter';
-import { generateAllScenes, synthesizeSceneNarration } from '../../audio/ttsEngine';
+import {
+  extractRawSceneTextForTTS,
+  generateAllScenes,
+  synthesizeSceneNarration,
+} from '../../audio/ttsEngine';
 import { getTheme } from '../../engine/themes';
 import { useStudioStore } from '../../store/useStudioStore';
 
@@ -16,6 +19,7 @@ export const AudioTab: React.FC = () => {
     sfxEnabled,
     setSfxEnabled,
     attachAudioToScene,
+    clearEpisodeTtsAudio,
     attachMusicTrack,
     commitProject,
     pushToast,
@@ -32,7 +36,7 @@ export const AudioTab: React.FC = () => {
   const scene = project.scenes.find((s) => s.id === selectedSceneId) ?? project.scenes[0];
   const theme = getTheme(project.themeId);
 
-  const handleGenerateAll = async (): Promise<void> => {
+  const handleGenerateAll = async (forceClear = false): Promise<void> => {
     if (isGenerating) return;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -43,12 +47,17 @@ export const AudioTab: React.FC = () => {
     let syncedCount = 0;
 
     try {
+      if (forceClear) {
+        await clearEpisodeTtsAudio();
+      }
+
       await generateAllScenes(
         project,
         ttsConfig,
         (info) => setGenProgress({ current: info.current, total: info.total }),
         controller.signal,
         {
+          bypassCache: forceClear,
           onSceneReady: async (sceneId, res) => {
             if (!res.blob || res.skipped) return;
             await attachAudioToScene(sceneId, res.blob, 'tts', res.textHash, res.audioBlobId);
@@ -59,7 +68,9 @@ export const AudioTab: React.FC = () => {
 
       pushToast(
         syncedCount > 0
-          ? `تم توليد ومزامنة التعليق الصوتي لـ ${syncedCount} مشاهد تلقائياً`
+          ? forceClear
+            ? `تم مسح الكاش القديم وتوليد صوت Charon الخام لـ ${syncedCount} مشاهد`
+            : `تم توليد ومزامنة التعليق الصوتي لـ ${syncedCount} مشاهد تلقائياً`
           : 'لا توجد نصوص قابلة للتوليد في المشاهد الحالية',
         syncedCount > 0 ? 'success' : 'info'
       );
@@ -173,9 +184,18 @@ export const AudioTab: React.FC = () => {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h2 className="text-sm font-bold text-[#F4F7F5]">التعليق الصوتي الوثائقي والمكساج</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#F4F7F5]">التعليق الصوتي الوثائقي والمكساج</h2>
+          <span
+            data-testid="charon-pure-tag"
+            dir="ltr"
+            className="font-mono-tabular rounded border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#E8C96D]"
+          >
+            v-charon-pure
+          </span>
+        </div>
         <p className="mt-1 text-xs text-[#8A948E]">
-          إعداد «الراوي التكتيكي العميق» مع معالجة Broadcast EQ ومزامنة قفل زمني تلقائية.
+          صوت Charon الأصلي الخام (24000 Hz PCM · 1.0x) بدون قص أو فلاتر أو تعديل نبرة.
         </p>
       </div>
 
@@ -183,13 +203,24 @@ export const AudioTab: React.FC = () => {
       <div className="flex flex-col gap-2">
         <button
           type="button"
-          onClick={() => void handleGenerateAll()}
+          onClick={() => void handleGenerateAll(false)}
           disabled={isGenerating}
           className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-bold text-[#0B0D0C] transition-opacity disabled:opacity-50"
           style={{ backgroundColor: theme.accent }}
         >
           <Wand2 className="h-4 w-4" />
           <span>توليد الصوت لجميع المشاهد تلقائياً</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="force-regenerate-tts-btn"
+          onClick={() => void handleGenerateAll(true)}
+          disabled={isGenerating}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#D4AF37]/45 bg-[#191712] py-2 text-xs font-semibold text-[#E8C96D] transition-colors hover:border-[#D4AF37] hover:bg-[#221E15] disabled:opacity-40"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
+          <span>إعادة توليد الصوت (مسح القديم)</span>
         </button>
 
         {isGenerating && genProgress && (
@@ -261,12 +292,12 @@ export const AudioTab: React.FC = () => {
         </div>
         <div className="flex items-center justify-between rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-3 py-2 text-xs">
           <span className="font-semibold text-[#E8C96D]">Charon</span>
-          <span className="text-[11px] text-[#B5BDB8]">صوت وثائقي عميق وهادئ (1.0x · مقفل)</span>
+          <span className="text-[11px] text-[#B5BDB8]">24kHz PCM خام · 1.0x · بدون فلاتر</span>
         </div>
         {scene && (
           <div className="mt-2.5 rounded-lg bg-[#0B0D0C] p-2.5 text-[11px] leading-relaxed text-[#8A948E]">
-            <span className="font-semibold text-[#D0D8D3]">معاينة الإيقاع الدرامي: </span>
-            {prepareArabicForTTS(scene.narrationText, scene.title) || '—'}
+            <span className="font-semibold text-[#D0D8D3]">النص الخام المرسل لـ Gemini: </span>
+            {extractRawSceneTextForTTS(scene.narrationText, scene.title) || '—'}
           </div>
         )}
       </div>
@@ -275,8 +306,8 @@ export const AudioTab: React.FC = () => {
       <div className="flex flex-col gap-2.5 border-t border-[#1E2420] pt-3">
         <label className="flex cursor-pointer items-center justify-between text-xs text-[#E4EAE6]">
           <span className="flex items-center gap-2">
-            <Volume2 className="h-3.5 w-3.5 text-[#C9F73A]" />
-            معالجة استوديو عميقة (Broadcast EQ)
+            <Volume2 className="h-3.5 w-3.5 text-[#D4AF37]" />
+            معالجة استوديو (للميكروفون فقط · TTS خام)
           </span>
           <input
             type="checkbox"

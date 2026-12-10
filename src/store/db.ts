@@ -96,6 +96,16 @@ async function idbDelete(storeName: string, key: string): Promise<void> {
   });
 }
 
+async function idbClear(storeName: string): Promise<void> {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const req = tx.objectStore(storeName).clear();
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(new Error('فشل مسح الكاش المحلي [DB/CLEAR_ERROR]'));
+  });
+}
+
 export async function saveProjectToDb(project: ReelProject): Promise<void> {
   if (!hasIndexedDB()) {
     memoryProjects.set(project.id, project);
@@ -163,4 +173,24 @@ export async function getCachedTtsBlob(hash: string): Promise<Blob | null> {
     return memoryTtsCache.get(hash) ?? null;
   }
   return (await idbGet<Blob>(STORE_TTS_CACHE, hash)) ?? null;
+}
+
+export async function deleteAudioBlob(id: string): Promise<void> {
+  memoryAudio.delete(id);
+  if (!hasIndexedDB()) return;
+  await idbDelete(STORE_AUDIO, id).catch(() => undefined);
+}
+
+export async function deleteAudioBlobs(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    memoryAudio.delete(id);
+  }
+  if (!hasIndexedDB()) return;
+  await Promise.all(ids.map((id) => idbDelete(STORE_AUDIO, id).catch(() => undefined)));
+}
+
+export async function clearTtsCacheStore(): Promise<void> {
+  memoryTtsCache.clear();
+  if (!hasIndexedDB()) return;
+  await idbClear(STORE_TTS_CACHE).catch(() => undefined);
 }

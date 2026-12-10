@@ -5,9 +5,12 @@ import { type BrandTheme, applyDualThemeBrandDefaults, isMaydanGoldTheme } from 
 import {
   applyCanvasTextDirection,
   computeWrappedLines,
+  deduplicateConsecutiveWords,
   drawRtlSpannedLine,
   formatRtlCanvasText,
   makeFont,
+  sanitizeCanvasSubtitle,
+  sanitizeSeriesBadgeForCanvas,
   stripTemplateBrackets,
 } from './textLayout';
 
@@ -35,10 +38,13 @@ export function drawSceneHeader(
   ctx.globalAlpha = alpha;
   ctx.translate(0, translateY);
 
+  const safeTitle = deduplicateConsecutiveWords(scene.title);
+  const safeSubtitle = scene.subtitle ? sanitizeCanvasSubtitle(scene.subtitle) : '';
+
   if (scene.kind === 'intro_3d') {
     // Hook Opening Title: 136px weight 900 centered (RTL anchored)
     const hookFont = makeFont(900, TYPOGRAPHY.hookTitleSize);
-    const lines = computeWrappedLines(ctx, scene.title, hookFont, 920);
+    const lines = computeWrappedLines(ctx, safeTitle, hookFont, 920);
     ctx.font = hookFont;
     ctx.textBaseline = 'top';
     let y = SAFE_ZONES.headerTop + 8 + seriesClearanceY;
@@ -48,9 +54,9 @@ export function drawSceneHeader(
       y += lineStep;
     }
 
-    if (scene.subtitle) {
+    if (safeSubtitle) {
       const subFont = makeFont(500, TYPOGRAPHY.subtitleSize);
-      const subLines = computeWrappedLines(ctx, scene.subtitle, subFont, 840);
+      const subLines = computeWrappedLines(ctx, safeSubtitle, subFont, 840);
       ctx.font = subFont;
       ctx.fillStyle = theme.accent;
       ctx.textAlign = 'center';
@@ -91,7 +97,7 @@ export function drawSceneHeader(
 
   // Scene Title: 68px weight 700 RTL right-aligned
   const titleFont = makeFont(700, TYPOGRAPHY.sceneTitleSize);
-  const titleLines = computeWrappedLines(ctx, scene.title, titleFont, 880);
+  const titleLines = computeWrappedLines(ctx, safeTitle, titleFont, 880);
   ctx.font = titleFont;
   ctx.textBaseline = 'top';
   for (const line of titleLines.slice(0, 2)) {
@@ -108,9 +114,9 @@ export function drawSceneHeader(
   }
 
   // Subtitle: 32px weight 500 line-height 1.45
-  if (scene.subtitle) {
+  if (safeSubtitle) {
     const subFont = makeFont(500, TYPOGRAPHY.subtitleSize);
-    const subLines = computeWrappedLines(ctx, scene.subtitle, subFont, 860);
+    const subLines = computeWrappedLines(ctx, safeSubtitle, subFont, 860);
     ctx.font = subFont;
     ctx.fillStyle = theme.textMuted;
     ctx.textAlign = 'right';
@@ -437,8 +443,10 @@ export function drawOutroOverlay(
   ctx.globalAlpha = 0.25 + 0.75 * p;
   ctx.translate(0, 16 * (1 - p));
 
-  // Optional Series Episode Pill above emblem (e.g. "الحلقة 02 / 100")
-  const outroSeriesTag = formatRtlCanvasText(resolvedBrand.seriesTag ?? '');
+  // Optional Series Episode Pill above emblem (strictly "الحلقة XX / 100")
+  const outroSeriesTag = formatRtlCanvasText(
+    sanitizeSeriesBadgeForCanvas(resolvedBrand.seriesTag ?? '')
+  );
   if (outroSeriesTag) {
     applyCanvasTextDirection(ctx, outroSeriesTag);
     ctx.font = makeFont(700, 26);

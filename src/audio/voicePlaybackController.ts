@@ -100,12 +100,19 @@ export class VoicePlaybackController {
   }
 
   /**
+   * Flushes all cached decoded AudioBuffers and halts active playback (used when regenerating pure TTS).
+   */
+  public clearDecodedCache(): void {
+    this.resetPass();
+    this.decodedCache.clear();
+  }
+
+  /**
    * Permanently disposes this controller instance (called from React `useEffect` cleanup).
    */
   public dispose(): void {
     this.disposed = true;
-    this.resetPass();
-    this.decodedCache.clear();
+    this.clearDecodedCache();
   }
 
   /**
@@ -237,12 +244,10 @@ export class VoicePlaybackController {
         return false;
       }
 
-      const playbackRate =
-        scene.audioMeta?.source === 'tts'
-          ? options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE
-          : 1;
+      const isTts = scene.audioMeta?.source === 'tts';
+      const playbackRate = 1;
       const exactOffsetSec = Math.max(0, requestedOffsetSec + Math.max(0, elapsedSinceRequestSec));
-      const scaledBufDurSec = buffer.duration / playbackRate;
+      const scaledBufDurSec = buffer.duration;
       const sceneDurSec = scene.durationMs > 0 ? scene.durationMs / 1000 : scaledBufDurSec;
       const effectiveDurSec = Math.min(scaledBufDurSec, sceneDurSec);
 
@@ -259,7 +264,8 @@ export class VoicePlaybackController {
         source.playbackRate.value = playbackRate;
       }
 
-      if (options.broadcastEqEnabled) {
+      // Play raw, untouched Gemini TTS directly with ZERO EQ/filters/compression
+      if (options.broadcastEqEnabled && !isTts) {
         const chain = createBroadcastMasteringChain(audioCtx);
         source.connect(chain.input);
         chain.output.connect(audioCtx.destination);

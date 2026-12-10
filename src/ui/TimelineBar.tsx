@@ -146,6 +146,14 @@ export const TimelineBar: React.FC = () => {
           >
             {formatTimecode(currentTimeMs)} / {formatTimecode(totalDurationMs)}
           </span>
+
+          <span
+            data-testid="timeline-charon-pure-tag"
+            dir="ltr"
+            className="font-mono-tabular rounded border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#E8C96D] whitespace-nowrap"
+          >
+            v-charon-pure
+          </span>
         </div>
 
         {/* Smooth Scrubber */}

@@ -1,8 +1,7 @@
 import { type ReelProject, getTotalDurationMs } from '../schema/projectSchema';
 import { getAudioBlob } from '../store/db';
 import { buildProjectSfxSchedule, dbToLinear, triggerSfx } from './sfxSynth';
-import { trimAudioBufferSilence } from './silenceSlicer';
-import { decodeAudioBlob, DEFAULT_TTS_PLAYBACK_RATE } from './syncEngine';
+import { decodeAudioBlob } from './syncEngine';
 import { createBroadcastMasteringChain, normalizeChannelsToDbfs } from './voiceMastering';
 
 /** Procedural SFX background level relative to voiceover (-16dB). */
@@ -12,9 +11,9 @@ export interface OfflineMixOptions {
   sampleRate?: number;
   enableBroadcastEq?: boolean;
   enableSfx?: boolean;
-  /** Automatically trim leading/trailing silence on TTS clips during offline mix (default true). */
+  /** Deprecated: TTS is always mixed raw & untouched without silence trimming. */
   trimTtsSilence?: boolean;
-  /** Playback rate multiplier applied to TTS voiceover segments (locked to 1.0x natural pitch). */
+  /** Playback rate multiplier (strictly 1.0x for pure untouched TTS). */
   ttsPlaybackRate?: number;
 }
 
@@ -88,7 +87,6 @@ export async function renderOfflineMasterMixWithSync(
   const sampleRate = options.sampleRate ?? 48000;
   const enableBroadcastEq = options.enableBroadcastEq ?? true;
   const enableSfx = options.enableSfx ?? true;
-  const trimTtsSilence = options.trimTtsSilence ?? true;
 
   const timeline = buildSceneAudioTimeline(project);
   const totalDurationMs = timeline.totalDurationMs;
@@ -113,28 +111,19 @@ export async function renderOfflineMasterMixWithSync(
       if (blob) {
         try {
           const decoded = await decodeAudioBlob(blob);
-          const finalBuffer =
-            trimTtsSilence && slot.audioSource === 'tts'
-              ? trimAudioBufferSilence(decoded).buffer
-              : decoded;
+          const isTts = slot.audioSource === 'tts';
 
-          const playbackRate =
-            slot.audioSource === 'tts'
-              ? options.ttsPlaybackRate ?? DEFAULT_TTS_PLAYBACK_RATE
-              : 1;
           // Clamp playback strictly to scene duration so speech never bleeds into the next scene
-          const playableDurationSec = Math.min(
-            finalBuffer.duration / playbackRate,
-            slot.durationSec
-          );
+          const playableDurationSec = Math.min(decoded.duration, slot.durationSec);
           if (playableDurationSec > 0.005) {
             const src = offline.createBufferSource();
-            src.buffer = finalBuffer;
+            src.buffer = decoded;
             if (src.playbackRate && typeof src.playbackRate.value === 'number') {
-              src.playbackRate.value = playbackRate;
+              src.playbackRate.value = 1;
             }
 
-            if (enableBroadcastEq) {
+            // Export raw, untouched Gemini TTS directly with ZERO EQ/filters/compression
+            if (enableBroadcastEq && !isTts) {
               const chain = createBroadcastMasteringChain(offline);
               src.connect(chain.input);
               chain.output.connect(offline.destination);
@@ -215,7 +204,19 @@ export async function renderOfflineMasterMixWithSync(
   }
 
   const master = await offline.startRendering();
-  normalizeChannelsToDbfs([master.getChannelData(0), master.getChannelData(1)], -1);
+  // Only attenuate if combined SFX/music + voice would clip above 0.99; keep raw TTS gain untouched
+  const ch0 = master.getChannelData(0);
+  const ch1 = master.getChannelData(1);
+  let maxPeak = 0;
+  for (let i = 0; i < ch0.length; i++) {
+    const a = Math.abs(ch0[i] ?? 0);
+    const b = Math.abs(ch1[i] ?? 0);
+    if (a > maxPeak) maxPeak = a;
+    if (b > maxPeak) maxPeak = b;
+  }
+  if (maxPeak > 0.99) {
+    normalizeChannelsToDbfs([ch0, ch1], -1);
+  }
   return {
     buffer: master,
     sceneAudioDurationsMs,

@@ -12,7 +12,12 @@ import {
 } from './easing';
 import { type Camera3D, project3D } from './projection3d';
 import { type BrandTheme, isMaydanGoldTheme } from './themes';
-import { applyCanvasTextDirection, formatRtlCanvasText, makeFont } from './textLayout';
+import {
+  applyCanvasTextDirection,
+  computeWrappedLines,
+  formatRtlCanvasText,
+  makeFont,
+} from './textLayout';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -355,19 +360,30 @@ export function drawCalloutBadge(
   const label = formatRtlCanvasText(rawLabel);
 
   ctx.save();
+  const calloutFont = makeFont(700, 26);
+  ctx.font = calloutFont;
   applyCanvasTextDirection(ctx, label);
-  ctx.font = makeFont(700, 26);
-  const textW = ctx.measureText(label).width;
-  const padX = 22;
-  const boxW = Math.min(360, Math.max(108, textW + padX * 2));
-  const boxH = 48;
+  const padX = 24;
+  const maxContentW = 336;
+  const wrappedLines = computeWrappedLines(ctx, rawLabel, calloutFont, maxContentW).slice(0, 2);
+  const displayLines =
+    wrappedLines.length > 0 ? wrappedLines.map((l) => formatRtlCanvasText(l.plainText)) : [label];
+  const widestLineW = Math.max(
+    ...displayLines.map((ln) => {
+      applyCanvasTextDirection(ctx, ln);
+      return ctx.measureText(ln).width;
+    })
+  );
+  const boxW = Math.min(392, Math.max(116, widestLineW + padX * 2));
+  const lineStep = 34;
+  const boxH = displayLines.length === 1 ? 48 : displayLines.length * lineStep + 18;
 
   // Clamp callout cleanly inside safe horizontal bounds so it never clips off 1080px stage
   const clampedX = Math.min(
     SAFE_ZONES.pitchRight - boxW * 0.5 + 16,
     Math.max(70 + boxW * 0.5, proj.x)
   );
-  const clampedY = proj.y - 52 + offsetY;
+  const clampedY = proj.y - (displayLines.length === 1 ? 52 : 62) + offsetY;
 
   ctx.translate(clampedX, clampedY);
   ctx.scale(scale, scale);
@@ -397,9 +413,15 @@ export function drawCalloutBadge(
   }
 
   ctx.fillStyle = fg;
+  ctx.font = calloutFont;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, 0, 2);
+  const startLineY = -((displayLines.length - 1) * lineStep) * 0.5 + 2;
+  for (let i = 0; i < displayLines.length; i++) {
+    const ln = displayLines[i]!;
+    applyCanvasTextDirection(ctx, ln);
+    ctx.fillText(ln, 0, startLineY + i * lineStep);
+  }
   ctx.restore();
 }
 

@@ -1,7 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { audioBufferToWavBlob, trimAudioBufferSilence } from '../audio/silenceSlicer';
 import {
-  DEFAULT_TTS_PLAYBACK_RATE,
   MAX_INTER_SCENE_GAP_MS,
   decodeAudioBlob,
   extractWaveformPeaks,
@@ -16,6 +14,7 @@ import {
   savePersistedDualTheme,
 } from '../engine/themes';
 import type { BatchQueueItem } from '../export/batchExporter';
+import { sanitizeMasterSeriesProjectOverlays } from '../data/masterSeries100';
 import { cloneTemplateAsNewProject, getDefaultTemplate } from '../library/index';
 import {
   type BrandConfig,
@@ -28,6 +27,8 @@ import {
   getTotalDurationMs,
 } from '../schema/projectSchema';
 import {
+  clearTtsCacheStore,
+  deleteAudioBlobs,
   deleteProjectFromDb,
   getAudioBlob,
   getFreezeImageBlob,
@@ -84,6 +85,7 @@ interface StudioContextValue {
   broadcastEqEnabled: boolean;
   sfxEnabled: boolean;
   ttsConfig: TtsConfig;
+  audioCacheEpoch: number;
   batchQueue: BatchQueueItem[];
   waveforms: Record<string, number[]>;
   freezeImages: Record<string, HTMLImageElement>;
@@ -134,6 +136,7 @@ interface StudioContextValue {
     textHash: string,
     explicitBlobId?: string
   ) => Promise<void>;
+  clearEpisodeTtsAudio: () => Promise<void>;
   attachFreezeImageToScene: (sceneId: string, file: Blob) => Promise<void>;
   attachMusicTrack: (file: Blob) => Promise<void>;
 
@@ -180,6 +183,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [sfxEnabled, setSfxEnabledState] = useState<boolean>(initialPrefs.sfxEnabled);
   const [ttsConfig, setTtsConfig] = useState<TtsConfig>(() => loadTtsConfig());
+  const [audioCacheEpoch, setAudioCacheEpoch] = useState<number>(0);
   const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
   const [waveforms, setWaveforms] = useState<Record<string, number[]>>({});
   const [freezeImages, setFreezeImages] = useState<Record<string, HTMLImageElement>>({});
@@ -207,7 +211,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       .then((list) => {
         if (!active) return;
         if (list.length > 0) {
-          setSavedProjects(list);
+          setSavedProjects(list.map((p) => sanitizeMasterSeriesProjectOverlays(p)));
         } else {
           void saveProjectToDb(initialProject);
         }
@@ -354,7 +358,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const loadProject = useCallback((next: ReelProject) => {
     setIsPlaying(false);
     const persistedMode = loadPersistedDualTheme();
-    const cloned = structuredClone(next);
+    const cloned = sanitizeMasterSeriesProjectOverlays(structuredClone(next));
     // Keep user's active Dual-Theme selection when opening templates/ideas
     const effectiveThemeId: ThemeId =
       cloned.themeId === 'euro_cyan' || cloned.themeId === 'red_alert'
@@ -547,40 +551,92 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       textHash: string,
       explicitBlobId?: string
     ) => {
-      const audioBlobId = explicitBlobId ?? `aud_${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const audioBlobId =
+        explicitBlobId ?? `aud_${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      // Store raw, untouched audio Blob and decode at exact WAV sample rate (strict 24000 Hz for Gemini TTS)
       const decoded = await decodeAudioBlob(blob);
-      let finalBuffer = decoded;
-      let finalBlob = blob;
 
-      if (source === 'tts') {
-        const trimmed = trimAudioBufferSilence(decoded);
-        if (!trimmed.wasSilent && (trimmed.trimmedLeadingMs > 0 || trimmed.trimmedTrailingMs > 0)) {
-          finalBuffer = trimmed.buffer;
-          finalBlob = audioBufferToWavBlob(trimmed.buffer);
-        }
-      }
-
-      await putAudioBlob(audioBlobId, finalBlob);
-      const peaks = extractWaveformPeaks(finalBuffer, 32);
+      await putAudioBlob(audioBlobId, blob);
+      const peaks = extractWaveformPeaks(decoded, 32);
       setWaveforms((prev) => ({ ...prev, [sceneId]: peaks }));
 
-      const effectiveDurationSec =
-        source === 'tts' ? finalBuffer.duration / DEFAULT_TTS_PLAYBACK_RATE : finalBuffer.duration;
-
-      updateScene(sceneId, (scene) => {
-        const tightenedScene =
-          source === 'tts'
-            ? { ...scene, paddingMs: Math.min(scene.paddingMs, MAX_INTER_SCENE_GAP_MS) }
-            : scene;
-        return lockSceneToAudio(tightenedScene, effectiveDurationSec, {
+      updateScene(sceneId, (scene) =>
+        lockSceneToAudio(scene, decoded.duration, {
           audioBlobId,
           source,
           textHash,
-        });
-      });
+        })
+      );
     },
     [updateScene]
   );
+
+  const clearEpisodeTtsAudio = useCallback(async () => {
+    setIsPlaying(false);
+
+    const blobIdsToDelete: string[] = [];
+    const clearedSceneIds: string[] = [];
+    for (const s of project.scenes) {
+      if (s.audioMeta?.source === 'tts' || s.audioMeta?.audioBlobId?.startsWith('tts_')) {
+        if (s.audioMeta?.audioBlobId) {
+          blobIdsToDelete.push(s.audioMeta.audioBlobId);
+        }
+        clearedSceneIds.push(s.id);
+      }
+    }
+
+    await Promise.all([
+      deleteAudioBlobs(blobIdsToDelete),
+      clearTtsCacheStore(),
+    ]);
+
+    // Wipe any cached TTS audio entries in localStorage while preserving API keys & settings
+    if (typeof window !== 'undefined') {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (
+            k &&
+            k !== 'tactix_studio_tts_config_v1' &&
+            (k.includes('tts_cache') || k.includes('tts_audio') || k.includes('audio_cache'))
+          ) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) {
+          window.localStorage.removeItem(k);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+
+    setWaveforms((prev) => {
+      const next = { ...prev };
+      for (const id of clearedSceneIds) {
+        delete next[id];
+      }
+      return next;
+    });
+
+    commitProject(
+      (prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) => {
+          if (s.audioMeta?.source === 'tts' || s.audioMeta?.audioBlobId?.startsWith('tts_')) {
+            const { audioMeta: _removed, ...rest } = s;
+            void _removed;
+            return rest;
+          }
+          return s;
+        }),
+      }),
+      false
+    );
+
+    setAudioCacheEpoch((n) => n + 1);
+  }, [project.scenes, commitProject]);
 
   const attachFreezeImageToScene = useCallback(
     async (sceneId: string, file: Blob) => {
@@ -693,6 +749,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     broadcastEqEnabled,
     sfxEnabled,
     ttsConfig,
+    audioCacheEpoch,
     batchQueue,
     waveforms,
     freezeImages,
@@ -730,6 +787,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addEventToScene,
     moveCuePin,
     attachAudioToScene,
+    clearEpisodeTtsAudio,
     attachFreezeImageToScene,
     attachMusicTrack,
     addToBatchQueue,

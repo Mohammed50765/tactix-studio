@@ -10,14 +10,29 @@ import {
   buildEpisodeScriptPack,
   buildMasterSeriesReelProject,
   createDefaultMasterSeriesState,
+  extractTacticalSubheadline,
   getAlgorithmicRole,
   getEpisodeStatus,
   markEpisodePublished,
   polishMasterSeriesEpisode,
   rewriteLegacyIdeasBatch,
+  sanitizeMasterSeriesProjectOverlays,
   toBroadcastTacticalArabic,
 } from './masterSeries100';
 import { FORBIDDEN_AI_CLICHES, countArabicWords } from './scriptCopywriter';
+import {
+  INTERNAL_ALGORITHMIC_ROLE_LABELS,
+  deduplicateConsecutiveWords,
+  formatRtlCanvasText,
+  sanitizeCanvasSubtitle,
+  sanitizeSeriesBadgeForCanvas,
+} from '../engine/textLayout';
+import {
+  computeKineticWordTimings,
+  groupWordsIntoKineticChunks,
+  isDanglingCaptionEndWord,
+  layoutKineticChunkLines,
+} from '../engine/vfx/kineticCaptions';
 
 const BANNED_REGIONAL_SLANG = [
   /(^|[\s،,:.\-—؟!])مو(?=$|[\s،,:.\-—؟!])/,
@@ -242,4 +257,95 @@ test('Batch Pro Tactical Rewriter strips regional slang and enriches legacy idea
   assert.ok(upgraded.storyTeaser?.pollOption1);
   assert.ok(upgraded.storyTeaser?.pollOption2);
   assert.ok(upgraded.storyTeaser?.viralCommentCTA);
+});
+
+test('Canvas text fixes: zero internal algorithmic role tags, zero duplicate first words, and zero mid-sentence pitch caption cutoffs across Episode 02 & all 100 episodes', () => {
+  // 1. Episode 02 explicit checks across all 3 polish variants
+  const ep2 = MASTER_SERIES_100[1]!;
+  for (const variant of [0, 1, 2]) {
+    const project = buildMasterSeriesReelProject(ep2, { variantIndex: variant });
+    const scene1 = project.scenes[0]!;
+
+    // Must never duplicate first word ("فخ فخ الضغط المزدوج" -> "فخ الضغط المزدوج")
+    assert.equal(scene1.title, variant === 2 ? 'كسر فخ الضغط المزدوج' : 'فخ الضغط المزدوج');
+    assert.ok(!scene1.title.includes('فخ فخ'), `Duplicate prefix found in Ep 02 variant ${variant}`);
+
+    // Top-corner series badge is strictly "الحلقة 02 / 100"
+    assert.equal(project.brand.seriesTag, 'الحلقة 02 / 100');
+    assert.equal(sanitizeSeriesBadgeForCanvas('الحلقة 02 / 100 • مشاركات'), 'الحلقة 02 / 100');
+
+    // Scene 1 subtitle must be strictly tactical (real tactical sub-headline) — zero internal role tags
+    assert.equal(scene1.subtitle, 'كيف تمنح خصمك هدفاً مجانياً؟');
+    assert.ok(!scene1.subtitle?.includes('مشاركات'));
+    assert.ok(!scene1.subtitle?.includes('الحلقة 02 / 100'));
+
+    // Kinetic caption chunks must NEVER cut off mid-sentence like "هل تفقد السيطرة بسبب"
+    const timings = computeKineticWordTimings(scene1.narrationText);
+    const chunks = groupWordsIntoKineticChunks(timings, 7);
+    assert.ok(chunks.length >= 1);
+    for (const chunk of chunks) {
+      const chunkText = chunk.words.map((w) => w.word).join(' ');
+      assert.notEqual(chunkText, 'هل تفقد السيطرة بسبب');
+      const lastWord = chunk.words[chunk.words.length - 1]!.word;
+      assert.equal(
+        isDanglingCaptionEndWord(lastWord),
+        false,
+        `Caption chunk ended on dangling word "${lastWord}" in "${chunkText}"`
+      );
+    }
+  }
+
+  // Variant 1 question stays 100% complete in Chunk 0 and wraps into 2 balanced centered lines
+  const ep2Variant1 = buildMasterSeriesReelProject(ep2, { variantIndex: 1 });
+  const v1Chunks = groupWordsIntoKineticChunks(
+    computeKineticWordTimings(ep2Variant1.scenes[0]!.narrationText),
+    7
+  );
+  assert.equal(
+    v1Chunks[0]!.words.map((w) => w.word).join(' '),
+    'هل تفقد السيطرة بسبب فخ الضغط المزدوج؟'
+  );
+  const twoLineSplit = layoutKineticChunkLines([90, 120, 140, 110, 75, 135, 155], 540, 15);
+  assert.equal(twoLineSplit.length, 2);
+  assert.equal(twoLineSplit[0]!.length + twoLineSplit[1]!.length, 7);
+
+  // 2. Deduplication & sanitization helpers heal stale saved Episode 02 projects
+  assert.equal(deduplicateConsecutiveWords('فخ فخ الضغط المزدوج'), 'فخ الضغط المزدوج');
+  assert.equal(deduplicateConsecutiveWords('سرّ سرّ اللمسة الأولى'), 'سرّ اللمسة الأولى');
+  assert.equal(formatRtlCanvasText('فخ فخ الضغط المزدوج'), 'فخ الضغط المزدوج');
+  assert.equal(sanitizeCanvasSubtitle('الحلقة 02 / 100 • مشاركات'), '');
+  assert.equal(sanitizeCanvasSubtitle('الحلقة 06 / 100 • حل أزمة + تحويل'), '');
+  assert.equal(sanitizeCanvasSubtitle('كيف تمنح خصمك هدفاً مجانياً؟'), 'كيف تمنح خصمك هدفاً مجانياً؟');
+
+  const staleEp2 = buildMasterSeriesReelProject(ep2, { variantIndex: 1 });
+  staleEp2.scenes[0]!.title = 'فخ فخ الضغط المزدوج';
+  staleEp2.scenes[0]!.subtitle = 'الحلقة 02 / 100 • مشاركات';
+  staleEp2.brand.seriesTag = 'الحلقة 02 / 100 • مشاركات';
+  const healed = sanitizeMasterSeriesProjectOverlays(staleEp2);
+  assert.equal(healed.scenes[0]!.title, 'فخ الضغط المزدوج');
+  assert.equal(healed.scenes[0]!.subtitle, 'كيف تمنح خصمك هدفاً مجانياً؟');
+  assert.equal(healed.brand.seriesTag, 'الحلقة 02 / 100');
+
+  // 3. Verify across ALL 100 episodes and all 3 variants: zero consecutive duplicate words & zero role tags on Canvas
+  const consecutiveDupRe = /(?:^|\s)([\u0600-\u06FF]+)\s+\1(?=\s|$)/;
+  for (const ep of MASTER_SERIES_100) {
+    assert.ok(extractTacticalSubheadline(ep.title).length >= 6);
+    for (const variant of [0, 1, 2]) {
+      const proj = buildMasterSeriesReelProject(ep, { variantIndex: variant });
+      assert.equal(proj.brand.seriesTag, ep.badgeLabel);
+      for (const scene of proj.scenes) {
+        assert.ok(
+          !consecutiveDupRe.test(scene.title.replace(/[\u064B-\u065F\u0670]/g, '')),
+          `Consecutive duplicate word in ep ${ep.number} v${variant} title: "${scene.title}"`
+        );
+        const sub = scene.subtitle ?? '';
+        for (const roleLabel of INTERNAL_ALGORITHMIC_ROLE_LABELS) {
+          assert.ok(
+            !sub.includes(`• ${roleLabel}`) && sub.trim() !== roleLabel,
+            `Internal role tag "${roleLabel}" leaked into ep ${ep.number} subtitle: "${sub}"`
+          );
+        }
+      }
+    }
+  }
 });

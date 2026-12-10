@@ -1,7 +1,12 @@
 import { parseGeminiApiKeys } from '../audio/ttsEngine';
 import { DEFAULT_BRAND_CONFIG } from '../schema/defaults';
 import { applyDualThemeBrandDefaults, loadPersistedDualTheme } from '../engine/themes';
-import { formatRtlCanvasText } from '../engine/textLayout';
+import {
+  deduplicateConsecutiveWords,
+  formatRtlCanvasText,
+  sanitizeCanvasSubtitle,
+  sanitizeSeriesBadgeForCanvas,
+} from '../engine/textLayout';
 import type {
   BrandConfig,
   PlayerToken,
@@ -387,6 +392,22 @@ export function loadMasterSeriesState(): MasterSeriesProgressState {
       }
     }
 
+    const sanitizedCustomPolish: Record<number, MasterEpisodePolishOverride> = {};
+    if (parsed.customPolishByEpisode && typeof parsed.customPolishByEpisode === 'object') {
+      for (const [k, v] of Object.entries(parsed.customPolishByEpisode)) {
+        const epNum = Number(k);
+        if (!Number.isFinite(epNum) || !v || typeof v !== 'object') continue;
+        sanitizedCustomPolish[epNum] = {
+          ...v,
+          hookHeadline: deduplicateConsecutiveWords(v.hookHeadline ?? ''),
+          mistakeHeadline: deduplicateConsecutiveWords(v.mistakeHeadline ?? ''),
+          fixHeadline: deduplicateConsecutiveWords(v.fixHeadline ?? ''),
+          ctaHeadline: deduplicateConsecutiveWords(v.ctaHeadline ?? ''),
+          storyHookTitle: deduplicateConsecutiveWords(v.storyHookTitle ?? ''),
+        };
+      }
+    }
+
     return {
       publishedNumbers,
       activeEpisodeNumber,
@@ -394,10 +415,7 @@ export function loadMasterSeriesState(): MasterSeriesProgressState {
         parsed.polishVariantByEpisode && typeof parsed.polishVariantByEpisode === 'object'
           ? parsed.polishVariantByEpisode
           : {},
-      customPolishByEpisode:
-        parsed.customPolishByEpisode && typeof parsed.customPolishByEpisode === 'object'
-          ? parsed.customPolishByEpisode
-          : {},
+      customPolishByEpisode: sanitizedCustomPolish,
       dailyTimeSlot:
         typeof parsed.dailyTimeSlot === 'string' && parsed.dailyTimeSlot.trim()
           ? parsed.dailyTimeSlot
@@ -542,10 +560,50 @@ function detectEpisodeDomain(title: string): TacticalDomain {
 
 function extractCoreTopicClause(title: string): string {
   const beforeColon = title.split(':')[0] ?? title;
-  const cleaned = toBroadcastTacticalArabic(beforeColon.replace(/[؟!]/g, '').trim());
+  const cleaned = deduplicateConsecutiveWords(
+    toBroadcastTacticalArabic(beforeColon.replace(/[؟!]/g, '').trim())
+  );
   const words = cleaned.split(/\s+/).filter(Boolean);
   if (words.length >= 2 && words.length <= 5) return words.join(' ');
   return words.slice(0, Math.min(4, Math.max(2, words.length))).join(' ');
+}
+
+const DOMAIN_TACTICAL_SUBTITLES: Record<TacticalDomain, string> = {
+  pressing: 'قراءة زاوية الضغط وإغلاق العمق في السداسي',
+  set_piece: 'هندسة الكرات الثابتة وحسم اللمسة الأولى',
+  goalkeeper: 'توازن المرمى وإغلاق الزوايا القاتلة',
+  spacing: 'هندسة المثلثات وفتح أنصاف المساحات',
+  finishing: 'دقة القرار والهدوء أمام المرمى',
+  defense: 'زاوية الجسد والتغطية المتدرجة في 6v6',
+  stamina_management: 'تنظيم الإيقاع وتوزيع المراكز بذكاء',
+  playmaking: 'المسح البصري والوقفة النصف مفتوحة',
+};
+
+/**
+ * Extracts a genuine tactical Arabic sub-headline from an episode title
+ * (never exposing internal organizer algorithmic roles on the video Canvas).
+ */
+export function extractTacticalSubheadline(title: string, domainOverride?: TacticalDomain): string {
+  const domain = domainOverride ?? detectEpisodeDomain(title);
+  const colonIdx = title.indexOf(':');
+  if (colonIdx !== -1) {
+    const afterColon = deduplicateConsecutiveWords(
+      toBroadcastTacticalArabic(title.slice(colonIdx + 1).trim())
+    );
+    if (afterColon.split(/\s+/).filter(Boolean).length >= 2) {
+      return afterColon;
+    }
+  }
+  const qIdx = title.indexOf('؟');
+  if (qIdx !== -1 && qIdx < title.length - 4) {
+    const afterQ = deduplicateConsecutiveWords(
+      toBroadcastTacticalArabic(title.slice(qIdx + 1).trim())
+    );
+    if (afterQ.split(/\s+/).filter(Boolean).length >= 2) {
+      return afterQ;
+    }
+  }
+  return DOMAIN_TACTICAL_SUBTITLES[domain];
 }
 
 interface DomainTacticalBlueprint {
@@ -868,10 +926,21 @@ export function buildEpisodeScriptPack(
   const coreClause = extractCoreTopicClause(episode.title);
   const safeVariant = ((variantIndex % 3) + 3) % 3;
 
+  const variant1Raw = /^(?:فخ|خدعة|لعنة|كارثة|خطيئة|أزمة|ثغرة|مأزق|صدمة|شلل)(?:\s|$)/.test(
+    coreClause
+  )
+    ? coreClause
+    : `فخ ${coreClause}`;
+  const variant2Raw = /^(?:سرّ?|إتقان|شفرة|قاعدة|هندسة|تقنية|تكتيك|كسر)(?:\s|$)/.test(coreClause)
+    ? coreClause
+    : /^(?:فخ|لعنة|كارثة|خطيئة|أزمة|ثغرة|مأزق|صدمة|شلل)(?:\s|$)/.test(coreClause)
+    ? `كسر ${coreClause}`
+    : `سرّ ${coreClause}`;
+
   const hookHeadlines: [string, string, string] = [
     enforceShortHeadline(coreClause, blueprint.mistakeHeadline, 5),
-    enforceShortHeadline(`فخ ${coreClause}`, blueprint.mistakeHeadline, 5),
-    enforceShortHeadline(`سرّ ${coreClause}`, blueprint.fixHeadline, 5),
+    enforceShortHeadline(variant1Raw, blueprint.mistakeHeadline, 5),
+    enforceShortHeadline(variant2Raw, blueprint.fixHeadline, 5),
   ];
 
   const hookNarrations: [string, string, string] = [
@@ -986,8 +1055,8 @@ export function buildMasterSeriesReelProject(
     viralCommentCTA: scriptPack.viralCommentCTA,
   };
 
-  const roleMeta = ALGORITHMIC_ROLE_META[episode.role];
   const isSplit = episode.role === 'debate' && domain === 'playmaking';
+  const hookTacticalSubtitle = extractTacticalSubheadline(episode.title, domain);
 
   // Exact 4 Time-Locked Beats: 3,000 + 9,000 + 13,000 + 6,000 = 31,000ms (strictly 25s–35s)
   const scenes: ReelScene[] = [
@@ -997,7 +1066,7 @@ export function buildMasterSeriesReelProject(
       beatRole: 'hook',
       badge: '01',
       title: enforceShortHeadline(scriptPack.hookHeadline, blueprint.mistakeHeadline, 5),
-      subtitle: `${episode.badgeLabel} • ${roleMeta.labelAr}`,
+      subtitle: hookTacticalSubtitle,
       narrationText: scriptPack.hookNarration,
       durationMs: 3000,
       paddingMs: DEFAULT_VIRAL_BEAT_PADDING_MS,
@@ -1270,6 +1339,66 @@ export function buildMasterSeriesReelProject(
 }
 
 /**
+ * Heals any previously saved Master Series ReelProject overlays (e.g. Episode 02 in IndexedDB):
+ * - Deduplicates consecutive repeated words in scene titles & subtitles.
+ * - Replaces any leaked internal algorithmic role subtitle with the episode's real tactical sub-headline.
+ * - Keeps brand.seriesTag strictly as the clean "الحلقة XX / 100" badge.
+ */
+export function sanitizeMasterSeriesProjectOverlays(project: ReelProject): ReelProject {
+  const epMatch =
+    /الحلقة\s+(\d{1,3})\s*\/\s*100/.exec(project.brand.seriesTag ?? '') ??
+    /الحلقة\s+(\d{1,3})\s*\/\s*100/.exec(project.name ?? '') ??
+    /^maydan-ep-(\d{2,3})/.exec(project.id ?? '');
+  const epNumber = epMatch ? Number(epMatch[1]) : NaN;
+  const matchedEpisode =
+    Number.isFinite(epNumber) && epNumber >= 1 && epNumber <= 100
+      ? MASTER_SERIES_100[epNumber - 1]
+      : undefined;
+
+  let changed = false;
+  const cleanSeriesTag = project.brand.seriesTag
+    ? sanitizeSeriesBadgeForCanvas(project.brand.seriesTag)
+    : project.brand.seriesTag;
+  if (cleanSeriesTag !== project.brand.seriesTag) {
+    changed = true;
+  }
+
+  const nextScenes = project.scenes.map((scene, idx) => {
+    const dedupTitle = deduplicateConsecutiveWords(scene.title);
+    let nextSubtitle = scene.subtitle;
+    if (scene.subtitle) {
+      const sanitizedSub = sanitizeCanvasSubtitle(scene.subtitle);
+      if (sanitizedSub !== scene.subtitle) {
+        nextSubtitle =
+          sanitizedSub ||
+          (idx === 0 && matchedEpisode
+            ? extractTacticalSubheadline(matchedEpisode.title)
+            : '');
+      }
+    }
+    if (dedupTitle !== scene.title || nextSubtitle !== scene.subtitle) {
+      changed = true;
+      return {
+        ...scene,
+        title: dedupTitle,
+        subtitle: nextSubtitle,
+      };
+    }
+    return scene;
+  });
+
+  if (!changed) return project;
+  return {
+    ...project,
+    brand: {
+      ...project.brand,
+      seriesTag: cleanSeriesTag,
+    },
+    scenes: nextScenes,
+  };
+}
+
+/**
  * Polishes/regenerates a sharper Broadcast Arabic angle for the given episode.
  * Uses direct client-side Gemini REST if the user configured an API key,
  * and seamlessly falls back to deterministic multi-angle Broadcast Arabic generation.
@@ -1282,7 +1411,7 @@ export async function polishMasterSeriesEpisode(
   const deterministicPack = buildEpisodeScriptPack(episode, nextVariantIndex);
   const keys = parseGeminiApiKeys(customApiKey ?? '');
 
-  if (keys.length > 0 && typeof fetch === 'function') {
+  if (typeof fetch === 'function') {
     const prompt = `${PRO_BROADCAST_4_SIGNAL_SYSTEM_PROMPT}
 
 أعد صياغة هذه الحلقة من موسوعة ميدان السداسي بزاوية تحليلية أكثر حدة وإقناعاً:
@@ -1309,100 +1438,92 @@ ${episode.hasMaydanOrganizerCue ? '- ملاحظة: أدرج إشارة طبيع�
   "summaryLine": "سطر خلاصة تكتيكية واحدة للكابشن"
 }`;
 
-    for (const key of keys) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.7,
-              },
-            }),
-          }
-        );
-        if (!res.ok) continue;
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-        if (!rawText) continue;
-        const parsed = JSON.parse(rawText) as Record<string, string>;
+    try {
+      const res = await fetch('/api/ai/generate-json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          ...(keys.length > 0 ? { apiKeys: keys } : {}),
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { jsonText?: string };
+        const rawText = data.jsonText ?? '';
+        if (rawText) {
+          const parsed = JSON.parse(rawText) as Record<string, string>;
 
-        const [b1, b2, b3, b4] = enforceEpisodeWordBudget([
-          toBroadcastTacticalArabic(parsed.hookNarration || deterministicPack.hookNarration),
-          toBroadcastTacticalArabic(parsed.mistakeNarration || deterministicPack.mistakeNarration),
-          toBroadcastTacticalArabic(parsed.fixNarration || deterministicPack.fixNarration),
-          toBroadcastTacticalArabic(parsed.ctaNarration || deterministicPack.ctaNarration),
-        ]);
+          const [b1, b2, b3, b4] = enforceEpisodeWordBudget([
+            toBroadcastTacticalArabic(parsed.hookNarration || deterministicPack.hookNarration),
+            toBroadcastTacticalArabic(parsed.mistakeNarration || deterministicPack.mistakeNarration),
+            toBroadcastTacticalArabic(parsed.fixNarration || deterministicPack.fixNarration),
+            toBroadcastTacticalArabic(parsed.ctaNarration || deterministicPack.ctaNarration),
+          ]);
 
-        const viralCommentCTA = toBroadcastTacticalArabic(
-          parsed.viralCommentCTA || deterministicPack.viralCommentCTA
-        );
-        const domain = detectEpisodeDomain(episode.title);
+          const viralCommentCTA = toBroadcastTacticalArabic(
+            parsed.viralCommentCTA || deterministicPack.viralCommentCTA
+          );
+          const domain = detectEpisodeDomain(episode.title);
 
-        return {
-          usedAi: true,
-          pack: {
-            hookHeadline: enforceShortHeadline(
-              toBroadcastTacticalArabic(parsed.hookHeadline || deterministicPack.hookHeadline),
-              deterministicPack.hookHeadline,
-              5
-            ),
-            hookNarration: b1,
-            mistakeHeadline: enforceShortHeadline(
-              toBroadcastTacticalArabic(parsed.mistakeHeadline || deterministicPack.mistakeHeadline),
-              deterministicPack.mistakeHeadline,
-              5
-            ),
-            mistakeNarration: b2,
-            fixHeadline: enforceShortHeadline(
-              toBroadcastTacticalArabic(parsed.fixHeadline || deterministicPack.fixHeadline),
-              deterministicPack.fixHeadline,
-              5
-            ),
-            fixNarration: b3,
-            ctaHeadline: enforceShortHeadline(
-              toBroadcastTacticalArabic(parsed.ctaHeadline || deterministicPack.ctaHeadline),
-              deterministicPack.ctaHeadline,
-              5
-            ),
-            ctaNarration: b4,
-            viralCommentCTA,
-            storyHookTitle: enforceShortHeadline(
-              toBroadcastTacticalArabic(parsed.storyHookTitle || deterministicPack.storyHookTitle),
-              deterministicPack.storyHookTitle,
-              5
-            ),
-            pollQuestion: toBroadcastTacticalArabic(
-              parsed.pollQuestion || deterministicPack.pollQuestion
-            ),
-            pollOption1: enforceShortPollOption(
-              toBroadcastTacticalArabic(parsed.pollOption1 || deterministicPack.pollOption1),
-              deterministicPack.pollOption1
-            ),
-            pollOption2: enforceShortPollOption(
-              toBroadcastTacticalArabic(parsed.pollOption2 || deterministicPack.pollOption2),
-              deterministicPack.pollOption2
-            ),
-            seoCaption: buildMultiSignalArabicCaption({
-              episodeBadge: episode.badgeLabel,
-              summaryLine: parsed.summaryLine || episode.title,
-              debatePrompt: viralCommentCTA,
-              hashtags: DOMAIN_BLUEPRINTS[domain].hashtags,
-              includeMaydanOrganizerCue: episode.hasMaydanOrganizerCue,
-            }),
-            angleLabel: 'صياغة احترافية معززة بالذكاء الاصطناعي ✨',
-            updatedAt: Date.now(),
-          },
-        };
-      } catch {
-        // Rotate to next key or fall back cleanly
+          return {
+            usedAi: true,
+            pack: {
+              hookHeadline: enforceShortHeadline(
+                toBroadcastTacticalArabic(parsed.hookHeadline || deterministicPack.hookHeadline),
+                deterministicPack.hookHeadline,
+                5
+              ),
+              hookNarration: b1,
+              mistakeHeadline: enforceShortHeadline(
+                toBroadcastTacticalArabic(parsed.mistakeHeadline || deterministicPack.mistakeHeadline),
+                deterministicPack.mistakeHeadline,
+                5
+              ),
+              mistakeNarration: b2,
+              fixHeadline: enforceShortHeadline(
+                toBroadcastTacticalArabic(parsed.fixHeadline || deterministicPack.fixHeadline),
+                deterministicPack.fixHeadline,
+                5
+              ),
+              fixNarration: b3,
+              ctaHeadline: enforceShortHeadline(
+                toBroadcastTacticalArabic(parsed.ctaHeadline || deterministicPack.ctaHeadline),
+                deterministicPack.ctaHeadline,
+                5
+              ),
+              ctaNarration: b4,
+              viralCommentCTA,
+              storyHookTitle: enforceShortHeadline(
+                toBroadcastTacticalArabic(parsed.storyHookTitle || deterministicPack.storyHookTitle),
+                deterministicPack.storyHookTitle,
+                5
+              ),
+              pollQuestion: toBroadcastTacticalArabic(
+                parsed.pollQuestion || deterministicPack.pollQuestion
+              ),
+              pollOption1: enforceShortPollOption(
+                toBroadcastTacticalArabic(parsed.pollOption1 || deterministicPack.pollOption1),
+                deterministicPack.pollOption1
+              ),
+              pollOption2: enforceShortPollOption(
+                toBroadcastTacticalArabic(parsed.pollOption2 || deterministicPack.pollOption2),
+                deterministicPack.pollOption2
+              ),
+              seoCaption: buildMultiSignalArabicCaption({
+                episodeBadge: episode.badgeLabel,
+                summaryLine: parsed.summaryLine || episode.title,
+                debatePrompt: viralCommentCTA,
+                hashtags: DOMAIN_BLUEPRINTS[domain].hashtags,
+                includeMaydanOrganizerCue: episode.hasMaydanOrganizerCue,
+              }),
+              angleLabel: 'صياغة احترافية معززة بالذكاء الاصطناعي ✨',
+              updatedAt: Date.now(),
+            },
+          };
+        }
       }
+    } catch {
+      // Fall back cleanly to deterministic Broadcast Pro pack
     }
   }
 

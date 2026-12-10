@@ -3,7 +3,7 @@
 @layer base {
   :root {
     color-scheme: dark;
-    font-family: 'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif;
+    font-family: 'Cairo', system-ui, sans-serif;
   }
 
   html,
@@ -12,9 +12,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0B0D0C;
-    color: #F4F7F5;
-    overflow: hidden;
+    background-color: #0B0D10;
+    color: #F3F3EE;
   }
 
   .font-mono-tabular {
@@ -23,20 +22,20 @@
   }
 }
 
-/* Custom sleek NLE scrollbars */
+/* Custom sleek obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0F1311;
+  background: #0B0D10;
 }
 ::-webkit-scrollbar-thumb {
-  background: #272E2A;
+  background: #232730;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3A443E;
+  background: #3A362C;
 }
 
 @media (prefers-reduced-motion: reduce) {

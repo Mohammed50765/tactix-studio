@@ -33,19 +33,137 @@ export function stripTemplateBrackets(text: string): string {
   return text.replace(/\{\{|\}\}/g, '');
 }
 
+export const INTERNAL_ALGORITHMIC_ROLE_LABELS: readonly string[] = [
+  'حل أزمة + تحويل',
+  'حل أزمة',
+  'تعليقات وجدل',
+  'هيبة واحتفاظ',
+  'ختام الموسوعة',
+  'مشاركات',
+  'حفظ',
+  'التأسيس',
+];
+
+const ARABIC_DIACRITICS_RE = /[\u064B-\u065F\u0670\u0640]/g;
+const WORD_EDGE_PUNCT_RE = /^[.,،؛:!?؟…—\-()[\]«»"']+|[.,،؛:!?؟…—\-()[\]«»"']+$/g;
+
+function normalizeWordForDedup(word: string): string {
+  return word
+    .replace(ARABIC_DIACRITICS_RE, '')
+    .replace(WORD_EDGE_PUNCT_RE, '')
+    .toLowerCase();
+}
+
+/**
+ * Collapses consecutive repeated words (e.g. "فخ فخ الضغط المزدوج" -> "فخ الضغط المزدوج")
+ * while preserving line breaks and trailing punctuation.
+ */
+export function deduplicateConsecutiveWords(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .split(/\r?\n/)
+    .map((line) => {
+      const tokens = line.trim().split(/\s+/).filter(Boolean);
+      if (tokens.length <= 1) return tokens.join(' ');
+      const deduped: string[] = [];
+      let prevKey = '';
+      for (const token of tokens) {
+        const key = normalizeWordForDedup(token);
+        if (key && key === prevKey) {
+          // Preserve trailing punctuation from the dropped duplicate if the kept token lacked it
+          const trailingPunct = /[.,،؛:!?؟…]+$/.exec(token)?.[0];
+          const lastIdx = deduped.length - 1;
+          if (trailingPunct && lastIdx >= 0 && !/[.,،؛:!?؟…]+$/.test(deduped[lastIdx]!)) {
+            deduped[lastIdx] = `${deduped[lastIdx]}${trailingPunct}`;
+          }
+          continue;
+        }
+        deduped.push(token);
+        prevKey = key;
+      }
+      return deduped.join(' ');
+    })
+    .join('\n');
+}
+
+const ROLE_TAGS_ALT = INTERNAL_ALGORITHMIC_ROLE_LABELS.map((label) =>
+  label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*')
+).join('|');
+
+const TRAILING_ROLE_TAG_RE = new RegExp(
+  `(?:^|[•|—\\-/])\\s*(?:${ROLE_TAGS_ALT})\\s*(?=$|[•|—\\-/])`,
+  'g'
+);
+const EXACT_SERIES_EPISODE_RE = /الحلقة\s+\d{1,3}\s*\/\s*100/;
+
+/**
+ * Strips internal 100-day organizer algorithmic role tags (مشاركات, حفظ, تعليقات وجدل,
+ * هيبة واحتفاظ, حل أزمة, التأسيس, ختام الموسوعة) so they NEVER render on video Canvas overlays.
+ */
+export function stripInternalAlgorithmicRoleTags(raw: string): string {
+  let clean = stripTemplateBrackets(raw).replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+
+  // Remove any exact role tags appearing standalone or delimited by • | - — /
+  let prev = '';
+  while (prev !== clean) {
+    prev = clean;
+    clean = clean
+      .replace(TRAILING_ROLE_TAG_RE, '')
+      .replace(/^[\s•|—\-/]+|[\s•|—\-/]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+  return clean;
+}
+
+/**
+ * Sanitizes a scene subtitle for Canvas rendering:
+ * - Removes any internal organizer algorithmic role tags.
+ * - Drops redundant episode badge text ("الحلقة XX / 100") if it was the only remaining content.
+ * - Deduplicates consecutive repeated words.
+ */
+export function sanitizeCanvasSubtitle(raw: string): string {
+  const withoutRoles = stripInternalAlgorithmicRoleTags(raw);
+  if (!withoutRoles) return '';
+  // If subtitle was just "الحلقة XX / 100 • <role>" and only the badge remains, don't repeat the corner badge
+  const withoutBadge = withoutRoles
+    .replace(EXACT_SERIES_EPISODE_RE, '')
+    .replace(/^[\s•|—\-/:]+|[\s•|—\-/:]+$/g, '')
+    .trim();
+  if (!withoutBadge) return '';
+  return deduplicateConsecutiveWords(withoutRoles);
+}
+
+/**
+ * Sanitizes the top-corner series badge so Master Series episodes render ONLY "الحلقة XX / 100"
+ * and never leak internal algorithmic role labels.
+ */
+export function sanitizeSeriesBadgeForCanvas(raw: string): string {
+  const withoutRoles = stripInternalAlgorithmicRoleTags(raw);
+  if (!withoutRoles) return '';
+  const epMatch = EXACT_SERIES_EPISODE_RE.exec(withoutRoles);
+  if (epMatch) {
+    return epMatch[0].replace(/\s*\/\s*/, ' / ').replace(/\s+/g, ' ').trim();
+  }
+  return deduplicateConsecutiveWords(withoutRoles);
+}
+
 /**
  * Sanitizes and formats Arabic text for HTML5 Canvas RTL rendering:
- * 1. Strips {{ and }} template artifacts and collapses redundant spaces.
+ * 1. Strips {{ and }} template artifacts, deduplicates consecutive repeated words, and collapses redundant spaces.
  * 2. Fixes inverted leading punctuation before Arabic lines (e.g., "!خطأ يدمر السداسي" -> "خطأ يدمر السداسي!").
  * 3. Isolates emojis cleanly using Unicode First-Strong Isolate (U+2068..U+2069) so emojis never invert punctuation.
  * 4. Anchors trailing punctuation (!, ؟, ?, ., …) with Right-to-Left Mark (U+200F) so punctuation always
  *    renders on the true visual LEFT end of Arabic sentences under `ctx.direction = 'rtl'`.
  */
 export function formatRtlCanvasText(raw: string): string {
-  let clean = stripTemplateBrackets(raw)
-    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let clean = deduplicateConsecutiveWords(
+    stripTemplateBrackets(raw)
+      .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 
   if (!clean) return '';
   if (!hasArabicChars(clean)) {
@@ -130,7 +248,7 @@ export function computeWrappedLines(
   // Extract optional inline {{accent}} if accentWord wasn't explicitly passed, then strip {{ and }}
   const inlineMatch = !accentWord ? /\{\{([^}]+)\}\}/.exec(text) : null;
   const effectiveAccent = accentWord ?? inlineMatch?.[1]?.trim();
-  const sanitizedText = stripTemplateBrackets(text);
+  const sanitizedText = deduplicateConsecutiveWords(stripTemplateBrackets(text));
 
   const key = `${sanitizedText}|${font}|${Math.round(maxWidth)}|${effectiveAccent ?? ''}`;
   const cached = layoutCache.get(key);

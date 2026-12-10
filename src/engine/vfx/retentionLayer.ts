@@ -11,6 +11,7 @@ import {
   computeWrappedLines,
   formatRtlCanvasText,
   makeFont,
+  sanitizeSeriesBadgeForCanvas,
 } from '../textLayout';
 import { type BrandTheme, isMaydanGoldTheme } from '../themes';
 
@@ -52,8 +53,8 @@ export function drawSeriesBadgeAndTopProgressBar(
     ctx.fillRect(0, barY, barW, 4);
   }
 
-  // 2. Top-Right Episode Series Badge
-  const seriesTag = formatRtlCanvasText(project.brand.seriesTag ?? '');
+  // 2. Top-Right Episode Series Badge (strictly "الحلقة XX / 100", zero internal role tags)
+  const seriesTag = formatRtlCanvasText(sanitizeSeriesBadgeForCanvas(project.brand.seriesTag ?? ''));
   if (seriesTag) {
     applyCanvasTextDirection(ctx, seriesTag);
     ctx.font = makeFont(700, 22);

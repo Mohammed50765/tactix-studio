@@ -2,7 +2,7 @@ import {
   applyDualThemeBrandDefaults,
   loadPersistedDualTheme,
 } from '../engine/themes';
-import { formatRtlCanvasText } from '../engine/textLayout';
+import { deduplicateConsecutiveWords, formatRtlCanvasText } from '../engine/textLayout';
 import type {
   BrandConfig,
   PlayerToken,
@@ -76,10 +76,12 @@ export function sanitizeDocumentaryCopy(raw: string): string {
     const regex = new RegExp(cliche.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     cleaned = cleaned.replace(regex, '');
   }
-  cleaned = cleaned
-    .replace(/^[\s،,:.\-—]+/, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  cleaned = deduplicateConsecutiveWords(
+    cleaned
+      .replace(/^[\s،,:.\-—]+/, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
   return cleaned;
 }
 
@@ -100,10 +102,12 @@ export function enforceShortHeadline(
   fallbackHeadline: string,
   maxWords = 4
 ): string {
-  const stripped = sanitizeDocumentaryCopy(rawTitle.replace(/\{\{|\}\}/g, ''))
-    .replace(/[()[\]—–:]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const stripped = deduplicateConsecutiveWords(
+    sanitizeDocumentaryCopy(rawTitle.replace(/\{\{|\}\}/g, ''))
+      .replace(/[()[\]—–:]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
   const words = stripped.split(' ').filter(Boolean);
   if (words.length >= 2 && words.length <= maxWords) {
     return words.join(' ');
@@ -111,7 +115,7 @@ export function enforceShortHeadline(
   if (words.length > maxWords) {
     return words.slice(0, Math.min(maxWords, 3)).join(' ');
   }
-  return fallbackHeadline;
+  return deduplicateConsecutiveWords(fallbackHeadline);
 }
 
 /**

@@ -1,16 +1,10 @@
 import type { ReelProject } from '../schema/projectSchema';
 import { getCachedTtsBlob, putAudioBlob, putCachedTtsBlob } from '../store/db';
-import { prepareArabicForTTS } from './pacingFormatter';
-import {
-  audioBufferToWavBlob,
-  decodeAudioBlobToBuffer,
-  sliceAudioBufferWithDiagnostics,
-  trimAudioBlobSilence,
-} from './silenceSlicer';
 
 export type TtsProvider = 'gemini' | 'elevenlabs' | 'openai';
 
-export const TTS_CACHE_VERSION = 'v3_ar_clean_';
+export const TTS_CACHE_VERSION = 'v_charon_pure_';
+export const GEMINI_TTS_SAMPLE_RATE = 24000 as const;
 export const TTS_SEQUENTIAL_COOLDOWN_MS = 1200;
 export const TTS_MAX_RETRIES = 3;
 export const FULL_REEL_PAUSE_DELIMITER = '\n...\n\n...\n';
@@ -22,6 +16,16 @@ export const GEMINI_TTS_MODELS = [
 
 export const QUOTA_EXHAUSTED_ARABIC_MESSAGE =
   'انتهت الحصة اليومية المجانية للمفاتيح الحالية — أضف مفتاحاً من مشروع جديد أو استخدم التسجيل بصوتك / استيراد MP3.';
+
+/**
+ * Returns the exact raw Arabic scene text (with optional title fallback if narration is blank)
+ * without any wrapper instructions, style prompts, prefixes, or punctuation rewriting.
+ */
+export function extractRawSceneTextForTTS(rawText: string, fallbackTitle = ''): string {
+  const primary = rawText.trim();
+  if (primary.length > 0) return primary;
+  return fallbackTitle.trim();
+}
 
 export const LOCKED_GEMINI_TTS_VOICE = 'Charon' as const;
 
@@ -284,11 +288,10 @@ async function withRateLimitRetry<T>(
   }
 }
 
-export const GEMINI_DIRECT_TTS_BASE_URL =
-  'https://generativelanguage.googleapis.com/v1beta/models';
+export const GEMINI_SERVER_TTS_ENDPOINT = '/api/tts/gemini';
 
 export const MISSING_GEMINI_KEY_ARABIC_MESSAGE =
-  'يرجى إدخال مفتاح Gemini API مخصص في نافذة الإعدادات للتوليد المباشر من المتصفح.';
+  'تعذر التحقق من مفتاح Gemini على الخادم — يرجى التحقق من إعدادات المفتاح أو المحاولة لاحقاً.';
 
 /**
  * Decodes a base64 string into a Uint8Array in both browser and Node runtimes.
@@ -371,61 +374,35 @@ export function ensurePlayableGeminiAudioBlob(rawBytes: Uint8Array, mimeType?: s
     return new Blob([new Uint8Array(rawBytes)], { type: mimeType || 'audio/mpeg' });
   }
 
-  const rateMatch = mimeType?.match(/rate=(\d+)/i);
-  const parsedRate = rateMatch?.[1] ? Number(rateMatch[1]) : 24000;
-  const sampleRate = Number.isFinite(parsedRate) && parsedRate >= 8000 ? parsedRate : 24000;
-  const wavBytes = pcmBytesToWavBytes(rawBytes, sampleRate, 1, 16);
+  // Raw 16-bit mono PCM from Gemini TTS is strictly 24000 Hz (never host AudioContext rate)
+  const wavBytes = pcmBytesToWavBytes(rawBytes, GEMINI_TTS_SAMPLE_RATE, 1, 16);
   return new Blob([new Uint8Array(wavBytes)], { type: 'audio/wav' });
 }
 
-interface GeminiGenerateContentJson {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        inlineData?: {
-          data?: string;
-          mimeType?: string;
-        };
-      }>;
-    };
-  }>;
-}
-
-async function requestGeminiDirectSingle(
-  formattedText: string,
-  modelName: string,
-  apiKey: string,
+/**
+ * Synthesizes pure, untouched Arabic Charon audio via the server-side `/api/tts/gemini`
+ * endpoint so every visitor uses the server's configured Gemini API key automatically
+ * (with optional user-provided key overrides forwarded when configured).
+ */
+async function synthesizeGeminiViaServer(
+  rawSceneText: string,
+  config: TtsConfig,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const endpoint = `${GEMINI_DIRECT_TTS_BASE_URL}/${encodeURIComponent(
-    modelName
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const apiKeys = parseGeminiApiKeys(config.geminiApiKey);
 
   const res = await fetchWithTimeout(
-    endpoint,
+    GEMINI_SERVER_TTS_ENDPOINT,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: formattedText }],
-          },
-        ],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: 'Charon',
-              },
-            },
-          },
-        },
+        text: rawSceneText,
+        voiceName: LOCKED_GEMINI_TTS_VOICE,
+        ...(apiKeys.length > 0 ? { apiKeys } : {}),
       }),
     },
-    35000,
+    45000,
     signal
   );
 
@@ -434,90 +411,13 @@ async function requestGeminiDirectSingle(
     throw new TtsError(details.code, details.message, res.status);
   }
 
-  const json = (await res.json()) as GeminiGenerateContentJson;
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const audioPart = parts.find((p) => Boolean(p?.inlineData?.data));
-  const audioBase64 = audioPart?.inlineData?.data;
-
-  if (!audioBase64) {
+  const contentType = res.headers.get('content-type') || 'audio/wav';
+  const rawBytes = new Uint8Array(await res.arrayBuffer());
+  if (rawBytes.byteLength === 0) {
     throw new TtsError('TTS/EMPTY_AUDIO', 'استجابة Gemini لم تحتوي على بيانات صوتية.');
   }
 
-  const rawBytes = base64ToUint8Array(audioBase64);
-  return ensurePlayableGeminiAudioBlob(rawBytes, audioPart?.inlineData?.mimeType);
-}
-
-/**
- * Synthesizes Arabic audio directly from the browser (Client-side fetch) using user-supplied
- * Gemini API keys — with zero dependency on `/api` backend routes — rotating automatically
- * across keys and TTS models (`gemini-2.5-flash-preview-tts` -> `gemini-3.8-flash-lite-tts`) on HTTP 429.
- */
-async function synthesizeGeminiWithRotation(
-  formattedText: string,
-  config: TtsConfig,
-  signal?: AbortSignal
-): Promise<Blob> {
-  const apiKeys = parseGeminiApiKeys(config.geminiApiKey);
-  if (apiKeys.length === 0) {
-    throw new TtsError('TTS/AUTH_INVALID', MISSING_GEMINI_KEY_ARABIC_MESSAGE, 401);
-  }
-
-  const triedMaskedKeys: string[] = [];
-  let lastError: unknown = null;
-  let sawQuota429 = false;
-
-  for (const apiKey of apiKeys) {
-    const masked = maskGeminiKeySuffix(apiKey);
-    if (!triedMaskedKeys.includes(masked)) {
-      triedMaskedKeys.push(masked);
-    }
-
-    for (const modelName of GEMINI_TTS_MODELS) {
-      try {
-        return await requestGeminiDirectSingle(
-          formattedText,
-          modelName,
-          apiKey,
-          signal
-        );
-      } catch (err) {
-        if (signal?.aborted || (err instanceof TtsError && err.code === 'TTS/ABORTED')) {
-          throw err;
-        }
-        lastError = err;
-        const status = err instanceof TtsError ? err.httpStatus : undefined;
-
-        if (isQuotaOrRateLimitError(err)) {
-          sawQuota429 = true;
-          continue; // Rotate immediately to next model, then next key
-        }
-        if (status === 404) {
-          continue; // Try fallback TTS model on this key
-        }
-        if (status === 401 || status === 403) {
-          break; // Key invalid/unauthorized — try next custom key if available
-        }
-        throw err;
-      }
-    }
-  }
-
-  const maskedList = triedMaskedKeys.join(', ');
-  if (sawQuota429) {
-    throw new TtsError(
-      'TTS/HTTP_429',
-      `${QUOTA_EXHAUSTED_ARABIC_MESSAGE} (المفاتيح المجربة: ${maskedList})`,
-      429
-    );
-  }
-  if (lastError instanceof TtsError) {
-    const withKeys =
-      maskedList && !lastError.message.includes('...')
-        ? `${lastError.message.replace(/^\[[^\]]+\]\s*/, '')} (المفاتيح المجربة: ${maskedList})`
-        : lastError.message.replace(/^\[[^\]]+\]\s*/, '');
-    throw new TtsError(lastError.code, withKeys, lastError.httpStatus);
-  }
-  throw new TtsError('TTS/ERROR', 'فشل توليد الصوت من Gemini.');
+  return ensurePlayableGeminiAudioBlob(rawBytes, contentType);
 }
 
 async function synthesizeElevenLabs(
@@ -613,7 +513,7 @@ async function dispatchProviderSynthesis(
       if (config.provider === 'openai') {
         return await synthesizeOpenAi(formattedText, config, signal);
       }
-      return await synthesizeGeminiWithRotation(formattedText, config, signal);
+      return await synthesizeGeminiViaServer(formattedText, config, signal);
     },
     signal,
     retryBackoffMs,
@@ -632,6 +532,7 @@ export interface SynthesizeResult {
 export interface SynthesizeOptions {
   fallbackTitle?: string;
   retryBackoffMs?: number;
+  bypassCache?: boolean;
 }
 
 export async function synthesizeSceneNarration(
@@ -640,8 +541,8 @@ export async function synthesizeSceneNarration(
   signal?: AbortSignal,
   options?: SynthesizeOptions
 ): Promise<SynthesizeResult> {
-  const formattedText = prepareArabicForTTS(rawText, options?.fallbackTitle);
-  if (!formattedText) {
+  const sceneText = extractRawSceneTextForTTS(rawText, options?.fallbackTitle);
+  if (!sceneText) {
     return {
       blob: null,
       audioBlobId: '',
@@ -652,27 +553,24 @@ export async function synthesizeSceneNarration(
   }
 
   const voiceId = getActiveVoiceId(config);
-  const textHash = computeTtsHash(config.provider, voiceId, formattedText);
+  const textHash = computeTtsHash(config.provider, voiceId, sceneText);
 
-  // Check IndexedDB hash cache first (trimming defensively in case an older untrimmed clip was cached)
-  const cached = await getCachedTtsBlob(textHash);
-  if (cached) {
-    const trimmedCached = await trimAudioBlobSilence(cached);
-    const audioBlobId = `tts_${textHash}`;
-    if (trimmedCached !== cached) {
-      await putCachedTtsBlob(textHash, trimmedCached);
+  if (!options?.bypassCache) {
+    const cached = await getCachedTtsBlob(textHash);
+    if (cached) {
+      const audioBlobId = `tts_${textHash}`;
+      await putAudioBlob(audioBlobId, cached);
+      return { blob: cached, audioBlobId, textHash, fromCache: true };
     }
-    await putAudioBlob(audioBlobId, trimmedCached);
-    return { blob: trimmedCached, audioBlobId, textHash, fromCache: true };
   }
 
-  const rawBlob = await dispatchProviderSynthesis(
-    formattedText,
+  // Raw, untouched Gemini Charon WAV (strict 24000 Hz PCM) with ZERO post-processing or trimming
+  const blob = await dispatchProviderSynthesis(
+    sceneText,
     config,
     signal,
     options?.retryBackoffMs ?? 2000
   );
-  const blob = await trimAudioBlobSilence(rawBlob);
 
   const audioBlobId = `tts_${textHash}`;
   await putCachedTtsBlob(textHash, blob);
@@ -692,26 +590,13 @@ export interface FullVoiceoverProgress {
 export interface GenerateAllOptions {
   cooldownMs?: number;
   retryBackoffMs?: number;
+  bypassCache?: boolean;
   onSceneReady?: (sceneId: string, result: SynthesizeResult) => Promise<void> | void;
 }
 
-interface PendingSceneBatchItem {
-  sceneIndex: number;
-  sceneId: string;
-  formattedText: string;
-  textHash: string;
-  audioBlobId: string;
-}
-
 /**
- * Single-Request Full-Reel TTS ("1 API Call = Full Video"):
- * 1. Resolves cached or empty scenes first from IndexedDB.
- * 2. Combines all remaining uncached scenes into ONE single TTS API request separated by
- *    deliberate pause delimiters (`\n...\n\n...\n`), reducing 6–8 requests per Reel down to 1.
- * 3. Decodes the master AudioBuffer and slices it into individual scene AudioBuffers via
- *    `silenceSlicer.ts` (RMS silence valley detection with proportional character-length fallback).
- * 4. Encodes each sliced scene AudioBuffer to WAV Blob, caches individually in IndexedDB, and
- *    invokes `onSceneReady` to lock `scene.durationMs` via `syncEngine`.
+ * Generates pure, untouched per-scene Charon TTS directly from each scene's raw Arabic text
+ * with zero multi-scene slicing, zero silence trimming, and zero audio post-processing.
  */
 export async function generateAllScenes(
   project: ReelProject,
@@ -723,18 +608,16 @@ export async function generateAllScenes(
   const results = new Map<string, SynthesizeResult>();
   const total = project.scenes.length;
   const voiceId = getActiveVoiceId(config);
-  const uncachedBatch: PendingSceneBatchItem[] = [];
   let completedCount = 0;
 
-  // Pass 1: Resolve skipped and IndexedDB-cached scenes immediately
   for (let i = 0; i < total; i++) {
     if (signal?.aborted) {
       throw new TtsError('TTS/ABORTED', 'تم إلغاء توليد الصوت.');
     }
     const scene = project.scenes[i]!;
-    const formattedText = prepareArabicForTTS(scene.narrationText, scene.title);
+    const sceneText = extractRawSceneTextForTTS(scene.narrationText, scene.title);
 
-    if (!formattedText) {
+    if (!sceneText) {
       const skippedRes: SynthesizeResult = {
         blob: null,
         audioBlobId: '',
@@ -754,126 +637,61 @@ export async function generateAllScenes(
       continue;
     }
 
-    const textHash = computeTtsHash(config.provider, voiceId, formattedText);
-    const cachedBlob = await getCachedTtsBlob(textHash);
+    const textHash = computeTtsHash(config.provider, voiceId, sceneText);
     const audioBlobId = `tts_${textHash}`;
 
-    if (cachedBlob) {
-      const trimmedCached = await trimAudioBlobSilence(cachedBlob);
-      if (trimmedCached !== cachedBlob) {
-        await putCachedTtsBlob(textHash, trimmedCached);
+    if (!options?.bypassCache) {
+      const cachedBlob = await getCachedTtsBlob(textHash);
+      if (cachedBlob) {
+        await putAudioBlob(audioBlobId, cachedBlob);
+        const cachedRes: SynthesizeResult = {
+          blob: cachedBlob,
+          audioBlobId,
+          textHash,
+          fromCache: true,
+        };
+        results.set(scene.id, cachedRes);
+        if (options?.onSceneReady) {
+          await options.onSceneReady(scene.id, cachedRes);
+        }
+        completedCount += 1;
+        onProgress({
+          current: completedCount,
+          total,
+          sceneId: scene.id,
+          fromCache: true,
+        });
+        continue;
       }
-      await putAudioBlob(audioBlobId, trimmedCached);
-      const cachedRes: SynthesizeResult = {
-        blob: trimmedCached,
-        audioBlobId,
-        textHash,
-        fromCache: true,
-      };
-      results.set(scene.id, cachedRes);
-      if (options?.onSceneReady) {
-        await options.onSceneReady(scene.id, cachedRes);
-      }
-      completedCount += 1;
-      onProgress({
-        current: completedCount,
-        total,
-        sceneId: scene.id,
-        fromCache: true,
-      });
-      continue;
     }
 
-    uncachedBatch.push({
-      sceneIndex: i,
-      sceneId: scene.id,
-      formattedText,
-      textHash,
-      audioBlobId,
-    });
-  }
+    const rawBlob = await dispatchProviderSynthesis(
+      sceneText,
+      config,
+      signal,
+      options?.retryBackoffMs ?? 2000
+    );
 
-  if (uncachedBatch.length === 0) {
-    return results;
-  }
-
-  if (signal?.aborted) {
-    throw new TtsError('TTS/ABORTED', 'تم إلغاء توليد الصوت.');
-  }
-
-  // Pass 2: Single-Request Full-Reel TTS call for all uncached scenes
-  const combinedScript =
-    uncachedBatch.length === 1
-      ? uncachedBatch[0]!.formattedText
-      : uncachedBatch.map((item) => item.formattedText).join(FULL_REEL_PAUSE_DELIMITER);
-
-  const masterBlob = await dispatchProviderSynthesis(
-    combinedScript,
-    config,
-    signal,
-    options?.retryBackoffMs ?? 2000
-  );
-
-  if (uncachedBatch.length === 1) {
-    const single = uncachedBatch[0]!;
-    const trimmedSingleBlob = await trimAudioBlobSilence(masterBlob);
-    await putCachedTtsBlob(single.textHash, trimmedSingleBlob);
-    await putAudioBlob(single.audioBlobId, trimmedSingleBlob);
-    const singleRes: SynthesizeResult = {
-      blob: trimmedSingleBlob,
-      audioBlobId: single.audioBlobId,
-      textHash: single.textHash,
-      fromCache: false,
-    };
-    results.set(single.sceneId, singleRes);
-    if (options?.onSceneReady) {
-      await options.onSceneReady(single.sceneId, singleRes);
-    }
-    completedCount += 1;
-    onProgress({
-      current: completedCount,
-      total,
-      sceneId: single.sceneId,
-      fromCache: false,
-    });
-    return results;
-  }
-
-  // Decode the combined audio and slice it into per-scene AudioBuffers
-  const masterBuffer = await decodeAudioBlobToBuffer(masterBlob, uncachedBatch.length);
-  const { slices } = sliceAudioBufferWithDiagnostics(
-    masterBuffer,
-    uncachedBatch.map((b) => b.formattedText)
-  );
-
-  for (let idx = 0; idx < uncachedBatch.length; idx++) {
-    if (signal?.aborted) {
-      throw new TtsError('TTS/ABORTED', 'تم إلغاء توليد الصوت.');
-    }
-    const item = uncachedBatch[idx]!;
-    const sliceBuffer = slices[idx] ?? slices[slices.length - 1]!;
-    const sliceBlob = audioBufferToWavBlob(sliceBuffer);
-
-    await putCachedTtsBlob(item.textHash, sliceBlob);
-    await putAudioBlob(item.audioBlobId, sliceBlob);
+    await putCachedTtsBlob(textHash, rawBlob);
+    await putAudioBlob(audioBlobId, rawBlob);
 
     const sceneRes: SynthesizeResult = {
-      blob: sliceBlob,
-      audioBlobId: item.audioBlobId,
-      textHash: item.textHash,
+      blob: rawBlob,
+      audioBlobId,
+      textHash,
       fromCache: false,
     };
-    results.set(item.sceneId, sceneRes);
+    results.set(scene.id, sceneRes);
 
     if (options?.onSceneReady) {
-      await options.onSceneReady(item.sceneId, sceneRes);
+      await options.onSceneReady(scene.id, sceneRes);
     }
 
     completedCount += 1;
     onProgress({
       current: completedCount,
       total,
-      sceneId: item.sceneId,
+      sceneId: scene.id,
       fromCache: false,
     });
   }
