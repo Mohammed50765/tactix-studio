@@ -1,0 +1,1020 @@
+import { UNAVAILABLE_FREE_MOCAP_GAPS } from '../animationLibrary';
+import { PlayerRole, ProductionViewportAspect } from '../types';
+import { DirectorLanguage } from './sceneGraph';
+
+export type TacticalConceptId =
+  | 'winger-cut-inside-finish'
+  | 'third-man-penetration'
+  | 'fullback-overlap-cross'
+  | 'pressing-trap-counter'
+  | 'high-line-recovery'
+  | 'one-two-wall-pass'
+  | 'central-switch-and-shoot'
+  | 'press-escape-231';
+
+export interface AnalyzedRoleSpec {
+  id: string;
+  label: string;
+  jerseyNumber: number;
+  team: 'home' | 'away';
+  role: PlayerRole;
+  tacticalDutyAr: string;
+  tacticalDutyEn: string;
+}
+
+export interface AnalyzedMovementBeat {
+  beatOrder: number;
+  phaseKey: 'setup' | 'progression' | 'penetration' | 'finish' | 'transition';
+  titleAr: string;
+  titleEn: string;
+  narrationAr: string;
+  narrationEn: string;
+  captionAr: string;
+  captionEn: string;
+  explanationAr: string;
+  explanationEn: string;
+  durationShare: number;
+  keyEvents: Array<{
+    actorId: string;
+    action: 'dribble' | 'move' | 'pass' | 'receive' | 'shoot' | 'press' | 'intercept' | 'cover' | 'recover';
+    targetActorId?: string;
+    pace?: 'walk' | 'jog' | 'sprint' | 'jockey' | 'backward';
+    summaryEn: string;
+  }>;
+}
+
+export interface FootballProductionPlan {
+  id: string;
+  sourceScript: string;
+  language: DirectorLanguage;
+  targetDurationSec: number;
+  aspect: ProductionViewportAspect;
+  conceptId: TacticalConceptId;
+  conceptLabelAr: string;
+  conceptLabelEn: string;
+  teachingObjectiveAr: string;
+  teachingObjectiveEn: string;
+  homeFormation: string;
+  awayFormation: string;
+  interpretationConfidence: 'high' | 'moderate' | 'conservative-fallback';
+  uncertainties: string[];
+  unsupportedRequests: string[];
+  analysisSource: 'deterministic-parser' | 'gemini-server-validated';
+  roles: AnalyzedRoleSpec[];
+  beats: AnalyzedMovementBeat[];
+}
+
+const UNSUPPORTED_ACTION_DETECTORS: Array<{
+  pattern: RegExp;
+  labelEn: string;
+  labelAr: string;
+}> = [
+  {
+    pattern: /header|head\s+the\s+ball|رأسية|بالرأس|ضربة\s+رأس/i,
+    labelEn: 'Aerial heading mocap clip (not available in free CMU/CC0 pack; adapted to ground/low finish)',
+    labelAr: 'ضربة رأسية (لا يوجد مقطع التقط حركي مجاني؛ تم تكييف اللقطة لتمريرة/إنهاء أرضي)',
+  },
+  {
+    pattern: /sliding\s+tackle|slide\s+tackle|زحلقة|تدخل\s+زاحف|انزلاق\s+دفاعي/i,
+    labelEn: 'Sliding tackle mocap clip (not available in free CMU/CC0 pack; adapted to upright press & interception)',
+    labelAr: 'تدخل زاحف (غير متوفر في الحزم المجانية؛ تم تكييفه لضغط وقطع تمريرة وقوفاً)',
+  },
+  {
+    pattern: /bicycle|overhead\s+kick|مقصية|دبل\s+كيك|scorpion/i,
+    labelEn: 'Acrobatic overhead kick (unsupported; adapted to standard instep strike)',
+    labelAr: 'ركلة مقصية (غير مدعومة؛ تم تكييفها لتسديدة مباشرة بالقدم)',
+  },
+  {
+    pattern: /goalkeeper\s+dive|gk\s+save|تصدّي\s+الحارس|ارتماء\s+الحارس/i,
+    labelEn: 'Goalkeeper dive save mocap clip (not available in free CMU/CC0 pack)',
+    labelAr: 'ارتماء الحارس (غير متوفر في حزم الالتقاط المجانية)',
+  },
+];
+
+function detectFormation(text: string): { home: string; away: string } {
+  const match = text.match(/\b(4-3-3|4-2-3-1|4-4-2|3-5-2|3-4-3|4-1-4-1|5-3-2|3-2-1|2-3-1)\b/);
+  const home = match?.[1] ?? '4-3-3';
+  const away =
+    home === '2-3-1' || home === '3-2-1'
+      ? '2-3-1'
+      : home === '4-4-2'
+        ? '4-3-3'
+        : '4-4-2';
+  return { home, away };
+}
+
+function detectConcept(text: string): {
+  conceptId: TacticalConceptId;
+  confidence: FootballProductionPlan['interpretationConfidence'];
+  uncertainties: string[];
+} {
+  const lower = text.toLowerCase();
+  const uncertainties: string[] = [];
+
+  if (/(?:^|[\s(])2-3-1(?=$|[\s),.،])|سباعيات|7-a-side|كسر\s*الضغط|الخروج\s*من\s*الضغط|فك\s*الضغط|escape\s*(high\s*)?press|break\s*(the\s*)?press/i.test(lower)) {
+    return { conceptId: 'press-escape-231', confidence: 'high', uncertainties };
+  }
+  if (/third[\s-]*man|اللاعب الثالث|جدارية.*عمق|up[\s-]*back[\s-]*through|بين الخطوط/i.test(lower)) {
+    return { conceptId: 'third-man-penetration', confidence: 'high', uncertainties };
+  }
+  if (/overlap|over[\s-]*lap|تداخل|الظهير.*خلف|ظهير متداخل|عرضية|cross|cutback/i.test(lower)) {
+    return { conceptId: 'fullback-overlap-cross', confidence: 'high', uncertainties };
+  }
+  if (/press|pressing|trap|counter[\s-]*press|ضغط|مصيدة|فخ|قطع التمريرة|ارتداد هجومي|تحول/i.test(lower)) {
+    return { conceptId: 'pressing-trap-counter', confidence: 'high', uncertainties };
+  }
+  if (/high\s*line|offside|ارتداد|تغطية دفاعية|خط الدفاع|back\s*four|تراجع|مراقبة/i.test(lower)) {
+    return { conceptId: 'high-line-recovery', confidence: 'high', uncertainties };
+  }
+  if (/one[\s-]*two|wall[\s-]*pass|give[\s-]*and[\s-]*go|خذ\s*وهات|ون[\s-]*تو|ثنائية/i.test(lower)) {
+    return { conceptId: 'one-two-wall-pass', confidence: 'high', uncertainties };
+  }
+  if (/switch|diagonal|تبديل اللعب|تغيير اللعب|عكسية قطرية|نقل اللعب/i.test(lower)) {
+    return { conceptId: 'central-switch-and-shoot', confidence: 'high', uncertainties };
+  }
+  if (/cut\s*inside|half[\s-]*space|winger|جناح|نصف المساحة|اختراق للعمق|dribble|مراوغة/i.test(lower)) {
+    return { conceptId: 'winger-cut-inside-finish', confidence: 'high', uncertainties };
+  }
+
+  uncertainties.push(
+    'Script did not name a specific named tactical pattern; constructed a structured progression-to-finish tactical sequence with standard attacking/defending defaults.'
+  );
+  return {
+    conceptId: 'central-switch-and-shoot',
+    confidence: text.trim().length > 25 ? 'moderate' : 'conservative-fallback',
+    uncertainties,
+  };
+}
+
+function buildRolesForConcept(conceptId: TacticalConceptId): AnalyzedRoleSpec[] {
+  switch (conceptId) {
+    case 'third-man-penetration':
+      return [
+        { id: 'home_cm', label: 'CM #8', jerseyNumber: 8, team: 'home', role: 'CM', tacticalDutyAr: 'صانع التمريرة الأولى وكاسر الخط', tacticalDutyEn: 'Line-breaking passer & third-man runner' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'محطة الاستلام واللعب للخلف', tacticalDutyEn: 'Wall target checking between lines' },
+        { id: 'home_rw', label: 'RW #11', jerseyNumber: 11, team: 'home', role: 'RW', tacticalDutyAr: 'العداء المتسلل لإنهاء الهجمة', tacticalDutyEn: 'Weak-side runner attacking depth' },
+        { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'مدافع مراقب للمهاجم', tacticalDutyEn: 'Marking defender drawn to wall pass' },
+        { id: 'away_lb', label: 'LB #3', jerseyNumber: 3, team: 'away', role: 'LB', tacticalDutyAr: 'ظهير يغلق الطرف', tacticalDutyEn: 'Recovery fullback' },
+      ];
+    case 'fullback-overlap-cross':
+      return [
+        { id: 'home_rw', label: 'RW #11', jerseyNumber: 11, team: 'home', role: 'RW', tacticalDutyAr: 'يسحب الظهير للداخل بالمراوغة', tacticalDutyEn: 'Drives inside to pin fullback' },
+        { id: 'home_rb', label: 'RB #2', jerseyNumber: 2, team: 'home', role: 'RB', tacticalDutyAr: 'ينطلق خلف الجناح على الخط', tacticalDutyEn: 'Overlapping fullback attacking flank corridor' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يتمركز داخل الصندوق للإنهاء', tacticalDutyEn: 'Finisher attacking near-post pocket' },
+        { id: 'away_lb', label: 'LB #3', jerseyNumber: 3, team: 'away', role: 'LB', tacticalDutyAr: 'ينجذب مع الجناح للداخل', tacticalDutyEn: 'Fullback pulled narrow by inside dribble' },
+        { id: 'away_cb', label: 'CB #5', jerseyNumber: 5, team: 'away', role: 'CB', tacticalDutyAr: 'يغطي عمق المنطقة', tacticalDutyEn: 'Central box cover defender' },
+      ];
+    case 'pressing-trap-counter':
+      return [
+        { id: 'home_cdm', label: 'CDM #6', jerseyNumber: 6, team: 'home', role: 'CDM', tacticalDutyAr: 'يقود الضغط لتوجيه حامل الكرة', tacticalDutyEn: 'Pressing trigger closing carrier angle' },
+        { id: 'home_cb', label: 'CB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يقرأ ممر التمرير ويقطع الكرة', tacticalDutyEn: 'Interceptor jumping passing lane' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'ينطلق في التحول الهجومي السريع', tacticalDutyEn: 'Counter-attacking outlet' },
+        { id: 'away_cm', label: 'CM #8', jerseyNumber: 8, team: 'away', role: 'CM', tacticalDutyAr: 'حامل كرة تحت الضغط', tacticalDutyEn: 'Pressured opponent carrier' },
+        { id: 'away_cam', label: 'CAM #10', jerseyNumber: 10, team: 'away', role: 'CM', tacticalDutyAr: 'هدف تمرير مغلق بالظل', tacticalDutyEn: 'Screened target in half-space' },
+      ];
+    case 'high-line-recovery':
+      return [
+        { id: 'home_rb', label: 'RB #2', jerseyNumber: 2, team: 'home', role: 'RB', tacticalDutyAr: 'يربط الطرف الأيمن في الخط الدفاعي', tacticalDutyEn: 'Right defensive line anchor' },
+        { id: 'home_rcb', label: 'CB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يقود ارتفاع وارتداد الخط', tacticalDutyEn: 'Defensive line commander' },
+        { id: 'home_lcb', label: 'CB #5', jerseyNumber: 5, team: 'home', role: 'CB', tacticalDutyAr: 'تغطية العمق وإغلاق المساحة', tacticalDutyEn: 'Depth cover defender' },
+        { id: 'home_lb', label: 'LB #3', jerseyNumber: 3, team: 'home', role: 'LB', tacticalDutyAr: 'إغلاق الجبهة اليسرى وتوحيد المسافة', tacticalDutyEn: 'Left line anchor maintaining spacing' },
+      ];
+    case 'one-two-wall-pass':
+      return [
+        { id: 'home_cm', label: 'CM #8', jerseyNumber: 8, team: 'home', role: 'CM', tacticalDutyAr: 'يمرر وينطلق خلف المدافع', tacticalDutyEn: 'Initiator executing give-and-go sprint' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'حائط اللمسة الواحدة', tacticalDutyEn: 'Wall bounce receiver in pocket' },
+        { id: 'away_cdm', label: 'CDM #6', jerseyNumber: 6, team: 'away', role: 'CDM', tacticalDutyAr: 'يضغط ويتجاوزه الجدار', tacticalDutyEn: 'Screen defender bypassed by wall pass' },
+        { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'يحاول التغطية المتأخرة', tacticalDutyEn: 'Covering center-back' },
+      ];
+    case 'central-switch-and-shoot':
+      return [
+        { id: 'home_cm', label: 'CM #8', jerseyNumber: 8, team: 'home', role: 'CM', tacticalDutyAr: 'ينظم اللعب ويحول الوجهة للطرف الحر', tacticalDutyEn: 'Deep playmaker switching play diagonally' },
+        { id: 'home_rw', label: 'RW #7', jerseyNumber: 7, team: 'home', role: 'RW', tacticalDutyAr: 'يستلم في المساحة ويخترق للتسديد', tacticalDutyEn: 'Isolated winger receiving and cutting inside' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يثبت المدافعين ويفتح زاوية التسديد', tacticalDutyEn: 'Decoy striker pinning central defense' },
+        { id: 'away_lb', label: 'LB #3', jerseyNumber: 3, team: 'away', role: 'LB', tacticalDutyAr: 'يرحل بسرعة لغلق زاوية الاختراق', tacticalDutyEn: 'Shifting fullback closing wide space' },
+        { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'يحرس العمق', tacticalDutyEn: 'Central defender holding penalty spot' },
+      ];
+    case 'press-escape-231':
+      return [
+        { id: 'home_lcb', label: 'LCB #5', jerseyNumber: 5, team: 'home', role: 'CB', tacticalDutyAr: 'يبني اللعب ويسحب الضغط على اليسار', tacticalDutyEn: 'Left build-up defender baiting press' },
+        { id: 'home_rcb', label: 'RCB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يوفر عمقاً عكسياً لتغيير اتجاه اللعب', tacticalDutyEn: 'Weak-side back support switching play' },
+        { id: 'home_cdm', label: 'CDM #6', jerseyNumber: 6, team: 'home', role: 'CDM', tacticalDutyAr: 'محور الارتكاز لفك الضغط والتمرير العكسي', tacticalDutyEn: 'Central pivot bouncing out of pressure' },
+        { id: 'home_lw', label: 'LM #11', jerseyNumber: 11, team: 'home', role: 'LW', tacticalDutyAr: 'يجذب الرقابة على الطرف ويمرر للارتكاز', tacticalDutyEn: 'Left midfielder pinning wide press' },
+        { id: 'home_rw', label: 'RM #7', jerseyNumber: 7, team: 'home', role: 'RW', tacticalDutyAr: 'يستقبل التحويل العكسي وينطلق بالكرة', tacticalDutyEn: 'Right outlet receiving switch of play' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يتحرك بدون كرة لفتح العمق والإنهاء', tacticalDutyEn: 'Lone striker creating depth and finishing' },
+        { id: 'away_st', label: 'PRESS #9', jerseyNumber: 9, team: 'away', role: 'ST', tacticalDutyAr: 'يضغط بزاوية على حامل الكرة', tacticalDutyEn: 'Lead presser angling onto ball carrier' },
+        { id: 'away_cm', label: 'PRESS #8', jerseyNumber: 8, team: 'away', role: 'CM', tacticalDutyAr: 'يلاحق التكتل الأيسر ويترك الطرف العكسي', tacticalDutyEn: 'Ball-side presser vacating weak flank' },
+      ];
+    case 'winger-cut-inside-finish':
+    default:
+      return [
+        { id: 'home_rw', label: 'RW #11', jerseyNumber: 11, team: 'home', role: 'RW', tacticalDutyAr: 'يستدرج الظهير ويخترق للعمق بالكرة', tacticalDutyEn: 'Wide attacker cutting diagonally inside on dribble' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يتحرك قطرياً للاستلام والتسديد', tacticalDutyEn: 'Striker timing diagonal pocket run and finish' },
+        { id: 'away_lb', label: 'LB #3', jerseyNumber: 3, team: 'away', role: 'LB', tacticalDutyAr: 'يواجه الجناح بحركة جانبية', tacticalDutyEn: 'Jockeying fullback defending flank' },
+        { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'يراقب حركة المهاجم', tacticalDutyEn: 'Tracking center-back' },
+      ];
+  }
+}
+
+function buildTemplateCopy(
+  conceptId: TacticalConceptId,
+  scriptSnippet: string,
+  roles: AnalyzedRoleSpec[]
+): Omit<
+  FootballProductionPlan,
+  | 'id'
+  | 'sourceScript'
+  | 'language'
+  | 'targetDurationSec'
+  | 'aspect'
+  | 'homeFormation'
+  | 'awayFormation'
+  | 'interpretationConfidence'
+  | 'uncertainties'
+  | 'unsupportedRequests'
+  | 'analysisSource'
+  | 'roles'
+> {
+  const firstId = roles[0]?.id ?? 'home_rw';
+  const secondId = roles[1]?.id ?? firstId;
+  const thirdId = roles[2]?.id ?? secondId;
+
+  switch (conceptId) {
+    case 'third-man-penetration':
+      return {
+        conceptId,
+        conceptLabelAr: 'كسر الخطوط عبر اللاعب الثالث',
+        conceptLabelEn: 'Third-Man Line-Breaking Penetration',
+        teachingObjectiveAr: 'إظهار كيفية سحب الرقابة بالتمريرة العمودية ثم تحرير اللاعب الثالث المنطلق في المساحة.',
+        teachingObjectiveEn: 'Demonstrate how an up-back-through vertical wall pass unlocks an unmarked third-man runner behind the defense.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'قراءة التمركز وسحب الرقابة',
+            titleEn: 'Compact Shape & Forward Check',
+            narrationAr: 'ينطلق المهاجم لاستقبال الكرة بين الخطوط، بينما يقرأ الجناح لحظة الانطلاق في الظهر.',
+            narrationEn: 'The striker checks between the lines to pin the center-back while the third-man runner times the blind-side dart.',
+            captionAr: 'استدراج الرقابة للداخل',
+            captionEn: 'Pinning Line For Third Man',
+            explanationAr: 'حركة المهاجم للخلف تجبر قلب الدفاع على ترك العمق.',
+            explanationEn: 'Checking toward the ball opens space behind the defensive line.',
+            durationShare: 0.28,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'jog', summaryEn: 'Carrier advances with ball' },
+              { actorId: secondId, action: 'move', pace: 'jog', summaryEn: 'Wall target checks into pocket' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'تمريرة عمودية ولمسة جدارية',
+            titleEn: 'Vertical Entry & Wall Cushion',
+            narrationAr: 'تمريرة أرضية حادة للمهاجم، الذي يمتص الكرة بلمسة أولى ويعيدها في المساحة.',
+            narrationEn: 'A firm vertical pass hits the striker, who cushions cleanly and sets the ball back into midfield space.',
+            captionAr: 'جدار اللاعب الثالث',
+            captionEn: 'Cushion & Lay-Off',
+            explanationAr: 'اللمسة الأولى تحول الضغط إلى تمريرة أمامية.',
+            explanationEn: 'First-touch cushion turns backward pressure into forward momentum.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: firstId, action: 'pass', targetActorId: secondId, summaryEn: 'Firm vertical pass into striker' },
+              { actorId: secondId, action: 'receive', summaryEn: 'Cushioned first-touch trap' },
+              { actorId: thirdId, action: 'move', pace: 'sprint', summaryEn: 'Third man sprints into gap' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'الاختراق وإنهاء الهجمة',
+            titleEn: 'Third-Man Release & Finish',
+            narrationAr: 'تخرج الكرة في مسار المنطلق الذي يخترق منطقة الجزاء ويسدد نحو المرمى.',
+            narrationEn: 'The through pass hits the third-man runner in stride to drive inside and strike at goal.',
+            captionAr: 'انطلاق وإنهاء مباشر',
+            captionEn: 'Through Ball & Strike',
+            explanationAr: 'تسارع المنطلق بعد التمريرة يكسر التسلل ويخلق انفراداً.',
+            explanationEn: 'Timed acceleration beats the defensive step and finishes cleanly.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: secondId, action: 'pass', targetActorId: thirdId, summaryEn: 'Release pass into third-man stride' },
+              { actorId: thirdId, action: 'dribble', pace: 'sprint', summaryEn: 'Attack penalty zone' },
+              { actorId: thirdId, action: 'shoot', summaryEn: 'Instep strike at goal' },
+            ],
+          },
+        ],
+      };
+
+    case 'fullback-overlap-cross':
+      return {
+        conceptId,
+        conceptLabelAr: 'التفوق العددي بانطلاق الظهير المتداخل',
+        conceptLabelEn: 'Flank Overload via Fullback Overlap',
+        teachingObjectiveAr: 'دخول الجناح بالكرة للعمق لسحب الظهير الخصم وتفريغ الممر الجانبي لانطلاق الظهير المساند.',
+        teachingObjectiveEn: 'Show the winger driving inside to attract the defending fullback, opening the touchline lane for an overlapping pass.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'انضمام الجناح للعمق بالكرة',
+            titleEn: 'Winger Cuts Inside on Dribble',
+            narrationAr: 'يستدرج الجناح المدافع نحو نصف المساحة، ليترك الخط الجانبي مفتوحاً تماماً.',
+            narrationEn: 'The winger carries diagonally inside, drawing the fullback away from the touchline corridor.',
+            captionAr: 'سحب المدافع للعمق',
+            captionEn: 'Drag Fullback Narrow',
+            explanationAr: 'المراوغة القطريّة تخلق تفوقاً 2 ضد 1 على الطرف.',
+            explanationEn: 'Diagonal carry forces a 2v1 dilemma on the flank.',
+            durationShare: 0.32,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'jog', summaryEn: 'Winger dribbles inside' },
+              { actorId: secondId, action: 'move', pace: 'sprint', summaryEn: 'Fullback launches overlap sprint' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'تمريرة في مسار الظهير المنطلق',
+            titleEn: 'Synchronized Pass Into Overlap',
+            narrationAr: 'في اللحظة التي يغلق فيها المدافع العمق، تخرج التمريرة في مسار الظهير المتداخل.',
+            narrationEn: 'As the defender commits inside, a weighted pass releases the overlapping fullback in stride.',
+            captionAr: 'تمريرة التداخل السريع',
+            captionEn: 'Weighted Overlap Pass',
+            explanationAr: 'التوقيت المتزامن يمنع المدافع من العودة.',
+            explanationEn: 'Timing the release with peak sprint speed eliminates recovery angles.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: firstId, action: 'pass', targetActorId: secondId, summaryEn: 'Release overlapping fullback' },
+              { actorId: secondId, action: 'receive', summaryEn: 'Running first touch down flank' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'تمريرة عرضية وإنهاء داخل الصندوق',
+            titleEn: 'Cutback Service & Finish',
+            narrationAr: 'يلعب الظهير تمريرة قطرية للمهاجم الذي يضرب الكرة مباشرة نحو المرمى.',
+            narrationEn: 'The fullback drives a crisp cutback to the arriving striker for a decisive finish.',
+            captionAr: 'عرضية أرضية وإنهاء',
+            captionEn: 'Cutback & Clinical Finish',
+            explanationAr: 'التمريرة الخلفية تربك تمركز قلب الدفاع.',
+            explanationEn: 'Low cutbacks attack the blind gap between center-back and goal.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: secondId, action: 'pass', targetActorId: thirdId, summaryEn: 'Low cutback into striker' },
+              { actorId: thirdId, action: 'shoot', summaryEn: 'Direct instep finish' },
+            ],
+          },
+        ],
+      };
+
+    case 'pressing-trap-counter':
+      return {
+        conceptId,
+        conceptLabelAr: 'مصيدة الضغط وقطع ممر التمرير',
+        conceptLabelEn: 'Pressing Trap, Interception & Counter',
+        teachingObjectiveAr: 'توجيه حامل الكرة بزاوية ضغط ذكية لقطع التمريرة والانطلاق فوراً في التحول الهجومي.',
+        teachingObjectiveEn: 'Apply angled pressure to force an error, intercept the vertical lane, and spring a fast transition.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'إشارة الضغط وإغلاق الخيار الداخلي',
+            titleEn: 'Angled Press & Lane Screen',
+            narrationAr: 'ينقض الارتكاز بزاوية تغلق العودة للوسط، بينما يترقب قلب الدفاع مسار التمريرة الوحيد.',
+            narrationEn: 'The midfielder sprints on an angled press while the center-back screens the forced passing lane.',
+            captionAr: 'إغلاق زوايا التمرير',
+            captionEn: 'Angled Pressing Cue',
+            explanationAr: 'الضغط الموجّه يجبر المنافس على التمرير في الممر المكشوف.',
+            explanationEn: 'Curved pressing shadows central options to make the next pass predictable.',
+            durationShare: 0.35,
+            keyEvents: [
+              { actorId: firstId, action: 'press', pace: 'sprint', summaryEn: 'CDM closes carrier angle' },
+              { actorId: secondId, action: 'cover', pace: 'jockey', summaryEn: 'CB tracks passing lane' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'transition',
+            titleAr: 'قراءة التمريرة وقطع الكرة',
+            titleEn: 'Lane Jump & Interception',
+            narrationAr: 'تخرج التمريرة المتوقعة تحت الضغط، فيقفز المدافع لقطع الكرة والتحكم بها فوراً.',
+            narrationEn: 'Under pressure the opponent forces the pass, and the center-back steps in to intercept cleanly.',
+            captionAr: 'استخلاص في الممر المغلق',
+            captionEn: 'Clean Interception',
+            explanationAr: 'استباق مسار الكرة يختصر زمن استعادة الاستحواذ.',
+            explanationEn: 'Anticipating the trigger pass converts defense into immediate attack.',
+            durationShare: 0.32,
+            keyEvents: [
+              { actorId: secondId, action: 'intercept', pace: 'sprint', summaryEn: 'CB intercepts vertical pass' },
+              { actorId: thirdId, action: 'move', pace: 'sprint', summaryEn: 'Striker breaks forward' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'تحول عمودي وإنهاء سريع',
+            titleEn: 'Vertical Outlet & Counter Strike',
+            narrationAr: 'تمريرة عمودية سريعة نحو المهاجم المنطلق الذي يخترق ويسدد قبل عودة الدفاع.',
+            narrationEn: 'An immediate forward pass launches the striker behind the open back line for a clinical shot.',
+            captionAr: 'تحول هجومي خاطف',
+            captionEn: 'Fast Break Finish',
+            explanationAr: 'التمريرة الأولى بعد الاستخلاص تضرب المساحة خلف الأظهرة.',
+            explanationEn: 'Playing forward within two touches exploits defensive disorganization.',
+            durationShare: 0.33,
+            keyEvents: [
+              { actorId: secondId, action: 'pass', targetActorId: thirdId, summaryEn: 'Fast counter pass to striker' },
+              { actorId: thirdId, action: 'dribble', pace: 'sprint', summaryEn: 'Drive into box' },
+              { actorId: thirdId, action: 'shoot', summaryEn: 'Counter shot' },
+            ],
+          },
+        ],
+      };
+
+    case 'high-line-recovery':
+      return {
+        conceptId,
+        conceptLabelAr: 'تنظيم الخط الدفاعي والارتداد الجماعي',
+        conceptLabelEn: '4-Man Defensive Line Alignment & Recovery',
+        teachingObjectiveAr: 'الحفاظ على المسافات العرضية والعمق أثناء التقدم والترحيل والتراجع الدفاعي الموحد.',
+        teachingObjectiveEn: 'Maintain compact horizontal distances through coordinated step-up, lateral shift, backpedal, and sprint recovery.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'تقدم الخط بمسافات متساوية',
+            titleEn: 'Synchronized High-Line Step-Up',
+            narrationAr: 'يتحرك رباعي الدفاع ككتلة واحدة للأمام مع مراقبة الكرة وتثبيت التوازن.',
+            narrationEn: 'All four defenders advance in unison, preserving equal horizontal spacing.',
+            captionAr: 'تقدم جماعي متوازن',
+            captionEn: 'Compact High-Line Step',
+            explanationAr: 'تقليص المسافة بين الخطوط يمنع اللعب في الجيوب.',
+            explanationEn: 'A flat compact line compresses midfield space.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: firstId, action: 'move', pace: 'jog', summaryEn: 'Right side steps up' },
+              { actorId: secondId, action: 'move', pace: 'jog', summaryEn: 'Center line steps up' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'ترحيل جانبي ثم تراجع خلفي',
+            titleEn: 'Lateral Jockey & Backpedal Drop',
+            narrationAr: 'يرحل الخط معاً نحو جهة الكرة، ثم يرتد للخلف بوضعية جانبية لمراقبة المساحة.',
+            narrationEn: 'The back line shifts across ball-side and backpedals together while keeping eyes forward.',
+            captionAr: 'ترحيل ومراقبة العمق',
+            captionEn: 'Shift & Controlled Drop',
+            explanationAr: 'التحرك الجانبي يحمي نصف المساحة دون فتح الثغرات.',
+            explanationEn: 'Jockey movement maintains body angle and passing-lane vision.',
+            durationShare: 0.33,
+            keyEvents: [
+              { actorId: secondId, action: 'cover', pace: 'jockey', summaryEn: 'Compact lateral shuffle' },
+              { actorId: thirdId, action: 'move', pace: 'backward', summaryEn: 'Synchronized backpedal' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'transition',
+            titleAr: 'التفاف سريع وارتداد لمنطقة الجزاء',
+            titleEn: '180° Drop Turn & Sprint Recovery',
+            narrationAr: 'عند انكشاف الضغط، يلتف المدافعون بتوقيت موحد للركض السريع وحماية العمق.',
+            narrationEn: 'On the long-ball trigger, defenders pivot cleanly and sprint back to protect the penalty box.',
+            captionAr: 'التفاف وارتداد سريع',
+            captionEn: 'Synchronized Sprint Recovery',
+            explanationAr: 'سرعة رد الفعل المشتركة تحمي المرمى من الكرات الطولية.',
+            explanationEn: 'Coordinated turn-and-sprint closes depth behind the line.',
+            durationShare: 0.33,
+            keyEvents: [
+              { actorId: firstId, action: 'recover', pace: 'sprint', summaryEn: 'Fullback recovery sprint' },
+              { actorId: secondId, action: 'recover', pace: 'sprint', summaryEn: 'Center-backs sprint back' },
+            ],
+          },
+        ],
+      };
+
+    case 'one-two-wall-pass':
+      return {
+        conceptId,
+        conceptLabelAr: 'ثنائية الجدار (1-2) لتجاوز الرقابة',
+        conceptLabelEn: 'One-Two Wall Pass Combination',
+        teachingObjectiveAr: 'استخدام التمريرة المزدوجة السريعة لتجاوز المدافع الضاغط عبر التحرك بعد التمرير.',
+        teachingObjectiveEn: 'Use a quick give-and-go pass-and-move sequence to eliminate a pressing defender.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'التقدم وجذب لاعب الارتكاز',
+            titleEn: 'Drive & Draw Pressing Marker',
+            narrationAr: 'يتقدم لاعب الوسط بالكرة ليجبر الارتكاز الخصم على الخروج من مكانه.',
+            narrationEn: 'The midfielder drives forward with the ball to commit the screening defender.',
+            captionAr: 'جذب الضاغط للأمام',
+            captionEn: 'Commit Pressing Midfielder',
+            explanationAr: 'الجري بالكرة يفتح زاوية التمرير خلف المدافع.',
+            explanationEn: 'Attacking the defender fixes their feet before release.',
+            durationShare: 0.3,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'jog', summaryEn: 'Midfielder dribbles at marker' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'تمرير ثم انطلاق خلف الظهر',
+            titleEn: 'Give & Go Behind Marker',
+            narrationAr: 'يمرر للمهاجم ويندفع فوراً في المساحة المفتوحة لاستلام الرد بلمسة واحدة.',
+            narrationEn: 'Plays crisp into the striker and immediately sprints past the marker to receive the return wall pass.',
+            captionAr: 'خذ وهات خلف الدفاع',
+            captionEn: 'Sharp Give-and-Go Return',
+            explanationAr: 'السرعة في الجري بعد التمرير تحسم الثنائية.',
+            explanationEn: 'Immediate post-pass acceleration leaves the defender behind.',
+            durationShare: 0.38,
+            keyEvents: [
+              { actorId: firstId, action: 'pass', targetActorId: secondId, summaryEn: 'Entry pass into striker wall' },
+              { actorId: firstId, action: 'move', pace: 'sprint', summaryEn: 'Give-and-go sprint past marker' },
+              { actorId: secondId, action: 'pass', targetActorId: firstId, summaryEn: 'First-time wall return pass' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'الاستلام المتحرك والتسديد',
+            titleEn: 'Stride Reception & Shot',
+            narrationAr: 'يمهد الكرة أمامه في الجري ويطلق تسديدة قوية نحو المرمى.',
+            narrationEn: 'Cushions the return pass into stride and finishes cleanly at goal.',
+            captionAr: 'استلام وتسديدة مباشرة',
+            captionEn: 'Control & Finish',
+            explanationAr: 'اللمسة الأمامية تحافظ على سرعة الاختراق.',
+            explanationEn: 'Directional first touch carries speed directly into the strike.',
+            durationShare: 0.32,
+            keyEvents: [
+              { actorId: firstId, action: 'receive', summaryEn: 'Receive return pass in stride' },
+              { actorId: firstId, action: 'shoot', summaryEn: 'Finish at goal' },
+            ],
+          },
+        ],
+      };
+
+    case 'central-switch-and-shoot':
+      return {
+        conceptId,
+        conceptLabelAr: 'تبديل اللعب القطري وعزل الجناح الحر',
+        conceptLabelEn: 'Diagonal Switch of Play & Isolated Finish',
+        teachingObjectiveAr: 'نقل الكرة من العمق المضغوط نحو الجناح المعزول لخلق موقف واحد ضد واحد والتسديد.',
+        teachingObjectiveEn: 'Switch play diagonally out of central congestion to isolate the wide attacker for a dribble cut-in and strike.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'سحب التكتل في المحور الأوسط',
+            titleEn: 'Build Central Gravity',
+            narrationAr: 'يحتفظ صانع اللعب بالكرة في الوسط لجذب الدفاع نحو منطقة واحدة.',
+            narrationEn: 'The playmaker controls centrally to pull defenders ball-side and open the weak flank.',
+            captionAr: 'سحب التكتل للوسط',
+            captionEn: 'Draw Midfield Compact',
+            explanationAr: 'تجميع الخصوم في جهة يفرغ الجهة المقابلة.',
+            explanationEn: 'Drawing pressure inside isolates the opposite wing.',
+            durationShare: 0.28,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'walk', summaryEn: 'Playmaker probes central pocket' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'تحويل قطري للجناح الحر',
+            titleEn: 'Diagonal Switch & First Touch',
+            narrationAr: 'تمريرة قطرية طويلة تفتح اللعب للجناح الذي يروض الكرة في المساحة.',
+            narrationEn: 'A driven diagonal pass switches play to the unmarked winger for a progressive first touch.',
+            captionAr: 'تحويل قطري نحو المساحة',
+            captionEn: 'Diagonal Switch To Wing',
+            explanationAr: 'الاستلام الموجه يكسب أمتاراً قبل وصول الظهير.',
+            explanationEn: 'An open first touch attacks space before defenders recover.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: firstId, action: 'pass', targetActorId: secondId, summaryEn: 'Diagonal switch to wide flank' },
+              { actorId: secondId, action: 'receive', summaryEn: 'Winger cushions diagonal switch' },
+              { actorId: thirdId, action: 'move', pace: 'jog', summaryEn: 'Striker pins central defense' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'اختراق قطري وتسديدة حاسمة',
+            titleEn: 'Cut Inside & Instep Strike',
+            narrationAr: 'يتوغل الجناح للعمق مراوغاً قبل أن يرسل تسديدة قوية نحو الزاوية البعيدة.',
+            narrationEn: 'The winger cuts inside past the recovering fullback and unleashes an instep strike.',
+            captionAr: 'اختراق للعمق وتسديد',
+            captionEn: 'Cut-Inside Dribble & Shot',
+            explanationAr: 'تغيير الاتجاه بالمراوغة يفتح زاوية التسديد المباشرة.',
+            explanationEn: 'Breaking inside clears the shooting lane around the recovering marker.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: secondId, action: 'dribble', pace: 'sprint', summaryEn: 'Winger cuts inside on dribble' },
+              { actorId: secondId, action: 'shoot', summaryEn: 'Curled strike on goal' },
+            ],
+          },
+        ],
+      };
+
+    case 'press-escape-231':
+      return {
+        conceptId,
+        conceptLabelAr: 'كسر الضغط في خطة 2-3-1 للسباعيات',
+        conceptLabelEn: '7v7 2-3-1 Press Escape & Switch of Play',
+        teachingObjectiveAr: 'استدراج الضغط على أحد الطرفين في تنظيم اثنين ثلاثة واحد، ثم الخروج عبر الارتكاز وتغيير اتجاه اللعب نحو الجهة الفارغة.',
+        teachingObjectiveEn: 'Bait the press ball-side in a 2-3-1 7-a-side shape, bounce through the central pivot, and switch play to the weak flank.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'بناء الثنائي الخلفي واستدراج الضغط',
+            titleEn: 'Bait Press on Left Build-Up',
+            narrationAr: 'في تنظيم اثنين ثلاثة واحد للسباعيات، يتقدم المدافع الأيسر بالكرة قليلاً لسحب الضغط وتمريرها نحو الجناح على الخط.',
+            narrationEn: 'In a 2-3-1 shape, the left center-back invites pressure forward before releasing a crisp pass to the touchline midfielder.',
+            captionAr: 'استدراج الضغط على الطرف',
+            captionEn: 'Bait Press Ball-Side',
+            explanationAr: 'فتح زوايا التمرير بين المدافع والطرف يجذب المنافس ويفرغ العمق.',
+            explanationEn: 'Holding the ball briefly pulls the first presser out of central balance.',
+            durationShare: 0.25,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'walk', summaryEn: 'LCB baits press forward' },
+              { actorId: firstId, action: 'pass', targetActorId: roles[3]?.id ?? secondId, summaryEn: 'Short release wide left' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'التمرير للارتكاز والتحرك بدون كرة',
+            titleEn: 'Pivot Relief & Off-Ball Rotation',
+            narrationAr: 'يمرر لاعب الطرف للارتكاز الذي يفتح زاوية تمرير نظيفة، بينما يسحب المهاجم الرقابة بتحرك بدون كرة في العمق.',
+            narrationEn: 'The wide player finds the central pivot opening between lines while the striker darts away off the ball to drag cover.',
+            captionAr: 'الارتكاز مفتاح الخروج',
+            captionEn: 'Pivot Relief & Off-Ball Run',
+            explanationAr: 'الارتكاز يستقبل بزاوية مفتوحة لربط بين الطرفين وكسر التكتل.',
+            explanationEn: 'Off-ball striker movement pins markers so the pivot receives cleanly.',
+            durationShare: 0.25,
+            keyEvents: [
+              { actorId: roles[3]?.id ?? secondId, action: 'pass', targetActorId: thirdId, summaryEn: 'Release inside to central pivot' },
+              { actorId: thirdId, action: 'receive', summaryEn: 'Pivot cushions under pressure' },
+              { actorId: roles[5]?.id ?? secondId, action: 'move', pace: 'jog', summaryEn: 'Striker clears central lane' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'transition',
+            titleAr: 'تغيير اتجاه اللعب وكسر الضغط',
+            titleEn: 'Bounce Back & Switch Direction',
+            narrationAr: 'يعيد الارتكاز الكرة للمدافع العكسي الذي يغير اتجاه اللعب فوراً بتمريرة قطرية طويلة إلى الجناح الآخر الحر.',
+            narrationEn: 'The pivot bounces back to the weak-side defender, who switches play diagonally across the pitch into open space.',
+            captionAr: 'تغيير اتجاه اللعب',
+            captionEn: 'Switch Play Weak Side',
+            explanationAr: 'تغيير الوجهة يعاقب ترحيل المنافس ويكشف نصف الملعب الفارغ.',
+            explanationEn: 'Switching direction bypasses the entire ball-side pressing block.',
+            durationShare: 0.26,
+            keyEvents: [
+              { actorId: thirdId, action: 'pass', targetActorId: secondId, summaryEn: 'Back-foot bounce to weak-side CB' },
+              { actorId: secondId, action: 'pass', targetActorId: roles[4]?.id ?? secondId, summaryEn: 'Diagonal switch to right outlet' },
+            ],
+          },
+          {
+            beatOrder: 4,
+            phaseKey: 'finish',
+            titleAr: 'الاستلام الموجه والانطلاق للمرمى',
+            titleEn: 'Open First Touch & Finish',
+            narrationAr: 'يستلم الجناح العكسي بلمسة موجهة في المساحة، ثم يمرر للمهاجم المنطلق ليسدد مباشرة نحو المرمى.',
+            narrationEn: 'The weak-side outlet controls into space and slips the bursting striker through for a decisive finish.',
+            captionAr: 'اختراق وإنهاء الهجمة',
+            captionEn: 'Receive, Drive & Finish',
+            explanationAr: 'التحرك بدون كرة في التوقيت الصحيح يحول الخروج من الضغط لفرصة هدف.',
+            explanationEn: 'Timed weak-side acceleration turns press escape directly into a clear shot.',
+            durationShare: 0.24,
+            keyEvents: [
+              { actorId: roles[4]?.id ?? secondId, action: 'receive', summaryEn: 'Open-body control on weak flank' },
+              { actorId: roles[4]?.id ?? secondId, action: 'pass', targetActorId: roles[5]?.id ?? secondId, summaryEn: 'Final feed into striker stride' },
+              { actorId: roles[5]?.id ?? secondId, action: 'shoot', summaryEn: 'Instep strike on goal' },
+            ],
+          },
+        ],
+      };
+
+    case 'winger-cut-inside-finish':
+    default:
+      return {
+        conceptId: 'winger-cut-inside-finish',
+        conceptLabelAr: 'اختراق الجناح لنصف المساحة وتمريرة الإنهاء',
+        conceptLabelEn: 'Half-Space Winger Cut-Inside & Striker Finish',
+        teachingObjectiveAr: scriptSnippet
+          ? `تنفيذ التوجيه التكتيكي: ${scriptSnippet}`
+          : 'اختراق الجناح من الخط للعمق ثم تمرير متزامن للمهاجم لتسديد مباشرة.',
+        teachingObjectiveEn: scriptSnippet
+          ? `Execute tactical focus: ${scriptSnippet}`
+          : 'Winger drives inside into the half-space and supplies a timed pass for the striker to control and shoot.',
+        beats: [
+          {
+            beatOrder: 1,
+            phaseKey: 'setup',
+            titleAr: 'اختراق الجناح من الطرف إلى العمق',
+            titleEn: 'Winger Drives Diagonally Inside',
+            narrationAr: 'ينطلق الجناح بالكرة من الخط الجانبي قاطعاً للعمق لفتح زاوية التمرير.',
+            narrationEn: 'The winger carries from the touchline diagonally into the half-space while the striker times the pocket run.',
+            captionAr: 'اختراق قطري بالمراوغة',
+            captionEn: 'Diagonal Inside Carry',
+            explanationAr: 'لمسات الجري المتقطعة تحفظ الكرة أمام القدم وتهيئ للتمرير.',
+            explanationEn: 'Stride-synced touches keep the ball ahead without slowing the dribble.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: firstId, action: 'dribble', pace: 'jog', summaryEn: 'Winger dribbles diagonally inside' },
+              { actorId: secondId, action: 'move', pace: 'sprint', summaryEn: 'Striker attacks diagonal channel' },
+            ],
+          },
+          {
+            beatOrder: 2,
+            phaseKey: 'progression',
+            titleAr: 'تمريرة متزامنة ولمسة أولى موجهة',
+            titleEn: 'Timed Pass & Cushioned First Touch',
+            narrationAr: 'تمريرة متقنة في مسار المهاجم الذي يمتص سرعتها بلمسة أولى ناعمة للأمام.',
+            narrationEn: 'A synchronized pass leads the striker, who absorbs the pace cleanly with a directional first touch.',
+            captionAr: 'لمسة أولى في المسار',
+            captionEn: 'Timed Pass & First Touch',
+            explanationAr: 'امتصاص الكرة يفتح الجسم مباشرة نحو المرمى.',
+            explanationEn: 'A cushioned first touch sets up the next stride toward goal.',
+            durationShare: 0.32,
+            keyEvents: [
+              { actorId: firstId, action: 'pass', targetActorId: secondId, summaryEn: 'Diagonal pass into stride' },
+              { actorId: secondId, action: 'receive', summaryEn: 'Cushioned first-touch trap' },
+            ],
+          },
+          {
+            beatOrder: 3,
+            phaseKey: 'finish',
+            titleAr: 'التقدم خطوة وإطلاق التسديدة',
+            titleEn: 'Drive & Synchronized Strike',
+            narrationAr: 'يتقدم المهاجم خطوة متزنة بالكرة ويسدد بقدمه اليمنى نحو المرمى.',
+            narrationEn: 'The striker drives one step into the shooting window and strikes cleanly toward goal.',
+            captionAr: 'إنهاء متزامن نحو المرمى',
+            captionEn: 'Approach & Instep Strike',
+            explanationAr: 'تثبيت القدم اليسرى يمنح توازناً كاملاً لحظة الركل.',
+            explanationEn: 'Left plant-foot stabilization frames the right-foot strike cleanly.',
+            durationShare: 0.32,
+            keyEvents: [
+              { actorId: secondId, action: 'dribble', pace: 'jog', summaryEn: 'Advance into shooting pocket' },
+              { actorId: secondId, action: 'shoot', summaryEn: 'Synchronized instep strike' },
+            ],
+          },
+        ],
+      };
+  }
+}
+
+/**
+ * Validates and clamps any FootballProductionPlan (whether from local deterministic parser or Gemini server analysis)
+ * so every beat, formation, role, and action obeys supported engine/mocap constraints.
+ */
+export function validateFootballProductionPlan(
+  plan: FootballProductionPlan
+): FootballProductionPlan {
+  const safeDuration = Math.max(6, Math.min(40, Number(plan.targetDurationSec) || 10));
+  const safeRoles = plan.roles.slice(0, 8);
+  const validIds = new Set(safeRoles.map((r) => r.id));
+
+  let shareSum = 0;
+  const normalizedBeats = plan.beats.slice(0, 5).map((beat, idx) => {
+    const share = Math.max(0.12, Number.isFinite(beat.durationShare) ? beat.durationShare : 0.33);
+    shareSum += share;
+    const validEvents = beat.keyEvents
+      .filter((ev) => validIds.has(ev.actorId))
+      .map((ev) => ({
+        ...ev,
+        targetActorId: ev.targetActorId && validIds.has(ev.targetActorId) ? ev.targetActorId : undefined,
+      }));
+    return {
+      ...beat,
+      beatOrder: idx + 1,
+      durationShare: share,
+      captionAr: beat.captionAr.replace(/[A-Za-z0-9_#-]{3,}/g, '').trim() || beat.titleAr,
+      keyEvents: validEvents,
+    };
+  });
+
+  const safeShareSum = shareSum > 0 ? shareSum : 1;
+  const rescaledBeats = normalizedBeats.map((b) => ({
+    ...b,
+    durationShare: Number((b.durationShare / safeShareSum).toFixed(4)),
+  }));
+
+  const unsupportedSet = new Set<string>(plan.unsupportedRequests);
+  for (const detector of UNSUPPORTED_ACTION_DETECTORS) {
+    if (detector.pattern.test(plan.sourceScript)) {
+      unsupportedSet.add(
+        plan.language === 'ar' ? detector.labelAr : detector.labelEn
+      );
+    }
+  }
+  if (unsupportedSet.size > 0 && plan.uncertainties.length === 0) {
+    plan.uncertainties.push(
+      `Free mocap pack notes (${UNAVAILABLE_FREE_MOCAP_GAPS.length} documented gaps): adapted unsupported skills cleanly.`
+    );
+  }
+
+  return {
+    ...plan,
+    targetDurationSec: safeDuration,
+    roles: safeRoles,
+    beats: rescaledBeats,
+    unsupportedRequests: Array.from(unsupportedSet),
+  };
+}
+
+/**
+ * Deterministic Phase 8 Football Intelligence analyzer.
+ * Parses arbitrary Arabic/English football scripts into validated tactical concepts, roles,
+ * formations, movement beats, and narration/captions without fabricating unsupported clips.
+ */
+export function analyzeFootballScriptDeterministic(params: {
+  script: string;
+  targetDurationSec?: number;
+  language?: DirectorLanguage;
+  aspect?: ProductionViewportAspect;
+}): FootballProductionPlan {
+  const script = params.script.trim();
+  const language: DirectorLanguage =
+    params.language ?? (/[\u0600-\u06FF]/.test(script) ? 'ar' : 'en');
+  const aspect: ProductionViewportAspect = params.aspect ?? '9:16';
+  const targetDurationSec = Math.max(6, Math.min(40, Number(params.targetDurationSec) || 10));
+
+  const formation = detectFormation(script);
+  const { conceptId, confidence, uncertainties } = detectConcept(script);
+  const roles = buildRolesForConcept(conceptId);
+  const snippet = script.slice(0, 96).replace(/\s+/g, ' ').trim();
+  const template = buildTemplateCopy(conceptId, snippet, roles);
+
+  const unsupportedRequests: string[] = [];
+  for (const d of UNSUPPORTED_ACTION_DETECTORS) {
+    if (d.pattern.test(script)) {
+      unsupportedRequests.push(language === 'ar' ? d.labelAr : d.labelEn);
+    }
+  }
+
+  const rawPlan: FootballProductionPlan = {
+    id: `plan_${Date.now().toString(36)}_${conceptId}`,
+    sourceScript: script,
+    language,
+    targetDurationSec,
+    aspect,
+    ...template,
+    homeFormation: formation.home,
+    awayFormation: formation.away,
+    interpretationConfidence: confidence,
+    uncertainties,
+    unsupportedRequests,
+    analysisSource: 'deterministic-parser',
+    roles,
+  };
+
+  return validateFootballProductionPlan(rawPlan);
+}
+
+/**
+ * Server-backed Gemini Football Intelligence refinement with strict football-logic validation.
+ * Calls POST /api/human-motion/analyze-script when online/configured; propagates server status or falls back cleanly.
+ */
+export async function analyzeFootballScriptWithAi(params: {
+  script: string;
+  targetDurationSec?: number;
+  language?: DirectorLanguage;
+  aspect?: ProductionViewportAspect;
+}): Promise<{
+  plan: FootballProductionPlan;
+  usedGemini: boolean;
+  note?: string;
+}> {
+  const baseline = analyzeFootballScriptDeterministic(params);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
+  try {
+    const res = await fetch('/api/human-motion/analyze-script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        script: params.script,
+        durationSec: baseline.targetDurationSec,
+        language: baseline.language,
+        aspect: baseline.aspect,
+        baselineConceptId: baseline.conceptId,
+      }),
+    });
+
+    if (!res.ok) {
+      return {
+        plan: baseline,
+        usedGemini: false,
+        note: `Deterministic Football Intelligence active (AI endpoint HTTP ${res.status}).`,
+      };
+    }
+
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      note?: string;
+      analysis?: {
+        conceptId?: TacticalConceptId;
+        conceptLabelAr?: string;
+        conceptLabelEn?: string;
+        teachingObjectiveAr?: string;
+        teachingObjectiveEn?: string;
+        homeFormation?: string;
+        awayFormation?: string;
+        interpretationConfidence?: FootballProductionPlan['interpretationConfidence'];
+        uncertainties?: string[];
+        beats?: Array<{
+          titleAr?: string;
+          titleEn?: string;
+          narrationAr?: string;
+          narrationEn?: string;
+          captionAr?: string;
+          captionEn?: string;
+          explanationAr?: string;
+          explanationEn?: string;
+        }>;
+      };
+    };
+
+    if (!payload.ok || !payload.analysis) {
+      return {
+        plan: baseline,
+        usedGemini: false,
+        note: payload.note ?? 'Deterministic Football Intelligence active.',
+      };
+    }
+
+    const a = payload.analysis;
+    const validConceptIds: TacticalConceptId[] = [
+      'winger-cut-inside-finish',
+      'third-man-penetration',
+      'fullback-overlap-cross',
+      'pressing-trap-counter',
+      'high-line-recovery',
+      'one-two-wall-pass',
+      'central-switch-and-shoot',
+      'press-escape-231',
+    ];
+    const resolvedConcept =
+      a.conceptId && validConceptIds.includes(a.conceptId)
+        ? a.conceptId
+        : baseline.conceptId;
+
+    const mergedBaseline =
+      resolvedConcept === baseline.conceptId
+        ? baseline
+        : analyzeFootballScriptDeterministic({
+            ...params,
+            script: `${resolvedConcept} ${params.script}`,
+          });
+
+    const enrichedBeats = mergedBaseline.beats.map((b, idx) => {
+      const override = a.beats?.[idx];
+      if (!override) return b;
+      return {
+        ...b,
+        titleAr: override.titleAr?.trim() || b.titleAr,
+        titleEn: override.titleEn?.trim() || b.titleEn,
+        narrationAr: override.narrationAr?.trim() || b.narrationAr,
+        narrationEn: override.narrationEn?.trim() || b.narrationEn,
+        captionAr: override.captionAr?.trim() || b.captionAr,
+        captionEn: override.captionEn?.trim() || b.captionEn,
+        explanationAr: override.explanationAr?.trim() || b.explanationAr,
+        explanationEn: override.explanationEn?.trim() || b.explanationEn,
+      };
+    });
+
+    const mergedPlan = validateFootballProductionPlan({
+      ...mergedBaseline,
+      conceptLabelAr: a.conceptLabelAr?.trim() || mergedBaseline.conceptLabelAr,
+      conceptLabelEn: a.conceptLabelEn?.trim() || mergedBaseline.conceptLabelEn,
+      teachingObjectiveAr: a.teachingObjectiveAr?.trim() || mergedBaseline.teachingObjectiveAr,
+      teachingObjectiveEn: a.teachingObjectiveEn?.trim() || mergedBaseline.teachingObjectiveEn,
+      homeFormation: a.homeFormation?.trim() || mergedBaseline.homeFormation,
+      awayFormation: a.awayFormation?.trim() || mergedBaseline.awayFormation,
+      interpretationConfidence: a.interpretationConfidence ?? mergedBaseline.interpretationConfidence,
+      uncertainties: Array.isArray(a.uncertainties) && a.uncertainties.length > 0
+        ? a.uncertainties
+        : mergedBaseline.uncertainties,
+      analysisSource: 'gemini-server-validated',
+      beats: enrichedBeats,
+    });
+
+    return {
+      plan: mergedPlan,
+      usedGemini: true,
+      note: 'Gemini 4 Hydrogen Football Intelligence + Tactical Validator applied.',
+    };
+  } catch {
+    return {
+      plan: baseline,
+      usedGemini: false,
+      note: 'Deterministic Football Intelligence active (offline/timeout fallback).',
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}

@@ -13,8 +13,16 @@ import {
   sanitizeSeriesBadgeForCanvas,
   stripTemplateBrackets,
 } from './textLayout';
+import {
+  ensureArabicCanvasLabel,
+  naturalizeArabicTacticalText,
+} from '../factory/tacticalTextRules';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+function cleanArOverlay(text: string): string {
+  return /[\u0600-\u06FF]/.test(text) ? naturalizeArabicTacticalText(text) : text;
+}
 
 /**
  * Draws the scene header inside the Instagram safe top header zone (Y: 135px - 370px).
@@ -38,8 +46,8 @@ export function drawSceneHeader(
   ctx.globalAlpha = alpha;
   ctx.translate(0, translateY);
 
-  const safeTitle = deduplicateConsecutiveWords(scene.title);
-  const safeSubtitle = scene.subtitle ? sanitizeCanvasSubtitle(scene.subtitle) : '';
+  const safeTitle = cleanArOverlay(deduplicateConsecutiveWords(scene.title));
+  const safeSubtitle = scene.subtitle ? cleanArOverlay(sanitizeCanvasSubtitle(scene.subtitle)) : '';
 
   if (scene.kind === 'intro_3d') {
     // Hook Opening Title: 136px weight 900 centered (RTL anchored)
@@ -157,7 +165,9 @@ export function drawWrongRightOverlay(
     ctx.fillRect(SAFE_ZONES.pitchLeft, barY - 12, SAFE_ZONES.pitchWidth, 24);
   }
 
-  const badgeText = formatRtlCanvasText(phase === 'rewind' ? 'إعادة اللقطة ⏪' : label);
+  const badgeText = formatRtlCanvasText(
+    phase === 'rewind' ? 'إعادة اللقطة ⏪' : ensureArabicCanvasLabel(label)
+  );
   // Strictly Crisp Crimson #F43F5E for ❌ mistake badges and Emerald #10B981 for ✅ right badges in Maydan Gold
   const badgeColor =
     phase === 'wrong'
@@ -248,7 +258,7 @@ export function drawPauseGuessOverlay(
 
     // Comment-bait question banner
     ctx.font = makeFont(700, 34);
-    const lines = computeWrappedLines(ctx, question, makeFont(700, 34), 600);
+    const lines = computeWrappedLines(ctx, cleanArOverlay(question), makeFont(700, 34), 600);
     const bannerH = Math.max(76, lines.length * 46 + 32);
     const bannerY = cy + ringR + 44;
 
@@ -272,7 +282,7 @@ export function drawPauseGuessOverlay(
     }
   } else if (answerLabel) {
     // Crisp answer reveal banner
-    const cleanAnswer = formatRtlCanvasText(answerLabel);
+    const cleanAnswer = formatRtlCanvasText(cleanArOverlay(answerLabel));
     applyCanvasTextDirection(ctx, cleanAnswer);
     ctx.font = makeFont(700, 32);
     const w = Math.min(620, Math.max(240, ctx.measureText(cleanAnswer).width + 60));
@@ -326,7 +336,7 @@ export function drawVsOverlay(
 
   // Top & Bottom Option tags
   const drawTag = (label: string, y: number, pct: number, isTop: boolean): void => {
-    const clean = formatRtlCanvasText(label);
+    const clean = formatRtlCanvasText(cleanArOverlay(label));
     ctx.fillStyle = isMaydan ? 'rgba(11, 14, 20, 0.88)' : 'rgba(11, 13, 12, 0.9)';
     ctx.strokeStyle = isTop ? theme.accent : theme.opponentStroke;
     ctx.lineWidth = 2.5;
@@ -390,7 +400,7 @@ export function drawChecklistOverlay(
     ctx.save();
     ctx.globalAlpha = p;
 
-    const lines = computeWrappedLines(ctx, item.text, font, 840, item.accentWord);
+    const lines = computeWrappedLines(ctx, cleanArOverlay(item.text), font, 840, item.accentWord);
     // Subtle index marker on the right
     ctx.fillStyle = theme.accent;
     ctx.font = makeFont(900, 26);
@@ -499,9 +509,11 @@ export function drawOutroOverlay(
       ? resolvedBrand.promoCtaText || scene.subtitle || scene.title
       : scene.subtitle || scene.title);
   const ctaText = formatRtlCanvasText(
-    resolvedBrand.showMaydanPlug !== true && rawCta.includes('رتّب فريقك السداسي')
-      ? scene.subtitle || scene.title
-      : rawCta
+    cleanArOverlay(
+      resolvedBrand.showMaydanPlug !== true && rawCta.includes('رتّب فريقك السداسي')
+        ? scene.subtitle || scene.title
+        : rawCta
+    )
   );
 
   const ctaFont = makeFont(900, 44);
@@ -553,7 +565,7 @@ export function drawOutroOverlay(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    stripTemplateBrackets(resolvedBrand.igHandle || (isMaydan ? '@maydan.6v6' : '@tactix.football')),
+    stripTemplateBrackets(resolvedBrand.igHandle || (isMaydan ? '@Maydan.tactics' : '@tactix.football')),
     cx,
     handleY + 31
   );

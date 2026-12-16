@@ -1,0 +1,301 @@
+# MASTER ENGINEERING PROMPT FOR GOOGLE AI STUDIO: MAYDAN HQ — HOLOSIM 3D STANDALONE MODULE
+
+## 1. System Role, Architectural Scope, Target Audience, and Explicit Assumptions
+
+### 1.1. Engineering Role and Core Directive
+Act as a Principal Three.js, WebGL, Biomechanics, and Football Simulation Engineer. Your task is to architect and implement a completely isolated, production-ready 3D tactical football simulation module named **HoloSim 3D** inside the existing **MAYDAN HQ** web application. Every specification, mathematical equation, shader rule, physics constraint, camera behavior, and user interface control defined in this document is mandatory. Do not omit, simplify, or approximate any subsystem.
+
+### 1.2. Target Audience
+1. **International and Arabic-Speaking Football Players (5v5, 6v6, 7v7, 8v8, and 11v11):** Players seeking to sharpen real-time decision-making, pre-reception scanning, and spatial awareness under authentic pitch-level visual pressure rather than studying flat overhead diagrams.
+2. **Football Coaches and Tactical Analysts:** Coaches requiring a portable tablet-compatible 3D visual briefing tool to demonstrate exact match scenarios from a specific player's eye-level perspective before kick-off or during halftime.
+3. **Global Short-Form Tactical Content Audiences (Instagram Reels, TikTok, YouTube Shorts):** Viewers expecting futuristic, high-clarity, cinema-grade visual breakdowns that deliver immediate cognitive understanding and high replay value.
+
+### 1.3. Explicit Assumptions and Alternative Cases
+1. **Assumption 1 — Primary Execution Hardware (Android Tablet):** The module will run, render, and be screen-recorded primarily on an Android tablet with a mid-tier integrated mobile GPU inside a standard mobile browser, without relying on desktop workstations or Unreal Engine 5.
+   * *Alternative Case:* When accessed on a desktop computer with a dedicated GPU, the same modular architecture must automatically scale pixel ratio up to `2.0` and retain full `2048px` shadow maps while keeping identical physics and camera behavior.
+2. **Assumption 2 — Audio Production Workflow:** Native browser rendering prioritizes locked 50–60 FPS visuals for screen capture, while authentic stadium sound design (ball strikes, turf friction, breathing, teammate shouts) is layered externally in CapCut during post-production.
+   * *Alternative Case:* For live sideline coaching briefings directly on the tablet, an optional muted-by-default `Web Audio API` (a native browser audio synthesis interface) toggle must provide lightweight whistle, ball-impact, and countdown pulse cues without loading heavy external audio files.
+3. **Assumption 3 — Pitch Formats:** Default initialization loads a small-sided **6v6 / 7v7** pitch (44m length × 24m width), while parametric scaling must dynamically resize markings, goals, and penalty areas for **5v5**, **6v6**, **7v7**, **8v8**, and **11v11**.
+
+---
+
+## 2. Module 1: Isolated Architecture (`HoloSim 3D` Icon), Memory Lifecycle, & Built-In Bilingual Engine (`EN | عربي`)
+
+### 2.1. Definition
+A strictly decoupled React/TypeScript software module mounted via a new dedicated navigation icon named **HoloSim 3D** inside **MAYDAN HQ**, paired with a live zero-reload bilingual localization engine switching all interface controls, scenario names, and on-pitch HUD badges between English (`LTR`) and Arabic (`RTL`).
+
+*Technical Terms Defined:*
+* **Lazy Mounting:** Deferring the initialization of JavaScript classes, WebGL contexts, and GPU memory buffers until the user explicitly opens the `HoloSim 3D` tab.
+* **WebGL Context (`WebGLRenderingContext`):** The browser's hardware-accelerated graphics pipeline interface; mobile browsers strictly limit simultaneous active contexts, causing crashes if two renderers run concurrently.
+* **RTL / LTR Layout Direction:** Right-to-Left (`dir="rtl"`) text and flexbox alignment for Arabic versus Left-to-Right (`dir="ltr"`) alignment for English.
+
+### 2.2. Objective
+Protect 100% of the existing MAYDAN HQ tactical board from regressions, eliminate tablet memory leaks and browser crashes, and allow instant switching between English (for international Reels and coding accuracy) and Arabic (for local players and Arabic content) without restarting the 3D simulation.
+
+### 2.3. Reason
+Embedding a heavy Three.js physics engine, post-processing bloom pipeline, and custom shaders directly inside the main application shell increases initial load time, creates state collisions, and drains tablet battery even when the user only wants the standard 2D/3D board.
+
+### 2.4. Implementation Steps
+1. Add a standalone navigation icon/tab labeled **HoloSim 3D** in the MAYDAN HQ navigation bar without modifying, deleting, or refactoring any existing tactical board files.
+2. Mount `<HoloSimModule />` conditionally only when active. Never instantiate a second `THREE.WebGLRenderer` while another renderer exists in memory.
+3. Implement a strict unmount cleanup routine inside `useEffect` that cancels `requestAnimationFrame`, traverses the entire Three.js scene to call `.dispose()` on every `BufferGeometry`, `Material`, and `Texture`, and calls `renderer.dispose()` plus `renderer.forceContextLoss()`.
+4. Implement a one-way **Import JSON Formation** button that reads player coordinates exported from the core MAYDAN HQ board and maps them onto HoloSim pitch coordinates without coupling state stores.
+5. Build a centralized `i18n` dictionary object inside HoloSim containing exact English and Arabic translations for every button, dropdown, camera mode, scenario title, countdown prompt, and 3D HUD label (for example: `YOU` ↔ `أنت`, `BLIND SPOT` ↔ `نقطة عمياء`, `PRESS` ↔ `ضغط`, `WHERE DO YOU PASS?` ↔ `أين تمرر؟`, `Auto-Director` ↔ `المخرج الآلي`, `Hide UI` ↔ `وضع التصوير النظيف`).
+6. Place a prominent `[EN | عربي]` toggle button in the floating control bar. Toggling it updates React state immediately, flips `dir="ltr"` / `dir="rtl"` on UI containers, updates 3D sprite/HTML overlays live, and preserves the exact current simulation timestamp and camera coordinates.
+
+### 2.5. Multiple Practical Examples
+* **Example 1 (Seamless Bilingual Recording):** The creator runs Scenario 3 in English (`EN`), records a 25-second international Reel, taps `[EN | عربي]` without leaving the scene, verifies that `YOU` switches to `أنت` and `WHERE DO YOU PASS?` switches to `أين تمرر؟`, and immediately records the Arabic version.
+* **Example 2 (Battery-Safe Switching):** A coach edits a 7v7 lineup on the original MAYDAN HQ board, exports its JSON coordinates, opens `HoloSim 3D` for a 2-minute briefing, and closes the tab; GPU memory drops back to baseline immediately.
+
+### 2.6. Wrong Examples
+* **Wrong Example 1:** Hiding the `HoloSim 3D` canvas with CSS `display: none` when switching tabs while leaving the `requestAnimationFrame` physics loop running silently in the background, causing tablet overheating and battery drain.
+* **Wrong Example 2:** Reloading the entire Three.js scene and resetting player positions to `t = 0` whenever the user clicks the `[EN | عربي]` button.
+
+### 2.7. Exceptions
+* If the user switches language while in **Clean Recording Mode (`Hide UI`)**, only the visible on-pitch 3D HUD badges (`YOU` / `أنت`, countdown prompt) update immediately, while the control bar remains hidden until the user taps the top-corner restore hotspot.
+
+### 2.8. Common Mistakes
+* Forgetting to dispose of `EffectComposer` render targets (`UnrealBloomPass` buffers), which causes progressive memory leaks after opening and closing the tab three or four times.
+* Hardcoding English strings inside Three.js canvas textures without re-rendering those textures when the language state changes.
+
+### 2.9. Verification Method
+Open and close the `HoloSim 3D` icon five consecutive times on a tablet while monitoring browser memory and console output: verify zero console errors, zero `WebGL Context Lost` warnings, intact core MAYDAN HQ functionality, and instant live translation of all UI and 3D badges upon clicking `[EN | عربي]`.
+
+---
+
+## 3. Module 2: Featureless Holographic Visual Identity & Dark Tactical Studio
+
+### 3.1. Definition
+A proprietary 3D visual rendering pipeline portraying athletes as proportional, translucent holographic silhouettes with glowing Fresnel edges and completely smooth, featureless heads operating on a matte dark slate pitch (`#0B132B`) accented by high-contrast tactical neon colors.
+
+*Technical Terms Defined:*
+* **Fresnel Rim Lighting:** A shader effect computing the dot product between the surface normal and camera view vector (`1.0 - max(dot(N, V), 0.0)`), keeping the center translucent while illuminating outer contours brightly.
+* **Selective Bloom (`UnrealBloomPass`):** A post-processing pass that extracts pixels exceeding a luminance threshold and applies a soft Gaussian glow exclusively to emissive elements.
+* **ACES Filmic Tone Mapping (`THREE.ACESFilmicToneMapping`):** A cinematic luminance compression curve preventing bright neon lines from clipping into harsh white blocks on mobile OLED screens.
+
+### 3.2. Objective
+Deliver a signature futuristic look that stops viewers within 0.5 seconds, maintains maximum readability on 6-inch mobile screens, avoids the "Uncanny Valley" of plastic browser humans, and ensures complete ethical and religious comfort by eliminating all facial features.
+
+### 3.3. Reason
+Photorealistic skin, fabric folds, and bright green grass textures inside a mobile browser consume excessive memory, look like dated video games, and expose minor animation artifacts. Translucent holograms on a matte dark pitch run smoothly at 60 FPS and direct 100% of viewer attention to tactical geometry.
+
+### 3.4. Implementation Steps
+1. Construct the pitch plane with matte dark slate color `#0B132B`, `roughness: 0.85`, `metalness: 0.1`, and crisp white pitch markings scaled accurately to the selected format (`5v5` through `11v11`).
+2. Add dark exponential fog (`THREE.FogExp2(0x0B132B, 0.012)`) so distant stadium boundaries dissolve seamlessly into the dark background.
+3. Enforce strict brand color coding:
+   * Pitch: `#0B132B`
+   * Solutions, Blind Spots, Positive Runs, `YOU` Ring: `#34C759`
+   * Opponents, Pressing Traps, Vision Cones, Wrong Clone: `#FF3B30`
+   * Decisive Passes, Shooting Arcs, Gold Highlights: `#FFD60A`
+   * User Team Hologram: Luminous Cyan/White (`#38BDF8` / `#FFFFFF`).
+4. Author a custom `ShaderMaterial` for all player meshes combining translucent core opacity (`0.45`) with sharp Fresnel rim glow (`rimPower = 2.4`, `rimIntensity = 1.8`).
+5. Model every player's head as a smooth, featureless anatomical oval with zero eyes, nose, or mouth. Provide a toggleable minimalist horizontal light visor strip on the front of the head strictly as a directional gaze indicator for high top-down coaching views.
+6. Render crisp jersey numbers on chest and back, a floating `YOU` / `أنت` badge above the focal player, and a 0.4-second fading green `Motion Trail` ribbon emitted behind sprinting players.
+7. Configure renderer with `antialias: true`, `pixelRatio = Math.min(window.devicePixelRatio, 2)`, `ACESFilmicToneMapping`, and an overhead `Spotlight` casting soft ground shadows (`PCFSoftShadowMap`) beneath every player and the ball.
+
+### 3.5. Multiple Practical Examples
+* **Example 1 (Crowded Penalty Box Clarity):** Eight cyan and red holographic players stand within 8 meters of the goal; because core opacity is `0.45` and Fresnel rims are crisp, every player's shoulder angle and jersey number remain immediately readable.
+* **Example 2 (Golden Shot Transition):** At the exact frame of shooting, the striker's ground ring and ball aura shift from `#34C759` to `#FFD60A`, tracing a glowing golden trajectory arc against `#0B132B`.
+
+### 3.6. Wrong Examples
+* **Wrong Example 1:** Setting core opacity to `0.10` with excessive bloom (`strength: 3.0`), turning overlapping players into unreadable neon blobs.
+* **Wrong Example 2:** Placing holograms on a bright daytime green turf texture, which destroys contrast and hides `#34C759` tactical arrows.
+
+### 3.7. Exceptions
+* During **Lite Capture Mode** on lower-end tablets, reduce shadow map size from `2048×2048` to `1024×1024` and cap `pixelRatio` at `1.5` while retaining Fresnel shaders and color contrast intact.
+
+### 3.8. Common Mistakes
+* Omitting ground shadows underneath translucent holograms, making players look detached and floating above the turf.
+* Applying bloom to the entire pitch surface by setting the bloom luminance threshold too low (`threshold < 0.7`).
+
+### 3.9. Verification Method
+Pause a 14-player penalty-box scene on a 6-inch mobile screen at 50% brightness; confirm that both teams, jersey number `10`, ground shadows, and shoulder facing directions are distinguishable within one second without visual fatigue.
+
+---
+
+## 4. Module 3: Biomechanics & Zero-Sliding Physics Engine
+
+### 4.1. Definition
+A procedural skeletal physics engine controlling articulated player hierarchies (pelvis, spine, shoulders, neck, 2-bone legs, 2-bone arms) governed by mass, acceleration, inertia, and ground-contact kinematics to completely eliminate robotic limbs and "running on a cloud" foot sliding.
+
+*Technical Terms Defined:*
+* **2-Bone Inverse Kinematics (`2-Bone IK`):** An analytical trigonometric solver (using the Law of Cosines) that takes a target foot coordinate on the ground and computes exact hip and knee flexion angles so the foot lands precisely on that coordinate.
+* **Stride-to-Velocity Synchronization:** Coupling leg animation phase strictly to true horizontal displacement per frame so the planted foot moves backward relative to the pelvis at the exact speed the body moves forward.
+* **Centrifugal Banking:** Tilting the torso laterally toward the inside of a turn proportional to lateral acceleration $a_c = \frac{v^2}{r}$, where $v$ is linear speed and $r$ is turning radius.
+
+### 4.2. Objective
+Produce fluid, athletic sprinting, hard braking, banked turning, and realistic striking purely in browser JavaScript/TypeScript with zero foot sliding and smooth 60 FPS tablet performance.
+
+### 4.3. Reason
+Standard browser animations look broken because they swing straight unbent legs with fixed `Math.sin` loops decoupled from ground speed, keep spines rigidly vertical at 90 degrees, and teleport players between velocities without inertia.
+
+### 4.4. Implementation Steps
+1. **Articulated Athletic Skeleton:** Build a hierarchical Three.js rig with athletic V-taper proportions (`1.35:1` shoulder-to-waist ratio), hinged knees constrained strictly to posterior flexion (`0°` to `135°`), and hinged elbows constrained strictly to anterior flexion (`0°` to `140°`).
+2. **Default Athletic Stance (`v = 0`):** Maintain `12°–15°` knee flexion, `8°` forward torso lean, shoulder-width foot placement, and subtle rhythmic chest breathing whenever stationary.
+3. **Stride-to-Velocity Lock & Pelvis Drop:**
+   * Compute frame displacement $\Delta d = \|\vec{p}_t - \vec{p}_{t-1}\|$.
+   * Advance `stridePhase += Δd / dynamicStrideLength`.
+   * Solve `2-Bone IK` for both legs each frame while lowering pelvis height (`Pelvis Drop`) proportionally to knee bend so stance feet lock firmly onto `y = 0` with zero slip.
+4. **Inertia, Acceleration Lean, & Turn Banking:**
+   * Enforce mass-based acceleration, braking deceleration, and capped angular turning velocity.
+   * Tilt torso forward smoothly up to `24°` during positive acceleration.
+   * Drop pelvis `12 cm` and lean torso backward `10°` during hard braking.
+   * Bank torso laterally into turns proportional to angular velocity and speed.
+5. **Spine Counter-Rotation & Automated Scanning:** Apply `±12°` opposing pelvis-to-shoulder twist during sprints, opposite arm-to-leg swing with `85°–105°` elbow bend, and smooth neck rotation tracking the ball or pass target.
+6. **3-Phase Strike Mechanics (Pass & Shot):**
+   * *Phase 1 (Wind-up):* Plant support foot beside ball, cock kicking leg backward with knee flexion, extend opposite arm laterally for balance.
+   * *Phase 2 (Impact):* Snap hips forward, whip lower leg into the ball, and trigger ball velocity release on the EXACT contact frame.
+   * *Phase 3 (Follow-through):* Carry kicking leg forward and upward to dissipate momentum before recovering stance.
+
+### 4.5. Multiple Practical Examples
+* **Example 1 (Sprint Acceleration):** A striker accelerates from `0` to `7.5 m/s`; torso leans `20°` forward, stride length widens dynamically, arms pump opposite to legs, and every planted foot remains locked to its turf coordinate.
+* **Example 2 (Hard Cutback Brake):** Sprinting at full speed along the touchline, the winger drops his hips, plants his lead braking foot ahead of his center of mass, banks inward through a tight arc, and re-accelerates inward.
+
+### 4.6. Wrong Examples
+* **Wrong Example 1:** Moving players with constant-speed linear interpolation (`lerp`) paired with a fixed-frequency leg oscillation, causing visible ice-skating drift.
+* **Wrong Example 2:** Releasing the ball `0.15s` before or after the kicking foot touches the ball mesh.
+
+### 4.7. Exceptions
+* **Distance Level of Detail (LOD):** When camera altitude exceeds `35m` (wide `11v11` overviews), simplify fine elbow IK calculations while keeping stride-synced legs and torso banking active to preserve tablet frame rates.
+
+### 4.8. Common Mistakes
+* Flexing knees without lowering pelvis height, causing feet to hover above the pitch or sink below `y = 0`.
+* Allowing instantaneous `180°` yaw snaps instead of smooth angular velocity interpolation.
+
+### 4.9. Verification Method
+Set playback speed to `0.25x` Slow-Mo with a ground-level side tracking camera during sprint, braking, and shooting; confirm zero foot drift during ground contact, natural knee bend paired with pelvis drop, and zero-frame latency between foot impact and ball launch.
+
+---
+
+## 5. Module 4: Realistic Match Mechanics (Dribbling, Leading Passes, Magnus Shooting, & Dual-Outcome Goalkeeper Logic)
+
+### 5.1. Definition
+The physics-driven match interaction layer governing touch-push dribbling past multiple defenders, predictive leading passes into running lanes, 3D aerodynamic ballistics, woodwork rebounds, and reaction-delayed goalkeeper intercept outcomes.
+
+*Technical Terms Defined:*
+* **Bézier Curves:** Parametric spline equations generating smooth, continuous S-shaped trajectories from control points.
+* **Magnus Effect:** Lateral aerodynamic force curving a spinning ball in flight, computed perpendicular to both velocity and angular spin vectors.
+* **Human Reaction Delay:** Physiological latency between stimulus perception and muscular response—modeled strictly at `0.20s` for goalkeepers and `0.35s` for outfield defenders reacting to feints.
+
+### 5.2. Objective
+Simulate fluid, realistic multi-action sequences—beating one defender, playing a weighted pass, weaving past two more, curling a shot, and forcing a realistic goalkeeper parry or rippling goal—driven by authentic physical laws.
+
+### 5.3. Reason
+Magnetically gluing the ball to a foot destroys realism, passing to a teammate's static coordinate breaks attacking momentum, stationary cone-like defenders ruin tactical credibility, and robotic goalkeepers eliminate dramatic contrast between poor and clinical shots.
+
+### 5.4. Implementation Steps
+1. **Touch-Push Dribbling & Rolling Physics:**
+   * Decouple the ball physically from player meshes. Apply realistic turf rolling friction (`Grass Drag`) and rotate the ball mesh proportionally to distance rolled (`angle = distance / radius`).
+   * Sync lead-foot strides to apply calibrated forward impulses (`0.4m` tight control, `1.2m` sprint knock-ahead).
+2. **Bézier S-Curves & Defender Momentum Traps:**
+   * Route multi-defender dribbles along continuous S-shaped Bézier curves.
+   * Trigger a `0.25s` shoulder/hip body feint before accelerating along the exit curve.
+   * Drive defenders with a `0.35s` reaction delay plus mass/inertia so defenders genuinely overcommit 1–2 steps into the false direction (`Momentum Lock`).
+3. **Leading Pass Physics:** Compute intercept coordinates dynamically using $P_{\text{target}} = P_{\text{teammate}} + \vec{v}_{\text{teammate}} \cdot t_{\text{flight}}$ (accounting for turf deceleration) so runners receive in full stride.
+4. **3D Shooting Ballistics, Magnus Spin, & Woodwork:**
+   * Integrate gravity ($g = -9.81 \, \text{m/s}^2$), air drag, and Magnus curve force every frame.
+   * If shot coordinates intersect goalpost/crossbar frame thickness (`±6 cm` inside edges), trigger rigid elastic rebound physics with brief frame vibration.
+5. **Dual-Outcome Goalkeeper Intercept Logic:**
+   * At shot release, solve exact goal-line plane intersection $(y_{\text{goal}}, z_{\text{goal}})$ and ball arrival time $T_{\text{ball}}$.
+   * Compute goalkeeper reach time $T_{\text{gk}} = 0.20\text{s} + \frac{d_{\text{dive}}}{v_{\text{dive}}}$.
+   * **Saveable / Poor Shot ($T_{\text{gk}} \le T_{\text{ball}}$):** Goalkeeper launches a full-stretch horizontal/diagonal dive; hand contact applies an outward deflection impulse (parrying wide or for a corner) followed by a grounded landing slide.
+   * **Clinical Shot ($T_{\text{gk}} > T_{\text{ball}}$):** Goalkeeper dives at full extension missing by centimeters; ball impact triggers a **Procedural Net Ripple** deforming net mesh vertices locally around the hit coordinate with elastic rebound and heavy kinetic damping (zero pass-through).
+
+### 5.5. Multiple Practical Examples
+* **Example 1 (1v2 Dribble & Top-Corner Curl):** Number 10 plays a leading pass to a winger, receives the cutback, drops his shoulder to trap Defender 1 in inertia, glides past Defender 2 on an S-curve, and curls a `26 m/s` Magnus shot into the top corner (`T_ball = 0.42s` vs `T_gk = 0.58s`)—the keeper dives short and the net ripples vividly.
+* **Example 2 (Save vs. Goal Contrast):** Attempt 1 fires a rushed `16 m/s` central shot (`T_ball = 0.65s` vs `T_gk = 0.45s`), parried cleanly wide by the diving keeper. Attempt 2 takes one setup touch and drives a low corner finish beating the dive.
+
+### 5.6. Wrong Examples
+* **Wrong Example 1:** Copying `foot.position` directly into `ball.position`, causing the ball to bob vertically off the pitch.
+* **Wrong Example 2:** Giving goalkeepers `0.0s` reaction time so they dive before the striker's foot strikes the ball.
+
+### 5.7. Exceptions
+* **Close-Range Shots (`< 4m`):** Automatically replace full horizontal dives with a rapid **Split / K-Block** animation where the goalkeeper drops one knee and spreads arms and leg to smother the near angle.
+
+### 5.8. Common Mistakes
+* Sliding the ball across turf without visual spin rotation.
+* Failing to apply kinetic damping on net collision, letting high-velocity shots clip out the back of the goal.
+
+### 5.9. Verification Method
+Run Scenario 2 (Shot Quality Duel) and verify both outcomes sequentially: diving outward deflection on the central shot, and narrow fingertip miss plus localized net ripple with zero mesh clipping on the corner shot.
+
+---
+
+## 6. Module 5: Neuro-Tactical System, Cinematic Camera Director, Preset Scenarios, & Shareable Coach Code
+
+### 6.1. Definition
+An automated `Cubic Ease-In-Out` cinematic camera and cognitive visualization system bridging eye-level pitch immersion (`FPV`), Bullet-Time `X-Ray` transitions, simultaneous `Multiverse Ghost Split` comparisons, interactive Reels decision hooks, and shareable coaching scenario codes.
+
+*Technical Terms Defined:*
+* **First-Person View (`FPV`):** Anchoring the virtual camera at human eye height (`1.75m`) to replicate realistic visual occlusion and close-range pressure.
+* **Bullet-Time Freeze:** Setting simulation `timeScale = 0.0` while allowing the camera to crane smoothly in 3D space around frozen players.
+* **Multiverse Ghost Split:** Spawning two synchronized translucent holographic clones of the focal player from the decision freeze frame to demonstrate wrong versus optimal outcomes simultaneously.
+
+### 6.2. Objective
+Make viewers feel physically inside the match under real pressure, deliver instant visual clarity that drives elite watch time and replays, and give coaches a shareable interactive 3D briefing tool.
+
+### 6.3. Reason
+Standard overhead tactical videos train players to see football like spectators rather than athletes under a 1.5-second clock. Combining FPV stress, Bullet-Time X-Ray clarity, and simultaneous counterfactual outcomes bridges perception and execution.
+
+### 6.4. Implementation Steps
+1. **5-Mode Camera Director + Free Coaching Orbit:** Support smooth `Cubic Ease-In-Out` transitions across `[Auto-Director]`, `[FPV]`, `[X-Ray Top-Down 85°]`, `[Broadcast Side 35°]`, and `[Close-Up YOU]`, plus 360° touch orbit and tap-any-player-to-enter-FPV.
+2. **FPV Pitch Immersion (`1.75m`):**
+   * Add subtle stride-linked `Micro Head Bob` strictly capped at `2.5 cm`.
+   * Expand `FOV` dynamically from `65°` to `75°` during sprints.
+   * Trigger a crisp `0.4s` pre-reception **Shoulder Check (`Scanning`)** rotating `55°` before ball arrival.
+   * Activate a subtle peripheral red vignette (`Tunnel Vision`) when a pressing defender closes within `2.5m`.
+   * Apply `Near-Clip Fade` lowering opacity of any defender closer than `30 cm` to the lens.
+3. **Half-Turn Reveal & Bullet-Time FPV-to-X-Ray:**
+   * Sync a smooth `110°–140°` FPV pivot with first-touch reception to sweep open space and the goal into view.
+   * At the decision beat, freeze simulation (`timeScale = 0.0`) and crane smoothly over `1.1s` up to `Top-Down 85°` while preserving consistent goal orientation (never flip attacking direction mid-move).
+   * Stage hidden telemetry cleanly (maximum 1–2 active layers per beat): translucent red **Defender Vision Cones (`#FF3B30`)**, green **Blind-Spot Pockets (`#34C759`)**, and live **Defender Momentum Vectors**.
+4. **Multiverse Ghost Split & Decision Countdown:**
+   * Resume at `0.65x` speed spawning a **Red Clone (`#FF3B30`)** executing the common mistake (intercepted) alongside a **Green/Gold Clone (`#34C759` / `#FFD60A`)** exploiting the blind spot and scoring.
+   * Provide a toggleable `1.5s–2.0s` circular decision countdown HUD inside FPV (*"Where do you pass?"* / *"أين تمرر؟"*).
+5. **4 Playable Preset Scenarios:**
+   * *Scenario 1:* **1v2 Dribble, Give-and-Go & Top-Corner Curl** (leading pass → cutback → body feint → S-curve → Magnus goal + net ripple).
+   * *Scenario 2:* **Shot Quality Duel (Save vs. Goal)** (central shot parried wide vs. clinical corner finish).
+   * *Scenario 3:* **6v6 High-Press Escape** (full FPV Scanning + Countdown + Tunnel Vision → Bullet-Time X-Ray → Multiverse Split → FPV Half-Turn execution).
+   * *Scenario 4:* **7v7 (3-2-1) Weak-Side Blind-Spot & Cutback**.
+6. **Touch-Friendly Floating Director Bar, Framing, & Shareable Coach Code:**
+   * Dock a compact bottom toolbar with: Scenario Selector, Camera Pills, Play/Pause/Freeze, Speed (`0.25x`, `0.5x`, `1.0x`), `Multiverse Split` toggle, `Decision Timer` toggle, `[EN | عربي]` toggle, **Aspect Ratio Toggle (`9:16` Reels vs `16:9` YouTube/Coaching)** with automatic FOV recalibration, **`Lite Capture Mode`** toggle, **`Hide UI` Clean Recording Mode** (tap subtle top-corner hotspot to restore), optional `Web Audio API` toggle, and a **`[Share Code]`** button exporting/importing the active scenario state as a compact copyable code or URL parameter so coaches can open the exact same 3D drill on their own device.
+
+### 6.5. Multiple Practical Examples
+* **Example 1 (10-Minute Tablet Reel Production):** Load Scenario 3, select `Auto-Director`, lock `9:16`, tap `Hide UI`, screen-record 25 seconds at 1080p/60fps, and drop into CapCut for stadium audio.
+* **Example 2 (Coach Link Sharing):** A coach customizes a 7v7 pressing drill, clicks `[Share Code]`, sends the code via WhatsApp to teammates, and each player opens the exact drill on their phone and taps their own jersey to view it in FPV.
+
+### 6.6. Wrong Examples
+* **Wrong Example 1:** Using `15 cm` vertical camera bobbing in FPV, inducing viewer motion sickness within two seconds.
+* **Wrong Example 2:** Cutting abruptly (`Hard Cut`) from FPV to Top-Down without a continuous crane path, breaking spatial orientation.
+
+### 6.7. Exceptions
+* For wide collective defensive-shifting drills, limit FPV to a brief `1.5s` pressure cue before transitioning permanently to `Broadcast Side 35°` and `Top-Down 85°`.
+
+### 6.8. Common Mistakes
+* Displaying vision cones, momentum vectors, pitch control zones, and ghost clones simultaneously in one frame, causing visual clutter.
+* Allowing `9:16` vertical framing to crop out wide wingers because FOV was not recalibrated when switching from `16:9`.
+
+### 6.9. Verification Method
+Play Scenario 3 muted on a 6-inch mobile display: confirm comfortable FPV motion, unbroken goal orientation during the crane lift, clear contrast between Red and Green clones, clean `Hide UI` recording framing, and successful state restoration via `[Share Code]`.
+
+---
+
+## 7. Common Mistakes (System-Wide Engineering Pitfalls)
+1. **Chasing Browser Photorealism:** Attempting realistic faces and grass cripples tablet frame rates and triggers Uncanny Valley visuals; strictly maintain the featureless Fresnel hologram studio.
+2. **Neglecting Mass and Deceleration:** Instant velocity changes make even high-end shaders look robotic; enforce inertia, acceleration lean, and braking pelvis drop everywhere.
+3. **Overloading Visual Telemetry:** Never show more than one primary tactical revelation every 3 seconds.
+4. **Running Dual WebGL Contexts:** Never leave the core MAYDAN HQ renderer active simultaneously with HoloSim 3D.
+5. **Hardcoding Single-Language Strings:** Every visible label, tooltip, and 3D HUD badge must route through the `i18n` bilingual dictionary.
+
+## 8. Exceptional Cases (Edge Cases & Hardware Fallbacks)
+1. **Screen-Recording FPS Drop (`< 35 FPS`):** Automatically display a non-intrusive prompt suggesting **Lite Capture Mode** (scaling shadows to `1024px` and pixel ratio to `1.5`) while preserving all physics and Fresnel aesthetics.
+2. **Woodwork Rebounds (`±6 cm`):** Trigger rigid elastic rebound and frame vibration instead of net ripple whenever shot trajectories hit posts or crossbar.
+3. **FPV Close-Proximity Occlusion (`< 30 cm`):** Trigger `Near-Clip Fade` on encroaching defenders so the camera never gets blocked by a solid red wall.
+4. **Widescreen Coaching Output (`16:9`):** Recalibrate horizontal FOV automatically when toggling between `9:16` and `16:9` so no players are clipped.
+
+## 9. Comprehensive Verification Method (End-to-End Acceptance Testing)
+Before finalizing the build, verify all four gates and confirm zero TypeScript or runtime console errors:
+1. **`0.25x` Slow-Motion Biomechanics Audit:** Confirm zero foot sliding, synchronized pelvis drop with 2-bone knee IK, dynamic turn banking, and exact frame-zero ball release.
+2. **Dual-Outcome Goalkeeper Test:** Verify diving outward deflection on the central shot and fingertip miss plus localized net ripple on the curled corner shot in Scenario 2.
+3. **Bilingual & Mobile Readability Audit:** Toggle `[EN | عربي]` mid-simulation and confirm instant LTR/RTL UI and 3D HUD translation without resetting the scene, plus crisp readability on 6-inch mobile viewports.
+4. **Tablet Isolation & Stress Test:** Open/close `HoloSim 3D` five times, test `[Share Code]` export/import, and confirm zero memory leaks and 100% intact core MAYDAN HQ functionality.

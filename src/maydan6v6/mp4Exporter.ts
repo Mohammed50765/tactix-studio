@@ -12,7 +12,21 @@ import { evaluateMaydan5v5Frame } from './choreography5v5';
 import { evaluateMaydanBlindSideFrame } from './choreographyBlindSide';
 import { evaluateMaydanPosition001Frame } from './choreographyPosition001';
 import { evaluateMaydan7v7_321Frame } from './choreography7v7_321';
-import { MaydanPresetId } from './presets';
+import { evaluateMaydan7v7Break231Frame } from './choreography7v7Break231';
+import { evaluateMaydan8v8_331Frame } from './choreography8v8_331';
+import {
+  VIRAL_3ROLES_FIXED_FPS,
+  Viral3RolesEvalOptions,
+  evaluateMaydanViral3RolesFrame,
+} from './choreographyViral3Roles';
+import {
+  BuildOut331EvalOptions,
+  evaluateMaydanBuildOut331Frame,
+} from './choreographyBuildOut331';
+import { evaluateMaydanSidelineTrapFrame } from './choreographySidelineTrap6v6';
+import { evaluateMaydanPedriBellinghamFrame } from './choreographyPedriBellingham';
+import { ClassicStudioLanguage, getLocalizedClassicPreset, localizeClassicFrame } from './classicEnglish';
+import { MAYDAN_PRESETS, MaydanPresetId } from './presets';
 import { CANVAS_H, CANVAS_W, renderMaydanFrame } from './renderer';
 
 export interface Mp4ExportProgress {
@@ -31,6 +45,10 @@ export interface Mp4ExportParams {
   voiceBuffer: AudioBuffer | null;
   playbackRate?: number;
   presetId?: MaydanPresetId;
+  fps?: number;
+  viralOptions?: Viral3RolesEvalOptions;
+  buildOut331Options?: BuildOut331EvalOptions;
+  language?: ClassicStudioLanguage;
   canvasWidth?: number;
   canvasHeight?: number;
   filenameSlug?: string;
@@ -38,6 +56,8 @@ export interface Mp4ExportParams {
   customSfxCues?: ScheduledNaturalSfx[];
   playerImages?: Record<string, HTMLImageElement | null>;
   playerAssetsMeta?: Record<string, { isCutout: boolean }>;
+  microSfxEnabled?: boolean;
+  studioBroadcastMode?: boolean;
   onProgress: (info: Mp4ExportProgress) => void;
   signal?: AbortSignal;
 }
@@ -72,22 +92,26 @@ export function isWebCodecsMp4Supported(): boolean {
   );
 }
 
-async function resolveSupportedVideoConfig(width: number, height: number): Promise<VideoEncoderConfig> {
+async function resolveSupportedVideoConfig(
+  width: number,
+  height: number,
+  framerate: number
+): Promise<VideoEncoderConfig> {
   const candidates: VideoEncoderConfig[] = [
     {
       codec: 'avc1.640028', // H.264 High Profile Level 4.0 (Instagram Reels optimal)
       width,
       height,
-      bitrate: 8_000_000,
-      framerate: EXPORT_FPS,
+      bitrate: framerate >= 60 ? 10_000_000 : 8_000_000,
+      framerate,
       avc: { format: 'avc' },
     },
     {
       codec: 'avc1.4d0028', // Main Profile Level 4.0 fallback
       width,
       height,
-      bitrate: 8_000_000,
-      framerate: EXPORT_FPS,
+      bitrate: framerate >= 60 ? 10_000_000 : 8_000_000,
+      framerate,
       avc: { format: 'avc' },
     },
     {
@@ -95,7 +119,7 @@ async function resolveSupportedVideoConfig(width: number, height: number): Promi
       width,
       height,
       bitrate: 7_500_000,
-      framerate: EXPORT_FPS,
+      framerate,
       avc: { format: 'avc' },
     },
   ];
@@ -129,6 +153,10 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     voiceBuffer,
     playbackRate = 1.0,
     presetId = '7v7-231',
+    fps,
+    viralOptions,
+    buildOut331Options,
+    language = 'ar',
     canvasWidth = CANVAS_W,
     canvasHeight = CANVAS_H,
     filenameSlug,
@@ -136,6 +164,8 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     customSfxCues,
     playerImages,
     playerAssetsMeta,
+    microSfxEnabled = true,
+    studioBroadcastMode = true,
     onProgress,
     signal,
   } = params;
@@ -156,12 +186,13 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     }
   };
 
+  const exportFps = fps ?? (presetId === 'fc-viral-3roles' ? VIRAL_3ROLES_FIXED_FPS : EXPORT_FPS);
   const scheduleOrBeats = sceneSchedule ?? beatEnds;
   // voiceBuffer is pre-baked at the effective sped-up duration (or divided by playbackRate if unbaked)
   // so finalAudioDuration stops immediately after the last word with zero trailing silence.
   const rawDuration = voiceBuffer ? voiceBuffer.duration : getTotalDuration(scheduleOrBeats);
   const finalAudioDuration = computeEffectiveExportDuration(rawDuration, playbackRate);
-  const totalFrames = Math.max(1, Math.floor(finalAudioDuration * EXPORT_FPS));
+  const totalFrames = Math.max(1, Math.floor(finalAudioDuration * exportFps));
   const audioSampleRate = TARGET_AUDIO_SAMPLE_RATE;
 
   onProgress({ phase: 'audio', pct: 2, frame: 0, totalFrames });
@@ -176,6 +207,7 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     durationSecOverride: finalAudioDuration,
     presetId,
     customSfxCues,
+    microSfxEnabled,
   });
   checkAbort();
 
@@ -194,7 +226,7 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     includeAudio = false;
   }
 
-  const videoConfig = await resolveSupportedVideoConfig(canvasWidth, canvasHeight);
+  const videoConfig = await resolveSupportedVideoConfig(canvasWidth, canvasHeight, exportFps);
   checkAbort();
 
   // 3. Configure mp4-muxer
@@ -205,7 +237,7 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
       codec: 'avc',
       width: canvasWidth,
       height: canvasHeight,
-      frameRate: EXPORT_FPS,
+      frameRate: exportFps,
     },
     ...(includeAudio
       ? {
@@ -293,40 +325,63 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
     throw new Error('تعذر إنشاء سياق Canvas للتصدير.');
   }
 
-  const frameDurationUs = Math.round(1_000_000 / EXPORT_FPS);
+  const frameDurationUs = Math.round(1_000_000 / exportFps);
 
   try {
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
       checkAbort();
       if (encoderError) throw encoderError;
 
-      const t = frameIdx / EXPORT_FPS;
-      const frameState = customFrameEvaluator
+      const t = frameIdx / exportFps;
+      const rawFrameState = customFrameEvaluator
         ? customFrameEvaluator(t)
-        : presetId === '7v7-321'
-          ? evaluateMaydan7v7_321Frame(t, scheduleOrBeats, subtitleLines)
-          : presetId === 'position-001'
-            ? evaluateMaydanPosition001Frame(t, scheduleOrBeats, subtitleLines)
-            : presetId === 'blind-side-001'
-              ? evaluateMaydanBlindSideFrame(t, scheduleOrBeats, subtitleLines)
-              : presetId === '5v5-121'
-                ? evaluateMaydan5v5Frame(t, scheduleOrBeats, subtitleLines)
-                : evaluateMaydanFrame(t, scheduleOrBeats, subtitleLines);
+        : presetId === 'build-out-331'
+          ? evaluateMaydanBuildOut331Frame(t, scheduleOrBeats, subtitleLines, buildOut331Options)
+          : presetId === 'sideline-trap-6v6'
+            ? evaluateMaydanSidelineTrapFrame(t, scheduleOrBeats, subtitleLines)
+            : presetId === 'pedri-vs-bellingham'
+              ? evaluateMaydanPedriBellinghamFrame(t, scheduleOrBeats, subtitleLines)
+              : presetId === 'fc-viral-3roles'
+                ? evaluateMaydanViral3RolesFrame(t, scheduleOrBeats, subtitleLines, viralOptions)
+                : presetId === '8v8-331'
+                  ? evaluateMaydan8v8_331Frame(t, scheduleOrBeats, subtitleLines)
+                  : presetId === '7v7-break-231'
+                    ? evaluateMaydan7v7Break231Frame(t, scheduleOrBeats, subtitleLines)
+                    : presetId === '7v7-321'
+                      ? evaluateMaydan7v7_321Frame(t, scheduleOrBeats, subtitleLines)
+                      : presetId === 'position-001'
+                        ? evaluateMaydanPosition001Frame(t, scheduleOrBeats, subtitleLines)
+                        : presetId === 'blind-side-001'
+                          ? evaluateMaydanBlindSideFrame(t, scheduleOrBeats, subtitleLines)
+                          : presetId === '5v5-121'
+                            ? evaluateMaydan5v5Frame(t, scheduleOrBeats, subtitleLines)
+                            : evaluateMaydanFrame(t, scheduleOrBeats, subtitleLines);
+      const frameState = customFrameEvaluator
+        ? rawFrameState
+        : localizeClassicFrame(rawFrameState, language);
+      const sceneCount = MAYDAN_PRESETS[presetId]?.scenes.length ?? 6;
+      const computedSceneTag =
+        frameState.broadcastHud?.sceneTag ||
+        `${language === 'en' ? 'Scene' : 'السيناريو'} ${frameState.sceneIndex + 1}/${sceneCount}`;
+      const localizedSceneTitle = getLocalizedClassicPreset(presetId, language).sceneLabels[frameState.sceneIndex] ?? '';
       renderMaydanFrame(ctx, frameState, {
         showSubtitles,
         width: canvasWidth,
         height: canvasHeight,
         playerImages,
         playerAssetsMeta,
+        studioBroadcastMode,
+        sceneTag: computedSceneTag,
+        sceneTitle: localizedSceneTitle,
       });
 
-      const timestampUs = Math.round((frameIdx / EXPORT_FPS) * 1_000_000);
+      const timestampUs = Math.round((frameIdx / exportFps) * 1_000_000);
       const videoFrame = new VideoFrame(offscreen, {
         timestamp: timestampUs,
         duration: frameDurationUs,
       });
 
-      const keyFrame = frameIdx % (EXPORT_FPS * 2) === 0;
+      const keyFrame = frameIdx % (exportFps * 2) === 0;
       videoEncoder.encode(videoFrame, { keyFrame });
       videoFrame.close();
 
@@ -365,18 +420,29 @@ export async function exportMaydanMp4(params: Mp4ExportParams): Promise<Mp4Expor
 
   const slug =
     filenameSlug ??
-    (presetId === '7v7-321'
-      ? 'maydan-7v7-321-secret'
-      : presetId === 'position-001'
-        ? 'maydan-position-intelligence-ep001'
-        : presetId === 'blind-side-001'
-          ? 'maydan-blind-side-movement-reel-001'
-          : presetId === '5v5-121'
-            ? 'maydan-5v5-121-diamond'
-            : 'maydan-6v6-231');
+    (presetId === 'build-out-331'
+      ? 'maydan-break-high-press-331'
+      : presetId === 'sideline-trap-6v6'
+        ? 'maydan-6v6-sideline-trap'
+        : presetId === 'pedri-vs-bellingham'
+          ? 'maydan-pedri-vs-bellingham'
+          : presetId === 'fc-viral-3roles'
+        ? 'fc-ar-viral-3roles-v1'
+        : presetId === '8v8-331'
+          ? 'maydan-8v8-331-tactics'
+          : presetId === '7v7-321'
+            ? 'maydan-7v7-321-secret'
+            : presetId === 'position-001'
+              ? 'maydan-position-intelligence-ep001'
+              : presetId === 'blind-side-001'
+                ? 'maydan-blind-side-movement-reel-001'
+                : presetId === '5v5-121'
+                  ? 'maydan-5v5-121-diamond'
+                  : 'maydan-6v6-231');
+  const langSuffix = language === 'en' && !slug.endsWith('-en') ? '-en' : '';
   return {
     blob,
-    filename: `${slug}-${canvasWidth}x${canvasHeight}.mp4`,
+    filename: `${slug}${langSuffix}-${canvasWidth}x${canvasHeight}.mp4`,
     frameCount: totalFrames,
     durationSec: finalAudioDuration,
   };

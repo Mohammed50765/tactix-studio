@@ -9,19 +9,16 @@ import {
   extractWaveformPeaks,
 } from './beats';
 
-export type MaydanTtsVoice = 'Fenrir' | 'Charon' | 'Orus' | 'Puck';
+import {
+  GEMINI_TTS_VOICES,
+  GeminiTtsVoiceId,
+  GeminiVoiceOption,
+} from '../audio/geminiVoices';
 
-export interface VoiceOption {
-  id: MaydanTtsVoice;
-  label: string;
-}
+export type MaydanTtsVoice = GeminiTtsVoiceId;
+export type VoiceOption = GeminiVoiceOption;
 
-export const MAYDAN_TTS_VOICES: VoiceOption[] = [
-  { id: 'Fenrir', label: 'Fenrir — عميق وحماسي' },
-  { id: 'Charon', label: 'Charon — هادئ ورزين' },
-  { id: 'Orus', label: 'Orus — حازم وسريع' },
-  { id: 'Puck', label: 'Puck — شبابي نشيط' },
-];
+export const MAYDAN_TTS_VOICES: VoiceOption[] = GEMINI_TTS_VOICES;
 
 export const DEFAULT_SCENE_SCRIPTS: [string, string, string, string, string, string] = [
   'بالملعب السباعي، خطة اثنين-ثلاثة-واحد يا بتخلّي فريقك يسيطر عالمباراة كلها، يا بتاكل فيها أهداف بالمرتدات.',
@@ -258,6 +255,27 @@ export function compactLongPausesFloat32(
 }
 
 /**
+ * Auto Silence Trimmer for viral Reels clips:
+ * 1) Strips leading/trailing dead air aggressively down to crisp 15ms safety margins.
+ * 2) Compacts internal pauses longer than 140ms down to 25ms with smooth 12ms crossfades
+ *    so the delivery feels snappy with zero awkward dead air.
+ */
+export function tightenViralClipSilenceFloat32(
+  samples: Float32Array,
+  sampleRate = TARGET_AUDIO_SAMPLE_RATE
+): { samples: Float32Array; trimmedLeadingSec: number; trimmedTrailingSec: number } {
+  const sr = Math.max(8000, sampleRate || TARGET_AUDIO_SAMPLE_RATE);
+  const edgeTrim = trimClipEdgesFloat32(samples, sr, 0.014, 0.015);
+  const compacted = compactLongPausesFloat32(edgeTrim.trimmed, sr, 0.14, 0.025, 0.015);
+  const removedInternalSec = Math.max(0, (edgeTrim.trimmed.length - compacted.length) / sr);
+  return {
+    samples: compacted,
+    trimmedLeadingSec: edgeTrim.trimmedLeadingSec,
+    trimmedTrailingSec: edgeTrim.trimmedTrailingSec + removedInternalSec,
+  };
+}
+
+/**
  * Resolves the pitch-preserving playbackRate for speech pacing:
  * - Always applies at least baseRate (e.g. 1.22x for 5v5).
  * - If maxTargetDurationSec is set and spokenDurationSec / baseRate would exceed it
@@ -418,6 +436,68 @@ export function stitchSceneClipsFloat32(
 }
 
 /**
+ * Stitches a silent Cold Open (Scene 0, default 1.2s) followed strictly sequentially by
+ * N voiced clips (VO_1..VOn with 0ms inter-clip gap after edge-trim) plus tail loop silence
+ * (default 0.6s after last_audio_end) so actualAudioDuration drives every scene cut with <=1ms drift.
+ */
+export function stitchViralColdOpenAndClipsFloat32(
+  clips: Float32Array[],
+  coldOpenSilenceSec = 1.2,
+  tailLoopSec = 0.6,
+  sampleRate = TARGET_AUDIO_SAMPLE_RATE
+): StitchedFloat32Result {
+  const sr = Math.max(8000, sampleRate);
+  const coldSamples = Math.max(0, Math.round(sr * Math.max(0, coldOpenSilenceSec)));
+  const tailSamples = Math.max(0, Math.round(sr * Math.max(0, tailLoopSec)));
+
+  let totalClipSamples = 0;
+  const clipDurationsSec: number[] = [];
+  for (const clip of clips) {
+    const safeClip = clip ?? new Float32Array(0);
+    totalClipSamples += safeClip.length;
+    clipDurationsSec.push(safeClip.length / sr);
+  }
+
+  const totalSamples = Math.max(1, coldSamples + totalClipSamples + tailSamples);
+  const stitched = new Float32Array(totalSamples);
+  let offset = coldSamples;
+  for (const clip of clips) {
+    const safeClip = clip ?? new Float32Array(0);
+    stitched.set(safeClip, offset);
+    offset += safeClip.length;
+  }
+
+  const scenes: Array<{ startSec: number; endSec: number }> = [];
+  let cursor = coldSamples / sr;
+  scenes.push({
+    startSec: 0,
+    endSec: Number(cursor.toFixed(4)),
+  });
+
+  for (let i = 0; i < clipDurationsSec.length; i++) {
+    const dur = clipDurationsSec[i] ?? 0;
+    const isLast = i === clipDurationsSec.length - 1;
+    const startSec = Number(cursor.toFixed(4));
+    cursor += dur + (isLast ? tailSamples / sr : 0);
+    const endSec = Number(cursor.toFixed(4));
+    scenes.push({
+      startSec,
+      endSec,
+    });
+  }
+
+  const totalDurationSec = scenes[scenes.length - 1]?.endSec ?? Number((totalSamples / sr).toFixed(4));
+
+  return {
+    stitched,
+    sampleRate: sr,
+    clipDurationsSec,
+    schedule: { scenes, totalDurationSec },
+    waveformPeaks: extractWaveformPeaks(stitched, 120),
+  };
+}
+
+/**
  * Encodes mono Float32 samples into a standards-compliant 16-bit PCM WAV byte array
  * with a proper 44-byte RIFF/WAVE header.
  */
@@ -486,12 +566,17 @@ function sleepMs(ms: number): Promise<void> {
 /**
  * Combines all scene scripts into a single continuous script payload
  * so the voiceover is generated in ONE single TTS API call.
+ * When `continuous` is true, joins with spaces (no newline paragraph breaks)
+ * so the TTS narrator never inserts 0.5s+ pauses between scenes.
  */
-export function combineSceneScriptsForSingleTts(sceneScripts: readonly string[]): string {
+export function combineSceneScriptsForSingleTts(
+  sceneScripts: readonly string[],
+  continuous = false
+): string {
   return sceneScripts
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    .join('\n');
+    .join(continuous ? ' ' : '\n');
 }
 
 /**
@@ -504,6 +589,8 @@ export async function generateMaydanFullVoiceover(params: {
   script: string;
   voiceName: MaydanTtsVoice;
   pace?: 'natural' | 'energetic';
+  language?: 'ar' | 'en';
+  voiceStylePrompt?: string;
   onRateLimitWait?: () => void;
   retryDelayMs?: number;
   maxRetries?: number;
@@ -511,7 +598,8 @@ export async function generateMaydanFullVoiceover(params: {
   const retryDelayMs = params.retryDelayMs ?? 2000;
   const maxRetries = params.maxRetries ?? 2;
 
-  let lastErrMsg = 'تعذر توليد الصوت.';
+  let lastErrMsg =
+    params.language === 'en' ? 'Failed to generate English voiceover.' : 'تعذر توليد الصوت.';
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const res = await fetch('/api/maydan/tts', {
       method: 'POST',
@@ -520,6 +608,8 @@ export async function generateMaydanFullVoiceover(params: {
         script: params.script,
         voiceName: params.voiceName,
         ...(params.pace ? { pace: params.pace } : {}),
+        ...(params.language ? { language: params.language } : {}),
+        ...(params.voiceStylePrompt ? { voiceStylePrompt: params.voiceStylePrompt } : {}),
       }),
     });
 

@@ -11,6 +11,7 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   convertBlobToPlayerAsset,
@@ -371,12 +372,12 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg sm:text-xl font-black text-[#F3F3EE] tracking-tight">
-              {isEn ? '⭐ Player Blueprints' : '⭐ نجوم التكتيك'}
+              {isEn ? 'Player Blueprints (Position-Locked)' : 'نجوم التكتيك (مقفلة بالمركز الحقيقي)'}
             </h1>
             <p className="text-xs text-[#9CA3AF] mt-1">
               {isEn
-                ? `50 World-Class Players · Offline Tactical DNA · ${cachedCount} / 50 Portraits Cached Locally`
-                : `قاعدة 50 نجم عالمي أوفلاين · ${cachedCount} / 50 صورة محفوظة محلياً بدون CORS`}
+                ? `${WORLD_CLASS_PLAYERS_DB.length} Position-Locked World-Class Stars · True Role 3D Tracks · ${cachedCount} / ${WORLD_CLASS_PLAYERS_DB.length} Portraits Cached`
+                : `قاعدة ${WORLD_CLASS_PLAYERS_DB.length} نجم عالمي مقفلة بمركزهم الحقيقي · تحريك 3D مخصص لكل مركز · ${cachedCount} / ${WORLD_CLASS_PLAYERS_DB.length} صورة محفوظة`}
             </p>
           </div>
 
@@ -418,11 +419,11 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
                 <span>
                   {fetchProgress.status === 'paused'
                     ? isEn
-                      ? `Resume Fetch (${fetchProgress.completed}/50)`
-                      : `استكمال الجلب (${fetchProgress.completed}/50)`
+                      ? `Resume Fetch (${fetchProgress.completed}/${WORLD_CLASS_PLAYERS_DB.length})`
+                      : `استكمال الجلب (${fetchProgress.completed}/${WORLD_CLASS_PLAYERS_DB.length})`
                     : isEn
-                      ? 'Auto-Fetch All 50 Portraits'
-                      : 'جلب صور الـ 50 نجم تلقائياً'}
+                      ? `Auto-Fetch All ${WORLD_CLASS_PLAYERS_DB.length} Portraits`
+                      : `جلب صور الـ ${WORLD_CLASS_PLAYERS_DB.length} نجم تلقائياً`}
                 </span>
               </button>
             )}
@@ -475,8 +476,8 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
               data-testid="players-search-input"
               placeholder={
                 isEn
-                  ? 'Search 50 stars by Arabic/English name, position, or micro-skill...'
-                  : 'ابحث في الـ 50 نجم بالاسم العربي أو الإنجليزي أو المركز أو المهارة...'
+                  ? `Search ${WORLD_CLASS_PLAYERS_DB.length} stars by Arabic/English name, position, or micro-skill...`
+                  : `ابحث في الـ ${WORLD_CLASS_PLAYERS_DB.length} نجم بالاسم العربي أو الإنجليزي أو المركز أو المهارة...`
               }
               className={`w-full bg-[#0A0D12] border border-[#242C38] focus:border-[#D4AF37] rounded-lg py-2 text-xs text-[#F3F3EE] outline-none ${
                 isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
@@ -526,6 +527,9 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
                 </h2>
                 <span className="text-xs font-mono-tabular font-bold text-[#D4AF37]">
                   {selectedPlayer.positionCode} · #{selectedPlayer.jerseyNumber}
+                </span>
+                <span className="text-xs text-[#34D399] font-semibold">
+                  {isEn ? selectedPlayer.clubTagEn : selectedPlayer.clubTagAr}
                 </span>
                 <span className="text-xs text-[#6B7280]">
                   {isEn ? selectedPlayer.nameAr : selectedPlayer.nameEn}
@@ -632,12 +636,27 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
                 <span>{isEn ? `Apply in ${smallSidedFormat}` : `طبّقها بالحجز (${smallSidedFormat})`}</span>
               </button>
             </div>
+
+            {/* Mode 4: Focused Micro-Weapon (24s, hairline broadcast bar) */}
+            <button
+              type="button"
+              onClick={() => void handleLaunchMode('micro_weapon', 'renderer')}
+              data-testid="mode-micro-weapon-btn"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#12161D] hover:bg-[#19202B] border border-[#F5C518]/45 text-[11px] font-extrabold text-[#F5C518] transition-colors"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>
+                {isEn
+                  ? `1-Weapon Micro-Reel (26s Clean Intro)`
+                  : `سلاح تكتيكي سريع (26ث · مقدمة نظيفة)`}
+              </span>
+            </button>
           </div>
         </div>
       </section>
 
-      {/* 3. 50 World-Class Players Grid */}
-      <section aria-label={isEn ? '50 World-Class Players' : 'قائمة الـ 50 نجم عالمي'}>
+      {/* 3. Position-Locked World-Class Players Grid */}
+      <section aria-label={isEn ? '36 World-Class Players' : 'قائمة الـ 36 نجم عالمي'}>
         <div className="flex items-center justify-between text-xs text-[#9CA3AF] mb-3 px-0.5">
           <span>
             {isEn
@@ -694,8 +713,11 @@ export const PlayerBlueprintsView: React.FC<PlayerBlueprintsViewProps> = ({
                       <p className="text-[11px] text-[#9CA3AF] truncate">
                         {isEn ? player.nameAr : player.nameEn}
                       </p>
-                      <p className="text-[11px] font-mono-tabular text-[#D4AF37] mt-0.5">
-                        {player.positionCode} · #{player.jerseyNumber}
+                      <p className="text-[11px] font-mono-tabular text-[#D4AF37] mt-0.5 truncate">
+                        {player.positionCode} · #{player.jerseyNumber} ·{' '}
+                        <span className="text-[#94A3B8] font-sans">
+                          {isEn ? player.clubTagEn : player.clubTagAr}
+                        </span>
                         {asset ? (
                           <span className="text-[#34D399]">
                             {' '}

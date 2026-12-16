@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
+  MessageSquarePlus,
   Plus,
   RefreshCw,
   Sparkles,
@@ -29,6 +30,7 @@ interface PerformanceViewProps {
   onDeleteLog: (id: string) => void;
   onApplyCalibratedWeights: (weights: ScoringWeights) => void;
   onGenerateFromWinningPrinciple: (pillar: PillarId, format: CognitiveFormat) => void;
+  onGenerateReplyReelFromComment?: (comment: string, log: PerformanceLog) => void;
 }
 
 const PILLAR_KEYS = Object.keys(PILLAR_LABELS) as PillarId[];
@@ -58,6 +60,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
   onDeleteLog,
   onApplyCalibratedWeights,
   onGenerateFromWinningPrinciple,
+  onGenerateReplyReelFromComment,
 }) => {
   const [title, setTitle] = useState('');
   const [linkedIdeaId, setLinkedIdeaId] = useState<string>('');
@@ -76,6 +79,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
   const [likes, setLikes] = useState(1950);
   const [newFollows, setNewFollows] = useState(290);
   const [retentionNote, setRetentionNote] = useState('');
+  const [recurringComment, setRecurringComment] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [weightsAppliedNotice, setWeightsAppliedNotice] = useState(false);
 
@@ -118,6 +122,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
       avgWatchTimeSec: Math.max(0, Number(avgWatchTimeSec)),
       skipRatePct: parsedSkip !== null && Number.isFinite(parsedSkip) ? parsedSkip : null,
       retentionCurveNote: retentionNote.trim(),
+      recurringComment: recurringComment.trim() || undefined,
       shares: Math.max(0, Number(shares)),
       saves: Math.max(0, Number(saves)),
       comments: Math.max(0, Number(comments)),
@@ -130,6 +135,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
     setTitle('');
     setLinkedIdeaId('');
     setRetentionNote('');
+    setRecurringComment('');
   };
 
   return (
@@ -444,6 +450,19 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
             />
           </label>
 
+          <label className="block space-y-1">
+            <span className="text-xs text-[#9CA3AF]">
+              أكثر سؤال أو اعتراض تكرر بالتعليقات (لتحويله لريل رد لاحقاً)
+            </span>
+            <input
+              type="text"
+              value={recurringComment}
+              onChange={(e) => setRecurringComment(e.target.value)}
+              placeholder="مثال: طيب لو الخصم ضغط برجل لرجل كيف نهرب؟"
+              className="w-full bg-[#0B0D10] border border-[#242B36] rounded-lg px-3 py-2 text-xs text-[#F3F3EE]"
+            />
+          </label>
+
           {formError && <p className="text-xs text-[#F87171]">{formError}</p>}
 
           <button
@@ -558,6 +577,23 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
                             <div className="text-[11px] text-[#9CA3AF]">
                               {log.pitchFormat} · {PILLAR_LABELS[log.pillar]} · {log.durationSec}s
                             </div>
+                            {log.recurringComment && (
+                              <div className="mt-1.5 text-[11px] text-[#F5C518] flex flex-wrap items-center gap-2">
+                                <span>💬 «{log.recurringComment}»</span>
+                                {onGenerateReplyReelFromComment && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onGenerateReplyReelFromComment(log.recurringComment!, log)
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F5C518]/15 hover:bg-[#F5C518]/25 border border-[#F5C518]/40 text-[#F5C518] font-bold"
+                                  >
+                                    <MessageSquarePlus className="w-3 h-3" />
+                                    توليد ريل رد
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 font-mono-tabular text-[#E5E7EB]">
                             {log.views.toLocaleString('en-US')}
@@ -574,14 +610,31 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({
                             </span>
                           </td>
                           <td className="py-2.5 px-2">
-                            <button
-                              type="button"
-                              aria-label={`حذف سجل ${log.title}`}
-                              onClick={() => onDeleteLog(log.id)}
-                              className="p-1 text-[#6B7280] hover:text-[#F87171]"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              {onGenerateReplyReelFromComment && !log.recurringComment && (
+                                <button
+                                  type="button"
+                                  title="توليد ريل رد على تعليقات هذا المقطع"
+                                  onClick={() =>
+                                    onGenerateReplyReelFromComment(
+                                      `أكثر سؤال على ${log.title}`,
+                                      log
+                                    )
+                                  }
+                                  className="p-1 text-[#9CA3AF] hover:text-[#F5C518]"
+                                >
+                                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={`حذف سجل ${log.title}`}
+                                onClick={() => onDeleteLog(log.id)}
+                                className="p-1 text-[#6B7280] hover:text-[#F87171]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );

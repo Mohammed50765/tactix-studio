@@ -1,3 +1,4 @@
+import { GeminiTtsVoiceId } from '../audio/geminiVoices';
 import {
   CLIP_EDGE_MARGIN_SEC,
   CLIP_EDGE_SILENCE_THRESHOLD,
@@ -70,7 +71,7 @@ export interface AIProviderAdapter {
   }>;
   generateOrusTts(params: {
     script: string;
-    voiceName?: 'Orus' | 'Fenrir' | 'Charon' | 'Puck';
+    voiceName?: GeminiTtsVoiceId;
     language?: ReelLanguage;
   }): Promise<{
     samples: Float32Array;
@@ -142,7 +143,7 @@ export function createAIProviderAdapter(
         // 1. If user provided BYOK key, test it directly (works both locally and on Cloudflare Pages)
         if (userKey) {
           try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(userKey)}`;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(userKey)}`;
             const res = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -319,7 +320,7 @@ Return JSON ONLY: {"enhancedHook":"...","semanticDuplicateNote":"..."}`
         }
 
         if (geminiKey) {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(geminiKey)}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`;
           const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -411,8 +412,7 @@ Return JSON ONLY: {"enhancedHook":"...","semanticDuplicateNote":"..."}`
         const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
         let lastStatus = 500;
         for (const modelName of ttsModels) {
-          const isV38 = modelName.startsWith('gemini-3.8');
-          const resolvedVoice = isV38 && voiceName === 'Orus' ? 'Charon' : voiceName;
+          const resolvedVoice = voiceName;
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`;
           const res = await fetch(url, {
             method: 'POST',
@@ -466,3 +466,224 @@ Return JSON ONLY: {"enhancedHook":"...","semanticDuplicateNote":"..."}`
     },
   };
 }
+
+export interface SharedGeminiJsonError extends Error {
+  status: number;
+  stage: string;
+  attempts: number;
+}
+
+function createDetailedGeminiError(
+  stage: string,
+  status: number,
+  rawMessage: string,
+  attempts: number
+): SharedGeminiJsonError {
+  const formatted = status > 0 ? `[HTTP ${status}] ${rawMessage}` : `[NETWORK] ${rawMessage}`;
+  const err = new Error(formatted) as SharedGeminiJsonError;
+  err.name = 'SharedGeminiJsonError';
+  err.status = status;
+  err.stage = stage;
+  err.attempts = attempts;
+  return err;
+}
+
+/**
+ * Cleans markdown fences, stray text outside outermost JSON delimiters,
+ * and trailing commas before parsing Gemini JSON responses.
+ */
+export function sanitizeAndParseGeminiJson<T>(raw: string): T {
+  const trimmed = (raw ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+
+  if (!trimmed) {
+    throw new Error('Empty JSON payload returned by Gemini API.');
+  }
+
+  // Fast path: already valid JSON
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    // Fallback extraction: locate outermost {...} or [...]
+  }
+
+  const firstObj = trimmed.indexOf('{');
+  const firstArr = trimmed.indexOf('[');
+  let startIdx = -1;
+  let openChar = '{';
+  let closeChar = '}';
+
+  if (firstObj !== -1 && (firstArr === -1 || firstObj < firstArr)) {
+    startIdx = firstObj;
+    openChar = '{';
+    closeChar = '}';
+  } else if (firstArr !== -1) {
+    startIdx = firstArr;
+    openChar = '[';
+    closeChar = ']';
+  }
+
+  if (startIdx === -1) {
+    throw new Error(`No JSON object or array found in Gemini response: "${trimmed.slice(0, 120)}"`);
+  }
+
+  // Walk with string-awareness to find the matching closing brace/bracket
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let endIdx = -1;
+  for (let i = startIdx; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === openChar) {
+      depth += 1;
+    } else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
+
+  const slice = endIdx !== -1 ? trimmed.slice(startIdx, endIdx + 1) : trimmed.slice(startIdx);
+  // Strip trailing commas before } or ] (common LLM artifact)
+  const noTrailingCommas = slice.replace(/,\s*([}\]])/g, '$1');
+
+  try {
+    return JSON.parse(noTrailingCommas) as T;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid JSON returned by Gemini API: ${msg}`);
+  }
+}
+
+/**
+ * Shared Gemini JSON gateway matching Idea Bank's exact connection path:
+ * 1) Uses the same Express `@google/genai` route (`/api/ai/generate-json` -> `gemini-3.5-flash-lite`)
+ *    with `responseMimeType: "application/json"`, passing optional user-saved BYOK keys in `x-gemini-api-keys`.
+ * 2) Automatic retry (2 retries = 3 total attempts) with a 3-second delay between attempts.
+ * 3) Robust JSON cleaning + full real status & error message propagation.
+ */
+export async function callSharedGeminiJson<T>(params: {
+  stage: string;
+  prompt: string;
+  systemInstruction?: string;
+  model?: string;
+  fastThinking?: boolean;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  onRetry?: (info: { attempt: number; maxAttempts: number; error: string }) => void;
+  fetchImpl?: typeof fetch;
+}): Promise<T> {
+  const {
+    stage,
+    prompt,
+    systemInstruction,
+    model = 'gemini-3.5-flash-lite',
+    fastThinking = true,
+    maxRetries = 2,
+    retryDelayMs = 3000,
+    onRetry,
+    fetchImpl = fetch,
+  } = params;
+
+  const maxAttempts = Math.max(1, 1 + maxRetries);
+  const storedKeys = loadStoredByokKeys();
+  const userGeminiKey = (storedKeys.gemini ?? '').trim();
+
+  let lastErr: SharedGeminiJsonError | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetchImpl('/api/ai/generate-json', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(userGeminiKey ? { 'x-gemini-api-keys': userGeminiKey } : {}),
+        },
+        body: JSON.stringify({
+          stage,
+          model,
+          prompt,
+          ...(systemInstruction ? { systemInstruction } : {}),
+          fastThinking,
+        }),
+      });
+
+      const rawBodyText = await res.text();
+      let payload: {
+        ok?: boolean;
+        status?: number;
+        code?: string;
+        jsonText?: string;
+        error?: string;
+      } = {};
+      try {
+        payload = rawBodyText ? (JSON.parse(rawBodyText) as typeof payload) : {};
+      } catch {
+        payload = { error: rawBodyText || `Invalid server response (HTTP ${res.status})` };
+      }
+
+      if (!res.ok || !payload.jsonText) {
+        const status = payload.status || res.status || 500;
+        const msg =
+          payload.error ||
+          `Server returned HTTP ${status} with empty jsonText during stage "${stage}".`;
+        throw createDetailedGeminiError(stage, status, msg, attempt);
+      }
+
+      return sanitizeAndParseGeminiJson<T>(payload.jsonText);
+    } catch (err) {
+      const normalized =
+        err && typeof err === 'object' && 'status' in err && 'stage' in err
+          ? (err as SharedGeminiJsonError)
+          : createDetailedGeminiError(
+              stage,
+              0,
+              err instanceof Error ? err.message : String(err),
+              attempt
+            );
+
+      lastErr = normalized;
+      console.error(
+        `[MAYDAN HQ · Gemini API] Stage "${stage}" failed (attempt ${attempt}/${maxAttempts}) — status=${normalized.status}: ${normalized.message}`
+      );
+
+      // Do not waste retries on deterministic auth errors (401/403)
+      if (normalized.status === 401 || normalized.status === 403) {
+        break;
+      }
+
+      if (attempt < maxAttempts) {
+        onRetry?.({
+          attempt,
+          maxAttempts,
+          error: normalized.message,
+        });
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
+  }
+
+  throw (
+    lastErr ??
+    createDetailedGeminiError(stage, 0, `Stage "${stage}" failed after ${maxAttempts} attempts.`, maxAttempts)
+  );
+}
+

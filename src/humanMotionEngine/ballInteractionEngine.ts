@@ -1,0 +1,206 @@
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import {
+  applyFootballContactImpulse,
+  BallActorProxy,
+  createInitialBallState,
+  PendingFootballContactAction,
+  shouldExecuteContactAction,
+  stepBallPhysics,
+} from './ballPhysicsMath';
+import { BALL_RADIUS_M } from './locomotionMath';
+import { BallStateSnapshot, FootballActionType, MAYDAN_3D_PITCH_BOUNDS, PitchZoneBounds } from './types';
+
+/**
+ * Dedicated Football Ball Interaction Engine.
+ * Decouples ball physics, possession state, and animation-synchronized contact moments
+ * from individual player locomotion controllers so both single-player and multi-player
+ * scenarios share one authoritative ball.
+ */
+export class BallInteractionEngine {
+  private state: BallStateSnapshot = createInitialBallState();
+  private pendingActions: PendingFootballContactAction[] = [];
+  private nextActionSeq = 1;
+
+  // Reusable scratch axis to avoid per-frame Vector3 allocations
+  private readonly spinAxis = new Vector3(1, 0, 0);
+  private readonly upAxis = new Vector3(0, 1, 0);
+
+  private syncShadowDisc(ballShadowDisc?: Mesh | null): void {
+    if (!ballShadowDisc) return;
+    ballShadowDisc.position.set(this.state.x, 0.014, this.state.z);
+    const heightAboveGround = Math.max(0, this.state.y - BALL_RADIUS_M);
+    const scale = Math.min(2.6, 1.0 + heightAboveGround * 0.22);
+    ballShadowDisc.scaling.set(scale, scale, 1);
+    const mat = ballShadowDisc.material as StandardMaterial | null;
+    if (mat) {
+      mat.alpha = Math.max(0.14, 0.56 * Math.exp(-heightAboveGround * 0.24));
+    }
+  }
+
+  public reset(
+    x = 0,
+    z = -3.28,
+    ownerActorId: string | null = 'player_1',
+    ballNode?: TransformNode | null,
+    ballShadowDisc?: Mesh | null
+  ): void {
+    this.state = createInitialBallState(x, z, ownerActorId);
+    this.pendingActions = [];
+    this.nextActionSeq = 1;
+    if (ballNode) {
+      ballNode.position.set(this.state.x, this.state.y, this.state.z);
+      ballNode.rotation.set(0, 0, 0);
+      if (ballNode.rotationQuaternion) {
+        ballNode.rotationQuaternion.copyFrom(Quaternion.Identity());
+      } else {
+        ballNode.rotationQuaternion = Quaternion.Identity();
+      }
+    }
+    this.syncShadowDisc(ballShadowDisc);
+  }
+
+  public getPendingActionCount(): number {
+    return this.pendingActions.length;
+  }
+
+  public getPendingActionForActor(actorId: string): PendingFootballContactAction | null {
+    return this.pendingActions.find((a) => a.actorId === actorId && !a.executed) ?? null;
+  }
+
+  public queueContactAction(params: {
+    actorId: string;
+    actionType: FootballActionType;
+    targetX?: number;
+    targetZ?: number;
+    powerMps?: number;
+    loftMps?: number;
+    curveSpin?: number;
+    strikeFoot?: 'left' | 'right';
+    contactNormalizedTime: number;
+    fallbackDurationSec: number;
+  }): PendingFootballContactAction {
+    // Replace any unexecuted action for this actor
+    this.pendingActions = this.pendingActions.filter((a) => a.actorId !== params.actorId);
+    const action: PendingFootballContactAction = {
+      id: `act_${this.nextActionSeq++}`,
+      actorId: params.actorId,
+      actionType: params.actionType,
+      targetX: params.targetX,
+      targetZ: params.targetZ,
+      powerMps: params.powerMps ?? (params.actionType === 'shoot' ? 21.0 : 13.5),
+      loftMps: params.loftMps ?? (params.actionType === 'shoot' ? 3.8 : 0.7),
+      curveSpin: params.curveSpin ?? 0,
+      strikeFoot: params.strikeFoot,
+      contactNormalizedTime: params.contactNormalizedTime,
+      fallbackDurationSec: params.fallbackDurationSec,
+      elapsedSec: 0,
+      executed: false,
+    };
+    this.pendingActions.push(action);
+    return action;
+  }
+
+  /**
+   * Called directly by an actor's AnimationController when a registered contact-time marker fires.
+   */
+  public notifyAnimationContactEvent(
+    actorId: string,
+    actors: BallActorProxy[]
+  ): boolean {
+    const action = this.pendingActions.find((a) => a.actorId === actorId && !a.executed);
+    if (!action) return false;
+    const actor = actors.find((a) => a.id === actorId);
+    if (!actor) return false;
+
+    action.executed = true;
+    this.state = applyFootballContactImpulse(this.state, actor, action);
+    return true;
+  }
+
+  public step(
+    dtSec: number,
+    actors: BallActorProxy[],
+    activeNormTimeByActor: Map<string, number>,
+    ballNode: TransformNode | null,
+    paused: boolean,
+    onAutoReceive?: (actorId: string) => void,
+    bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
+    ballShadowDisc?: Mesh | null
+  ): BallStateSnapshot {
+    if (!paused) {
+      // Evaluate pending contact actions against each actor's active clip normalized time
+      for (const action of this.pendingActions) {
+        if (action.executed) continue;
+        const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
+        if (shouldExecuteContactAction(action, normTime, dtSec)) {
+          const actor = actors.find((a) => a.id === action.actorId);
+          if (actor) {
+            action.executed = true;
+            this.state = applyFootballContactImpulse(this.state, actor, action);
+          }
+        } else {
+          action.elapsedSec += dtSec;
+        }
+      }
+      this.pendingActions = this.pendingActions.filter((a) => !a.executed);
+
+      // Enrich actor proxies with any remaining pending windup target so the ball settles
+      // smoothly into the striking foot pocket prior to release
+      const enrichedActors =
+        this.pendingActions.length > 0
+          ? actors.map((proxy) => {
+              const pending = this.pendingActions.find(
+                (a) => a.actorId === proxy.id && !a.executed
+              );
+              if (!pending) return proxy;
+              return {
+                ...proxy,
+                activeAction:
+                  pending.actionType === 'shoot' || pending.actionType === 'clear'
+                    ? ('kick' as const)
+                    : pending.actionType === 'pass'
+                      ? ('pass' as const)
+                      : ('receive' as const),
+                strikeFoot: pending.strikeFoot ?? proxy.strikeFoot,
+                pendingStrikeTargetX: pending.targetX,
+                pendingStrikeTargetZ: pending.targetZ,
+              };
+            })
+          : actors;
+
+      const prevOwnerId = this.state.ownerActorId;
+      // Step authoritative 3D ball physics with active pitch bounds
+      this.state = stepBallPhysics(this.state, enrichedActors, dtSec, bounds);
+      if (!prevOwnerId && this.state.ownerActorId && onAutoReceive) {
+        onAutoReceive(this.state.ownerActorId);
+      }
+    }
+
+    // Apply visual transform & full 3D rolling + Magnus spin to Babylon ball TransformNode
+    if (ballNode) {
+      ballNode.position.set(this.state.x, this.state.y, this.state.z);
+      const speed = Math.hypot(this.state.vx, this.state.vz);
+      if (!paused) {
+        if (speed > 0.08) {
+          this.spinAxis.set(this.state.vz / speed, 0, -this.state.vx / speed);
+          const angularScale = this.state.y > BALL_RADIUS_M + 0.08 ? 0.42 : 1.0;
+          const angularRad = (speed / BALL_RADIUS_M) * angularScale * dtSec;
+          ballNode.rotate(this.spinAxis, angularRad);
+        }
+        if (Math.abs(this.state.spinY) > 0.05) {
+          ballNode.rotate(this.upAxis, this.state.spinY * dtSec);
+        }
+      }
+    }
+
+    this.syncShadowDisc(ballShadowDisc);
+    return this.state;
+  }
+
+  public getState(): BallStateSnapshot {
+    return this.state;
+  }
+}

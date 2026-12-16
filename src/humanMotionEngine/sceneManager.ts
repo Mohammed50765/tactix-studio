@@ -1,0 +1,680 @@
+import '@babylonjs/core/Culling/ray';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
+import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera';
+import { Engine } from '@babylonjs/core/Engines/engine';
+import { PointerEventTypes } from '@babylonjs/core/Events/pointerEvents';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Scene } from '@babylonjs/core/scene';
+import { BALL_RADIUS_M, clampToPitchBounds } from './locomotionMath';
+import { PERFORMANCE_PRESETS, resolveHardwareScalingLevel } from './performanceProfiles';
+import { buildMaydanArena, MaydanArenaRig } from './stadiumBuilder';
+import { resolveArenaFieldDimensions } from './stadiumSpec';
+import {
+  CameraPresetId,
+  GoalDimensionsSpec,
+  MAYDAN_3D_PITCH_BOUNDS,
+  PerformanceQualityPreset,
+  PitchZoneBounds,
+  StadiumPresentationMode,
+} from './types';
+
+export interface SceneManagerCallbacks {
+  onPitchGroundClick: (x: number, z: number) => void;
+  onContextLostChange: (lost: boolean) => void;
+  onBeforeFrame: (dtSec: number) => void;
+  onPostAnimationFrame?: (dtSec: number) => void;
+}
+
+interface CameraGoal {
+  alpha: number;
+  beta: number;
+  radius: number;
+  active: boolean;
+}
+
+export interface SceneCameraSnapshot {
+  preset: CameraPresetId;
+  alpha: number;
+  beta: number;
+  radius: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  cameraGoal: CameraGoal;
+}
+
+export class SceneManager {
+  public readonly engine: Engine;
+  public readonly scene: Scene;
+  public readonly camera: ArcRotateCamera;
+  public readonly shadowGenerator: ShadowGenerator;
+  public readonly ballNode: TransformNode;
+  public readonly ballShadowDisc: Mesh;
+  private readonly waypointRing: Mesh;
+  private readonly keyLight: DirectionalLight;
+  private readonly hemiLight: HemisphericLight;
+  private readonly frontFillLight: DirectionalLight;
+  private readonly rimLight: DirectionalLight;
+  private readonly arenaRig: MaydanArenaRig;
+  private pitchMesh: Mesh;
+  private activePitchBounds: PitchZoneBounds = { ...MAYDAN_3D_PITCH_BOUNDS };
+  private cameraPreset: CameraPresetId = 'broadcast';
+  private presentationMode: StadiumPresentationMode = 'cinematic';
+  private cameraGoal: CameraGoal = {
+    alpha: -Math.PI / 2,
+    beta: 1.04,
+    radius: 11.5,
+    active: false,
+  };
+  private lastDtSec = 1 / 60;
+  private performancePreset: PerformanceQualityPreset = 'high';
+  private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
+  private liveLoopActive = false;
+  private disposed = false;
+
+  // Scratch vector for zero-allocation camera tracking
+  private readonly desiredCameraTarget = new Vector3();
+
+  private readonly liveRenderLoopTick = () => {
+    if (this.disposed || !this.liveLoopActive) return;
+    const dtSec = Math.min(0.05, Math.max(0.001, this.engine.getDeltaTime() / 1000));
+    this.lastDtSec = dtSec;
+    this.callbacks.onBeforeFrame(dtSec);
+    this.scene.render();
+  };
+
+  private readonly onWebGLContextLost = (e: Event) => {
+    e.preventDefault();
+    this.callbacks.onContextLostChange(true);
+  };
+
+  private readonly onWebGLContextRestored = () => {
+    this.callbacks.onContextLostChange(false);
+  };
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly callbacks: SceneManagerCallbacks
+  ) {
+    this.engine = new Engine(canvas, true, {
+      preserveDrawingBuffer: true,
+      stencil: true,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel('high', dpr));
+
+    this.scene = new Scene(this.engine);
+    this.scene.clearColor = new Color4(0.032, 0.042, 0.058, 1);
+    this.scene.ambientColor = new Color3(0.22, 0.25, 0.3);
+
+    // 3-Point Broadcast Stadium Lighting (calibrated for matte porcelain mannequin + obsidian/gold kit)
+    this.hemiLight = new HemisphericLight('stadium_ambient', new Vector3(0, 1, 0), this.scene);
+    this.hemiLight.intensity = 0.72;
+    this.hemiLight.diffuse = new Color3(0.95, 0.97, 1.0);
+    this.hemiLight.groundColor = new Color3(0.11, 0.14, 0.12);
+
+    this.keyLight = new DirectionalLight(
+      'stadium_key_light',
+      new Vector3(-0.45, -1.0, 0.38).normalize(),
+      this.scene
+    );
+    this.keyLight.position = new Vector3(16, 32, -14);
+    this.keyLight.intensity = 1.78;
+    this.keyLight.diffuse = new Color3(1.0, 0.98, 0.94);
+
+    this.frontFillLight = new DirectionalLight(
+      'stadium_front_fill',
+      new Vector3(0.28, -0.45, -0.85).normalize(),
+      this.scene
+    );
+    this.frontFillLight.intensity = 0.56;
+    this.frontFillLight.diffuse = new Color3(0.9, 0.94, 1.0);
+
+    this.rimLight = new DirectionalLight(
+      'stadium_gold_rim',
+      new Vector3(0.55, -0.65, 0.5).normalize(),
+      this.scene
+    );
+    this.rimLight.intensity = 0.54;
+    this.rimLight.diffuse = Color3.FromHexString('#FFE69C');
+
+    this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
+    this.shadowGenerator.usePercentageCloserFiltering = true;
+    this.shadowGenerator.bias = 0.0005;
+
+    // Camera setup (expanded radius & far clip for exterior / aerial MAYDAN ARENA shots)
+    this.camera = new ArcRotateCamera(
+      'maydan_human_camera',
+      -Math.PI / 2,
+      1.04,
+      13.5,
+      new Vector3(0, 1.0, -3.5),
+      this.scene
+    );
+    this.camera.attachControl(canvas, true);
+    this.camera.lowerBetaLimit = 0.16;
+    this.camera.upperBetaLimit = Math.PI / 2 - 0.02;
+    this.camera.lowerRadiusLimit = 1.4;
+    this.camera.upperRadiusLimit = 185;
+    this.camera.maxZ = 650;
+    this.camera.wheelPrecision = 18;
+    this.camera.panningSensibility = 450;
+
+    // Build Complete MAYDAN ARENA 3D Stadium (Exterior Shell, Illuminated Facades, Diagrid Roof, Stands, Goals+Nets, Dugouts, Turf)
+    this.arenaRig = buildMaydanArena({
+      scene: this.scene,
+      keyLight: this.keyLight,
+      hemiLight: this.hemiLight,
+      fillLight: this.frontFillLight,
+      rimLight: this.rimLight,
+      shadowGenerator: this.shadowGenerator,
+      initialMode: this.presentationMode,
+      initialPreset: this.performancePreset,
+    });
+    this.pitchMesh = this.arenaRig.pitchMesh;
+
+    // PBR Match Football & Dynamic Ground Contact Shadow Disc
+    this.ballNode = this.buildStarFootball();
+    this.ballShadowDisc = this.buildBallShadowDisc();
+
+    // Ground Waypoint Indicator Ring
+    this.waypointRing = this.buildWaypointRing();
+
+    // Post-animation hook: executes strictly AFTER scene.animate() and BEFORE GPU render!
+    this.scene.onBeforeRenderObservable.add(() => {
+      if (this.disposed) return;
+      this.callbacks.onPostAnimationFrame?.(this.lastDtSec);
+    });
+
+    // Ground click-to-move raycasting
+    let pointerDownPos: { x: number; y: number } | null = null;
+    this.scene.onPointerObservable.add((pointerInfo) => {
+      if (pointerInfo.type === PointerEventTypes.POINTERDOWN) {
+        pointerDownPos = {
+          x: pointerInfo.event.clientX,
+          y: pointerInfo.event.clientY,
+        };
+        // Stop smooth auto-transition if user drags camera manually
+        this.cameraGoal.active = false;
+      } else if (pointerInfo.type === PointerEventTypes.POINTERUP && pointerDownPos) {
+        const moveDist = Math.hypot(
+          pointerInfo.event.clientX - pointerDownPos.x,
+          pointerInfo.event.clientY - pointerDownPos.y
+        );
+        pointerDownPos = null;
+        if (moveDist > 6 || pointerInfo.event.button !== 0) return;
+
+        const pick = this.scene.pick(
+          this.scene.pointerX,
+          this.scene.pointerY,
+          (mesh) => mesh === this.pitchMesh
+        );
+        if (pick?.hit && pick.pickedPoint) {
+          const clamped = clampToPitchBounds(
+            pick.pickedPoint.x,
+            pick.pickedPoint.z,
+            this.activePitchBounds
+          );
+          this.callbacks.onPitchGroundClick(clamped.x, clamped.z);
+        }
+      }
+    });
+
+    // Context Loss Listeners
+    canvas.addEventListener('webglcontextlost', this.onWebGLContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this.onWebGLContextRestored, false);
+
+    // ResizeObserver for clean responsive sizing (coalesced via rAF to avoid ResizeObserver loop errors)
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.disposed || this.resizeRafId !== null) return;
+        this.resizeRafId = requestAnimationFrame(() => {
+          this.resizeRafId = null;
+          if (!this.disposed) this.engine.resize();
+        });
+      });
+      this.resizeObserver.observe(canvas);
+    }
+
+    // Start dedicated 3D render loop
+    this.resumeLiveRenderLoop();
+  }
+
+  /**
+   * Completely detaches the live requestAnimationFrame render loop during deterministic
+   * video export so live playback cannot compete for scene state or advance wall-clock animations.
+   */
+  public suspendLiveRenderLoop(): void {
+    if (this.disposed) return;
+    this.liveLoopActive = false;
+    this.engine.stopRenderLoop(this.liveRenderLoopTick);
+  }
+
+  public resumeLiveRenderLoop(): void {
+    if (this.disposed || this.liveLoopActive) return;
+    this.liveLoopActive = true;
+    this.engine.runRenderLoop(this.liveRenderLoopTick);
+  }
+
+  public isLiveRenderLoopActive(): boolean {
+    return this.liveLoopActive;
+  }
+
+  /**
+   * Renders a single deterministic export frame with an explicit simulation dt
+   * (without invoking the live rAF `onBeforeFrame` callback).
+   */
+  public renderExportFrame(dtSec: number): void {
+    if (this.disposed) return;
+    this.lastDtSec = dtSec;
+    this.scene.render();
+  }
+
+  public renderDeterministicFrame(dtSec: number): void {
+    if (this.disposed) return;
+    this.lastDtSec = dtSec;
+    this.callbacks.onBeforeFrame(dtSec);
+    this.scene.render();
+  }
+
+  public getCameraSnapshot(): SceneCameraSnapshot {
+    return {
+      preset: this.cameraPreset,
+      alpha: this.camera.alpha,
+      beta: this.camera.beta,
+      radius: this.camera.radius,
+      targetX: this.camera.target.x,
+      targetY: this.camera.target.y,
+      targetZ: this.camera.target.z,
+      cameraGoal: { ...this.cameraGoal },
+    };
+  }
+
+  public restoreCameraSnapshot(snap: SceneCameraSnapshot): void {
+    this.cameraPreset = snap.preset;
+    this.cameraGoal = { ...snap.cameraGoal };
+    this.camera.inertialAlphaOffset = 0;
+    this.camera.inertialBetaOffset = 0;
+    this.camera.inertialRadiusOffset = 0;
+    this.camera.setTarget(new Vector3(snap.targetX, snap.targetY, snap.targetZ));
+    this.camera.alpha = snap.alpha;
+    this.camera.beta = snap.beta;
+    this.camera.radius = snap.radius;
+  }
+
+  public applyPerformancePreset(preset: PerformanceQualityPreset): void {
+    this.performancePreset = preset;
+    const cfg = PERFORMANCE_PRESETS[preset];
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel(preset, dpr));
+    this.keyLight.shadowEnabled = cfg.shadowsEnabled;
+    this.arenaRig.setPerformancePreset(preset);
+  }
+
+  public getPerformancePreset(): PerformanceQualityPreset {
+    return this.performancePreset;
+  }
+
+  public setPresentationMode(mode: StadiumPresentationMode): void {
+    this.presentationMode = mode;
+    this.arenaRig.setPresentationMode(mode);
+  }
+
+  public getPresentationMode(): StadiumPresentationMode {
+    return this.presentationMode;
+  }
+
+  public getArenaStats(): { stadiumMeshes: number; mode: StadiumPresentationMode } {
+    return this.arenaRig.getArenaStats();
+  }
+
+
+
+  public setFieldDimensions(bounds: PitchZoneBounds, goalDims?: GoalDimensionsSpec): void {
+    this.activePitchBounds = { ...bounds };
+    this.arenaRig.setFieldDimensions(resolveArenaFieldDimensions(bounds, goalDims));
+  }
+
+  public getActivePitchBounds(): PitchZoneBounds {
+    return this.activePitchBounds;
+  }
+
+  private buildStarFootball(): TransformNode {
+    const ballNode = new TransformNode('maydan_football_node', this.scene);
+    const sphere = MeshBuilder.CreateSphere(
+      'maydan_football_mesh',
+      { diameter: BALL_RADIUS_M * 2, segments: 32 },
+      this.scene
+    );
+    sphere.parent = ballNode;
+
+    // 1024x512 FIFA Match Ball Albedo: pearlescent polyurethane panels, dark geometric motifs, MAYDAN gold arcs & seam lines
+    const tex = new DynamicTexture('football_panel_tex', { width: 1024, height: 512 }, this.scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+
+    // Pearlescent white composite base
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    baseGrad.addColorStop(0, '#F1F5F9');
+    baseGrad.addColorStop(0.5, '#F8FAFC');
+    baseGrad.addColorStop(1, '#E8EEF5');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 1024, 512);
+
+    // Subtle micro-pebble grain across composite panels
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    for (let y = 0; y < 512; y += 6) {
+      for (let x = (y % 12 === 0 ? 0 : 3); x < 1024; x += 6) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    // Matching 512x256 Seam Bump Texture (dark recessed panel seams + embossed micro-grain)
+    const bumpTex = new DynamicTexture('football_seam_bump', { width: 512, height: 256 }, this.scene, true);
+    const bCtx = bumpTex.getContext() as unknown as CanvasRenderingContext2D;
+    bCtx.fillStyle = '#D8D8D8';
+    bCtx.fillRect(0, 0, 512, 256);
+    bCtx.fillStyle = '#C4C4C4';
+    for (let y = 0; y < 256; y += 3) {
+      for (let x = (y % 6 === 0 ? 0 : 1); x < 512; x += 3) {
+        bCtx.fillRect(x, y, 1, 1);
+      }
+    }
+
+    const drawPolygonPanel = (
+      targetCtx: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      sides: number,
+      rot: number,
+      fill: string | null,
+      stroke: string,
+      lineW: number
+    ) => {
+      targetCtx.beginPath();
+      for (let i = 0; i <= sides; i++) {
+        const a = rot + (i / sides) * Math.PI * 2;
+        const px = cx + Math.cos(a) * rx;
+        const py = cy + Math.sin(a) * ry;
+        if (i === 0) targetCtx.moveTo(px, py);
+        else targetCtx.lineTo(px, py);
+      }
+      targetCtx.closePath();
+      if (fill) {
+        targetCtx.fillStyle = fill;
+        targetCtx.fill();
+      }
+      targetCtx.strokeStyle = stroke;
+      targetCtx.lineWidth = lineW;
+      targetCtx.stroke();
+    };
+
+    // Geometric panel grid wrapped cleanly around equirectangular UV
+    const cols = 6;
+    const rows = 3;
+    const cellW = 1024 / cols;
+    const cellH = 512 / rows;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c <= cols; c++) {
+        const offsetX = (r % 2) * (cellW * 0.5);
+        const cx = c * cellW + offsetX;
+        const cy = (r + 0.5) * cellH;
+        // Outer white hex/star panel seam
+        drawPolygonPanel(ctx, cx, cy, cellW * 0.52, cellH * 0.54, 6, Math.PI / 6, null, '#475569', 3.5);
+        drawPolygonPanel(bCtx, cx * 0.5, cy * 0.5, cellW * 0.26, cellH * 0.27, 6, Math.PI / 6, null, '#242424', 3.0);
+
+        // Dark tactical obsidian geometric motif with gold trim edge
+        drawPolygonPanel(ctx, cx, cy, cellW * 0.27, cellH * 0.28, 5, -Math.PI / 2, '#131A26', '#D4AF37', 3.2);
+        drawPolygonPanel(bCtx, cx * 0.5, cy * 0.5, cellW * 0.135, cellH * 0.14, 5, -Math.PI / 2, null, '#181818', 2.4);
+
+        // Inner triangular gold speed-mark accents
+        ctx.strokeStyle = '#C9A233';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - cellW * 0.14, cy);
+        ctx.lineTo(cx, cy - cellH * 0.13);
+        ctx.lineTo(cx + cellW * 0.14, cy);
+        ctx.stroke();
+      }
+    }
+
+    // Polar caps + equatorial MAYDAN championship gold-and-slate band
+    ctx.fillStyle = '#131A26';
+    ctx.fillRect(0, 0, 1024, 34);
+    ctx.fillRect(0, 478, 1024, 34);
+    ctx.strokeStyle = '#D4AF37';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 34);
+    ctx.lineTo(1024, 34);
+    ctx.moveTo(0, 478);
+    ctx.lineTo(1024, 478);
+    ctx.stroke();
+
+    // Subtle MAYDAN match stamp on equatorial panels
+    ctx.fillStyle = '#D4AF37';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    for (let x = 170; x < 1024; x += 341) {
+      ctx.fillText('MAYDAN PRO', x, 260);
+    }
+
+    tex.update();
+    bumpTex.update();
+
+    const mat = new PBRMaterial('mat_football', this.scene);
+    mat.albedoTexture = tex;
+    mat.bumpTexture = bumpTex;
+    mat.bumpTexture.level = 0.72;
+    mat.metallic = 0.08;
+    mat.roughness = 0.34;
+    sphere.material = mat;
+    sphere.receiveShadows = true;
+    this.shadowGenerator.addShadowCaster(sphere);
+
+    ballNode.position.set(0, BALL_RADIUS_M, -3.28);
+    return ballNode;
+  }
+
+  private buildBallShadowDisc(): Mesh {
+    const disc = MeshBuilder.CreateDisc(
+      'maydan_ball_shadow_disc',
+      { radius: BALL_RADIUS_M * 1.55, tessellation: 24 },
+      this.scene
+    );
+    disc.rotation.x = Math.PI / 2;
+    disc.position.set(0, 0.014, -3.28);
+    disc.isPickable = false;
+
+    const shadowTex = new DynamicTexture('ball_shadow_radial_tex', { width: 128, height: 128 }, this.scene, true);
+    shadowTex.hasAlpha = true;
+    const sCtx = shadowTex.getContext();
+    sCtx.clearRect(0, 0, 128, 128);
+    const grad = sCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 128, 128);
+    shadowTex.update();
+
+    const mat = new StandardMaterial('mat_ball_shadow_disc', this.scene);
+    mat.diffuseColor = Color3.Black();
+    mat.opacityTexture = shadowTex;
+    mat.disableLighting = true;
+    mat.specularColor = Color3.Black();
+    mat.alpha = 0.56;
+    disc.material = mat;
+    return disc;
+  }
+
+  private buildWaypointRing(): Mesh {
+    const ring = MeshBuilder.CreateTorus(
+      'pitch_waypoint_ring',
+      { diameter: 0.9, thickness: 0.06, tessellation: 28 },
+      this.scene
+    );
+    const mat = new StandardMaterial('mat_waypoint_ring', this.scene);
+    mat.diffuseColor = Color3.FromHexString('#F5C518');
+    mat.emissiveColor = Color3.FromHexString('#B58A0E');
+    ring.material = mat;
+    ring.position.y = 0.03;
+    ring.isVisible = false;
+    return ring;
+  }
+
+  public setWaypointMarker(waypoint: { x: number; z: number } | null): void {
+    if (!waypoint) {
+      this.waypointRing.isVisible = false;
+      return;
+    }
+    this.waypointRing.position.x = waypoint.x;
+    this.waypointRing.position.z = waypoint.z;
+    this.waypointRing.isVisible = true;
+  }
+
+  private getPresetAngles(preset: CameraPresetId): { alpha: number; beta: number; radius: number } {
+    switch (preset) {
+      case 'stadium_aerial':
+        return { alpha: -0.78, beta: 0.78, radius: 112.0 };
+      case 'stadium_exterior':
+        return { alpha: -2.32, beta: 1.38, radius: 160.0 };
+      case 'broadcast':
+        return { alpha: -Math.PI / 2, beta: 1.04, radius: 13.5 };
+      case 'tactical_overview':
+        return { alpha: -Math.PI / 2, beta: 0.62, radius: 25.0 };
+      case 'follow':
+        return { alpha: -Math.PI / 2, beta: 1.15, radius: 6.4 };
+      case 'player_track':
+        return { alpha: -Math.PI / 2 + 0.32, beta: 1.24, radius: 5.2 };
+      case 'low_action':
+        return { alpha: -Math.PI / 2 + 0.42, beta: 1.35, radius: 4.5 };
+      case 'action_closeup':
+        return { alpha: -Math.PI / 2 + 0.56, beta: 1.28, radius: 3.1 };
+      case 'touchline':
+        return { alpha: -0.18, beta: 1.18, radius: 14.5 };
+      case 'topdown':
+        return { alpha: -Math.PI / 2, beta: 0.28, radius: 27.0 };
+      case 'side':
+        return { alpha: 0, beta: 1.38, radius: 4.6 };
+      case 'front':
+        return { alpha: Math.PI / 2, beta: 1.36, radius: 4.4 };
+      case 'rear':
+        return { alpha: -Math.PI / 2, beta: 1.34, radius: 4.4 };
+      case 'three_quarter':
+        return { alpha: Math.PI / 4, beta: 1.18, radius: 5.0 };
+    }
+  }
+
+  private resolveTargetForPreset(
+    preset: CameraPresetId,
+    focusPos: { x: number; z: number }
+  ): { x: number; y: number; z: number } {
+    if (preset === 'stadium_exterior') {
+      return { x: 0, y: 9.5, z: 0 };
+    }
+    if (preset === 'stadium_aerial') {
+      return { x: 0, y: 4.0, z: 0 };
+    }
+    if (preset === 'topdown' || preset === 'tactical_overview') {
+      return {
+        x: focusPos.x * 0.5,
+        y: preset === 'topdown' ? 0.2 : 0.6,
+        z: focusPos.z * 0.5,
+      };
+    }
+    if (preset === 'action_closeup' || preset === 'low_action') {
+      return { x: focusPos.x, y: 0.85, z: focusPos.z };
+    }
+    return { x: focusPos.x, y: 1.0, z: focusPos.z };
+  }
+
+  public setCameraPreset(
+    preset: CameraPresetId,
+    focusPos: { x: number; z: number },
+    smoothTransition = false
+  ): void {
+    this.cameraPreset = preset;
+    const angles = this.getPresetAngles(preset);
+    const target = this.resolveTargetForPreset(preset, focusPos);
+    const isLargeArchitecturalJump =
+      preset === 'stadium_exterior' ||
+      preset === 'stadium_aerial' ||
+      Math.abs(angles.radius - this.camera.radius) > 30;
+
+    if (smoothTransition && !isLargeArchitecturalJump) {
+      this.cameraGoal = { ...angles, active: true };
+      return;
+    }
+
+    this.cameraGoal = { ...angles, active: false };
+    this.camera.inertialAlphaOffset = 0;
+    this.camera.inertialBetaOffset = 0;
+    this.camera.inertialRadiusOffset = 0;
+    this.camera.setTarget(new Vector3(target.x, target.y, target.z));
+    this.camera.alpha = angles.alpha;
+    this.camera.beta = angles.beta;
+    this.camera.radius = angles.radius;
+  }
+
+  public updateCameraTracking(focusPos: { x: number; z: number }, dtSec: number): void {
+    const lerp = Math.min(1, dtSec * 5.5);
+    const target = this.resolveTargetForPreset(this.cameraPreset, focusPos);
+    this.desiredCameraTarget.set(target.x, target.y, target.z);
+    Vector3.LerpToRef(this.camera.target, this.desiredCameraTarget, lerp, this.camera.target);
+
+    if (this.cameraGoal.active) {
+      const camLerp = Math.min(1, dtSec * 3.8);
+      this.camera.alpha += (this.cameraGoal.alpha - this.camera.alpha) * camLerp;
+      this.camera.beta += (this.cameraGoal.beta - this.camera.beta) * camLerp;
+      this.camera.radius += (this.cameraGoal.radius - this.camera.radius) * camLerp;
+      if (
+        Math.abs(this.cameraGoal.alpha - this.camera.alpha) < 0.004 &&
+        Math.abs(this.cameraGoal.beta - this.camera.beta) < 0.004 &&
+        Math.abs(this.cameraGoal.radius - this.camera.radius) < 0.05
+      ) {
+        this.cameraGoal.active = false;
+      }
+    }
+  }
+
+  public getBackendDescription(): { backend: string; webglSupported: boolean } {
+    const webglVersion = this.engine.webGLVersion;
+    return {
+      backend: webglVersion >= 2 ? 'Babylon.js WebGL2' : 'Babylon.js WebGL1',
+      webglSupported: true,
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.resizeRafId !== null) {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost, false);
+    this.canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored, false);
+    this.engine.stopRenderLoop();
+    this.arenaRig.dispose();
+    this.scene.dispose();
+    this.engine.dispose();
+  }
+}

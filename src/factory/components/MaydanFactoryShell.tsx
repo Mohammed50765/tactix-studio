@@ -1,11 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Palette, SlidersHorizontal } from 'lucide-react';
 import { MaydanStudio } from '../../maydan6v6/MaydanStudio';
+
+const LazyHoloSimModule = lazy(() => import('../../holosim/HoloSimModule'));
+const LazyHumanMotionWorkspace = lazy(
+  () => import('../../humanMotionEngine/components/HumanMotionWorkspace')
+);
 import {
   createAIProviderAdapter,
   loadStoredByokKeys,
   StoredByokKeys,
 } from '../aiProvider';
+import { BUILTIN_BRAND_PACKS, resolveActiveBrandPack } from '../brandPacks';
 import {
   createDefaultFactoryStore,
   exportIdeasToCsv,
@@ -15,15 +21,20 @@ import {
 import {
   createCustomIdeaRecord,
   generateDeterministicIdea,
-  generateIdeaBatch,
   generateProductionPackage18,
-  runTacticalRoulette,
 } from '../ideaEngine';
+import {
+  buildVaultIdeaRecord,
+  isLegacyRoboticIdea,
+  ProVaultReelEntry,
+  THIRD_MAN_MIRROR_35S_PRESET,
+} from '../proVault30s';
 import { evaluateIdeaScore } from '../scoringAndGates';
 import { parseArabicScriptToStoryboard } from '../tacticalMoves';
 import {
   AIProviderType,
   BatchCheckpoint,
+  BrandPack,
   CognitiveFormat,
   DEFAULT_FACTORY_SETTINGS,
   EvidenceTier,
@@ -40,30 +51,55 @@ import {
   ReelLanguage,
   ScoringWeights,
 } from '../types';
+import { BilingualToggle } from './BilingualToggle';
+import { BrandPacksView } from './BrandPacksView';
 import { FactoryRendererView } from './FactoryRendererView';
 import { IdeaBankView } from './IdeaBankView';
 import { PerformanceView } from './PerformanceView';
 import { PlayerBlueprintsView } from './PlayerBlueprintsView';
 import { ProductionStudioView } from './ProductionStudioView';
 import { SettingsModal } from './SettingsModal';
+import { MaydanHqWorkspace } from '../../hq/components/MaydanHqWorkspace';
+import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
+import { HqVideoProject } from '../../hq/types';
 
-type WorkspaceTab = 'bank' | 'studio' | 'renderer' | 'players' | 'performance' | 'classic';
+type WorkspaceTab =
+  | 'hq'
+  | 'bank'
+  | 'studio'
+  | 'renderer'
+  | 'brand_packs'
+  | 'players'
+  | 'performance'
+  | 'classic'
+  | 'holosim'
+  | 'human_motion';
 
 function buildNavTabs(lang: ReelLanguage): Array<{ id: WorkspaceTab; label: string }> {
   return [
-    { id: 'bank', label: 'بنك الأفكار' },
-    { id: 'studio', label: 'استوديو الإخراج' },
-    { id: 'renderer', label: 'محرك الـ 3D' },
-    { id: 'players', label: lang === 'en' ? '⭐ Player Blueprints' : '⭐ نجوم التكتيك' },
-    { id: 'performance', label: 'ذاكرة الأداء' },
-    { id: 'classic', label: 'حلقات MAYDAN' },
+    { id: 'bank', label: lang === 'en' ? 'Million-View Vault' : 'خزنة المليون' },
+    { id: 'renderer', label: lang === 'en' ? 'One-Script 3D Studio' : 'المخرج الواحد 3D' },
+    { id: 'players', label: lang === 'en' ? 'Player Blueprints' : 'نجوم التكتيك' },
+    { id: 'studio', label: lang === 'en' ? 'Script Studio (18)' : 'استوديو الإخراج' },
+    { id: 'brand_packs', label: lang === 'en' ? 'Brand Packs' : 'هويات العرض' },
+    { id: 'performance', label: lang === 'en' ? 'Performance Memory' : 'ذاكرة الأداء' },
+    { id: 'hq', label: lang === 'en' ? 'MAYDAN HQ' : 'MAYDAN HQ | مقر الشركة' },
+    { id: 'holosim', label: 'HoloSim 3D' },
+    { id: 'human_motion', label: lang === 'en' ? 'Human Motion 3D' : 'محرك الحركة البشرية 3D' },
+    { id: 'classic', label: lang === 'en' ? 'Classic Episodes' : 'حلقات MAYDAN' },
   ];
 }
 
 function getInitialTab(): WorkspaceTab {
   if (typeof window === 'undefined') return 'bank';
   const params = new URLSearchParams(window.location.search);
-  if (params.has('preset')) return 'classic';
+  const tab = params.get('tab');
+  if (tab === 'human_motion' || params.has('human_motion')) return 'human_motion';
+  if (tab === 'holosim' || params.has('holosim')) return 'holosim';
+  if (tab === 'studio') return 'studio';
+  if (tab === 'renderer') return 'renderer';
+  if (tab === 'hq') return 'hq';
+  if (tab === 'classic' || params.has('preset')) return 'classic';
   return 'bank';
 }
 
@@ -103,7 +139,6 @@ export const MaydanFactoryShell: React.FC = () => {
   if (!storeRef.current) {
     storeRef.current = createDefaultFactoryStore();
   }
-  const stopBatchRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(getInitialTab);
   const [reelLanguage, setReelLanguage] = useState<ReelLanguage>('ar');
@@ -111,18 +146,23 @@ export const MaydanFactoryShell: React.FC = () => {
   const [ideas, setIdeas] = useState<IdeaRecord[]>([]);
   const [performanceLogs, setPerformanceLogs] = useState<PerformanceLog[]>([]);
   const [playerAssets, setPlayerAssets] = useState<Record<string, PlayerAssetRecord>>({});
+  const [brandPacks, setBrandPacks] = useState<BrandPack[]>(BUILTIN_BRAND_PACKS);
   const [settings, setSettings] = useState<FactorySettings>(DEFAULT_FACTORY_SETTINGS);
   const [checkpoint, setCheckpoint] = useState<BatchCheckpoint | null>(null);
   const [selectedIdeaId, setSelectedIdeaId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingDirectorScript, setPendingDirectorScript] = useState<{
+    script: string;
+    titleHint?: string;
+    pitchFormat?: PitchFormat;
+  } | null>(null);
 
-  const [isGeneratingBatch, setIsGeneratingBatch] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ProviderConnectionStatus>(() =>
     buildInitialConnectionStatus('offline')
   );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [keysVersion, setKeysVersion] = useState(0);
+  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -137,27 +177,85 @@ export const MaydanFactoryShell: React.FC = () => {
   const hydrateFromStore = useCallback(async () => {
     const store = storeRef.current!;
     try {
-      const [loadedIdeas, loadedPerf, loadedSettings, loadedCheckpoint, loadedAssets] =
+      const [loadedIdeas, loadedPerf, loadedSettings, loadedCheckpoint, loadedAssets, loadedPacks] =
         await Promise.all([
           store.getAllIdeas(),
           store.getAllPerformance(),
           store.getSettings(),
           store.getBatchCheckpoint(),
           store.getAllPlayerAssets(),
+          store.getBrandPacks(),
         ]);
-      setIdeas(loadedIdeas);
+      // Upgrade any previously cached 35s Mirror Trick preset to V3 (all 12 discs numbered 1-11 + natural Arabic role copy + zero AR REWIND)
+      let migratedMirror = false;
+      const hydratedIdeas = loadedIdeas.map((item) => {
+        const isMirrorPreset =
+          item.id.startsWith(THIRD_MAN_MIRROR_35S_PRESET.id) ||
+          item.id.startsWith(`vault-${THIRD_MAN_MIRROR_35S_PRESET.id}`) ||
+          item.title === THIRD_MAN_MIRROR_35S_PRESET.titleAr;
+        const firstScene = item.production?.scenes?.[0];
+        const secondScene = item.production?.scenes?.[1];
+        const rewindScene = item.production?.scenes?.[4];
+        const hasUpdatedMirrorV3 =
+          firstScene?.tokenOverrides?.some((o) => o.id === 'LCB' && o.label === '6') &&
+          firstScene?.tokenOverrides?.some((o) => o.id === 'CM' && o.label === '9') &&
+          firstScene?.tokenOverrides?.some((o) => o.id === 'ST' && o.label === '10') &&
+          firstScene?.tokenOverrides?.some((o) => o.id === 'O3' && o.label === '4') &&
+          firstScene?.tokenOverrides?.some((o) => o.id === 'O4' && o.label === '5') &&
+          firstScene?.tokenOverrides?.every((o) => /^[1-9]$|^1[01]$/.test(o.label ?? '')) &&
+          firstScene?.actorTracks?.some(
+            (t) => t.tokenId === 'CM' && Math.abs(t.from.x - 0.72) < 0.01 && Math.abs(t.from.y - 0.49) < 0.01
+          ) &&
+          !secondScene?.voiceLine?.includes('تسعة') &&
+          !item.hookPreview.includes('6') &&
+          !rewindScene?.turfBadges?.some((b) => /REWIND/i.test(b.textAr));
+        if (isMirrorPreset && !hasUpdatedMirrorV3) {
+          migratedMirror = true;
+          const fresh = buildVaultIdeaRecord(THIRD_MAN_MIRROR_35S_PRESET, loadedIdeas, loadedSettings);
+          return {
+            ...fresh,
+            id: item.id,
+            serialNumber: item.serialNumber,
+            createdAt: item.createdAt,
+          };
+        }
+        return item;
+      });
+      if (migratedMirror) {
+        void Promise.all(
+          hydratedIdeas
+            .filter(
+              (item) =>
+                item.id.startsWith(THIRD_MAN_MIRROR_35S_PRESET.id) ||
+                item.id.startsWith(`vault-${THIRD_MAN_MIRROR_35S_PRESET.id}`) ||
+                item.title === THIRD_MAN_MIRROR_35S_PRESET.titleAr
+            )
+            .map((item) => store.putIdea(item))
+        );
+      }
+      setIdeas(hydratedIdeas);
       setPerformanceLogs(loadedPerf);
       setSettings(loadedSettings);
       setCheckpoint(loadedCheckpoint);
+      const normalizedPacks = (loadedPacks.length > 0 ? loadedPacks : BUILTIN_BRAND_PACKS).map(
+        (pack) =>
+          pack.isBuiltIn && pack.handle.toLowerCase() === '@maydan.6v6'
+            ? { ...pack, handle: '@Maydan.tactics' }
+            : pack
+      );
+      setBrandPacks(normalizedPacks);
+      if (loadedPacks.some((p) => p.isBuiltIn && p.handle.toLowerCase() === '@maydan.6v6')) {
+        void store.saveBrandPacks(normalizedPacks);
+      }
       const assetMap: Record<string, PlayerAssetRecord> = {};
       for (const a of loadedAssets) {
         assetMap[a.playerId] = a;
       }
       setPlayerAssets(assetMap);
       setConnectionStatus(buildInitialConnectionStatus(loadedSettings.provider));
-      if (loadedIdeas.length > 0) {
+      if (hydratedIdeas.length > 0) {
         setSelectedIdeaId((prev) =>
-          prev && loadedIdeas.some((i) => i.id === prev) ? prev : loadedIdeas[0]!.id
+          prev && hydratedIdeas.some((i) => i.id === prev) ? prev : hydratedIdeas[0]!.id
         );
       }
     } finally {
@@ -174,135 +272,17 @@ export const MaydanFactoryShell: React.FC = () => {
     [ideas, selectedIdeaId]
   );
 
+  const activeBrandPack = useMemo(
+    () => resolveActiveBrandPack(brandPacks, settings.activeBrandPackId),
+    [brandPacks, settings.activeBrandPackId]
+  );
+
   const aiAdapter = useMemo(() => {
     void keysVersion;
     return createAIProviderAdapter(settings.provider, loadStoredByokKeys());
   }, [settings.provider, keysVersion]);
 
   const calibratedFromAccountData = performanceLogs.length >= 2;
-
-  const handleGenerateBatch = useCallback(
-    async (requestedSize: 5 | 10 | 20 | 50, resume: boolean) => {
-      if (isGeneratingBatch) return;
-      const store = storeRef.current!;
-      stopBatchRef.current = false;
-
-      const isResumingPaused = Boolean(
-        resume && checkpoint && checkpoint.paused && checkpoint.generatedCount < checkpoint.targetTotal
-      );
-
-      const remainingTarget = isResumingPaused
-        ? Math.max(1, checkpoint!.targetTotal - checkpoint!.generatedCount)
-        : requestedSize;
-
-      const clampedBatchSize: 5 | 10 | 20 | 50 =
-        remainingTarget <= 5
-          ? 5
-          : remainingTarget <= 10
-            ? 10
-            : remainingTarget <= 20
-              ? 20
-              : 50;
-
-      const startCursor =
-        isResumingPaused ? checkpoint!.cursorIndex : checkpoint?.cursorIndex ?? ideas.length;
-      const alreadyDone = isResumingPaused ? checkpoint!.generatedCount : 0;
-      const totalRequested = isResumingPaused ? checkpoint!.targetTotal : requestedSize;
-
-      setIsGeneratingBatch(true);
-      setBatchProgress({ done: alreadyDone, total: totalRequested });
-
-      let latestCursor = startCursor;
-      let latestDoneInBatch = 0;
-
-      try {
-        const result = await generateIdeaBatch({
-          batchSize: clampedBatchSize,
-          startCursor,
-          existingIdeas: ideas,
-          settings,
-          calibratedFromAccountData,
-          shouldStop: () =>
-            stopBatchRef.current || alreadyDone + latestDoneInBatch >= totalRequested,
-          onIdeaGenerated: async (idea, cursor, doneInBatch) => {
-            latestCursor = cursor;
-            latestDoneInBatch = doneInBatch;
-            await store.putIdea(idea);
-
-            const nextCp: BatchCheckpoint = {
-              id: 'active-batch',
-              targetTotal: totalRequested,
-              generatedCount: alreadyDone + doneInBatch,
-              batchSize: requestedSize,
-              cursorIndex: cursor,
-              paused: false,
-              lastUpdatedAt: Date.now(),
-            };
-            await store.saveBatchCheckpoint(nextCp);
-            setCheckpoint(nextCp);
-            setIdeas((prev) => [idea, ...prev]);
-            setBatchProgress({ done: alreadyDone + doneInBatch, total: totalRequested });
-
-            // Yield briefly so UI renders live progress & Stop button responds immediately
-            await new Promise((r) => window.setTimeout(r, 8));
-          },
-        });
-
-        const totalDoneNow = alreadyDone + result.created.length;
-        const wasPaused = stopBatchRef.current && totalDoneNow < totalRequested;
-        const finalCp: BatchCheckpoint = {
-          id: 'active-batch',
-          targetTotal: totalRequested,
-          generatedCount: totalDoneNow,
-          batchSize: requestedSize,
-          cursorIndex: result.nextCursor || latestCursor,
-          paused: wasPaused,
-          lastUpdatedAt: Date.now(),
-        };
-        await store.saveBatchCheckpoint(finalCp);
-        setCheckpoint(finalCp);
-
-        if (result.created.length > 0 && !selectedIdeaId) {
-          setSelectedIdeaId(result.created[0]!.id);
-        }
-        showToast(
-          wasPaused
-            ? `تم الإيقاف المؤقت وحفظ ${result.created.length} فكرة في IndexedDB — يمكنك الاستكمال لاحقاً.`
-            : `تم توليد وحفظ ${result.created.length} فكرة تكتيكية جديدة دون تكرار.`
-        );
-      } finally {
-        setIsGeneratingBatch(false);
-        setBatchProgress(null);
-      }
-    },
-    [
-      isGeneratingBatch,
-      checkpoint,
-      ideas,
-      settings,
-      calibratedFromAccountData,
-      selectedIdeaId,
-      showToast,
-    ]
-  );
-
-  const handleStopBatch = useCallback(() => {
-    stopBatchRef.current = true;
-  }, []);
-
-  const handleTacticalRoulette = useCallback(async () => {
-    const store = storeRef.current!;
-    const rouletteIdea = runTacticalRoulette({
-      existingIdeas: ideas,
-      settings,
-      calibratedFromAccountData,
-    });
-    await store.putIdea(rouletteIdea);
-    setIdeas((prev) => [rouletteIdea, ...prev]);
-    setSelectedIdeaId(rouletteIdea.id);
-    setActiveTab('studio');
-    showToast(`قرعة تكتيكية: تم توليد «${rouletteIdea.title}» وتجهيز حزمة الإنتاج الـ 18.`);
-  }, [ideas, settings, calibratedFromAccountData, showToast]);
 
   const handleAddCustomIdea = useCallback(
     async (input: {
@@ -353,6 +333,48 @@ export const MaydanFactoryShell: React.FC = () => {
     },
     [selectedIdeaId]
   );
+
+  const handleLaunchVaultEpisode = useCallback(
+    async (
+      entry: ProVaultReelEntry,
+      targetTab: 'renderer' | 'studio',
+      autoPlay?: boolean
+    ) => {
+      const store = storeRef.current!;
+      const vaultIdea = buildVaultIdeaRecord(entry, ideas, settings);
+      await store.putIdea(vaultIdea);
+      setIdeas((prev) => [vaultIdea, ...prev]);
+      setSelectedIdeaId(vaultIdea.id);
+      setActiveTab(targetTab);
+      if (autoPlay && targetTab === 'renderer') {
+        setAutoPlayTrigger((n) => n + 1);
+      }
+      showToast(
+        reelLanguage === 'en'
+          ? `Loaded Pro Vault episode: ${entry.seriesTagEn} — ${entry.titleEn}`
+          : `تم فتح وتشغيل السيناريو: ${entry.titleAr}`
+      );
+    },
+    [ideas, settings, reelLanguage, showToast]
+  );
+
+  const handlePurgeLegacyRoboticIdeas = useCallback(async () => {
+    const store = storeRef.current!;
+    const toRemove = ideas.filter(isLegacyRoboticIdea);
+    if (toRemove.length === 0) {
+      showToast('لا توجد أفكار آلية قديمة للحذف.');
+      return;
+    }
+    await Promise.all(toRemove.map((item) => store.deleteIdea(item.id)));
+    const removedIds = new Set(toRemove.map((i) => i.id));
+    setIdeas((prev) => prev.filter((item) => !removedIds.has(item.id)));
+    if (selectedIdeaId && removedIds.has(selectedIdeaId)) {
+      setSelectedIdeaId(null);
+    }
+    showToast(
+      `تم حذف ${toRemove.length} فكرة آلية قديمة بنجاح مع الاحتفاظ بكل حلقات الخزنة والنجوم والسكربتات الخاصة.`
+    );
+  }, [ideas, selectedIdeaId, showToast]);
 
   const ensureProductionAndNavigate = useCallback(
     async (idea: IdeaRecord, targetTab: 'studio' | 'renderer') => {
@@ -592,6 +614,86 @@ export const MaydanFactoryShell: React.FC = () => {
     [settings]
   );
 
+  const handleSaveBrandPacks = useCallback(async (packs: BrandPack[]) => {
+    const store = storeRef.current!;
+    await store.saveBrandPacks(packs);
+    setBrandPacks(packs);
+  }, []);
+
+  const handleSelectActiveBrandPack = useCallback(
+    (packId: string) => {
+      void handleUpdatePartialSettings({ activeBrandPackId: packId });
+    },
+    [handleUpdatePartialSettings]
+  );
+
+  const handleCreateProductionFromDirector = useCallback(
+    async (pkg: ProductionPackage18, pitchFormat: PitchFormat, titleHint?: string) => {
+      const store = storeRef.current!;
+      const created = createCustomIdeaRecord({
+        title: titleHint?.trim() || pkg.title,
+        pitchFormat,
+        pillar: 'off_ball',
+        cognitiveFormat: 'صدمة خطأ وحل',
+        problemSummary: pkg.scenes[1]?.voiceLine || pkg.selectedHook,
+        tacticalSolution: pkg.finalRevealAndSaveRule.ruleLine1 || pkg.scenes[2]?.voiceLine || pkg.title,
+        hookPreview: pkg.selectedHook,
+        evidenceTier: 'فرضية إبداعية تحتاج اختباراً',
+        existingIdeas: ideas,
+        weights: settings.scoringWeights,
+        calibratedFromAccountData,
+      });
+
+      const savedIdea: IdeaRecord = {
+        ...created,
+        production: pkg,
+        status: created.scoring.tacticalGate.passed ? 'جاهز للإنتاج' : 'يحتاج مراجعة تكتيكية',
+      };
+
+      await store.putIdea(savedIdea);
+      setIdeas((prev) => [savedIdea, ...prev]);
+      setSelectedIdeaId(savedIdea.id);
+      setActiveTab('renderer');
+      showToast(
+        reelLanguage === 'en'
+          ? `Director built ${pkg.scenes.length} synchronized 3D scenes.`
+          : `تم بناء ${pkg.scenes.length} مشاهد 3D متزامنة من السكربت وحفظها.`
+      );
+    },
+    [ideas, settings.scoringWeights, calibratedFromAccountData, reelLanguage, showToast]
+  );
+
+  const handleLaunchDirectorWithScript = useCallback(
+    (script: string, titleHint?: string, pitchFormat?: PitchFormat) => {
+      setPendingDirectorScript({ script, titleHint, pitchFormat });
+      setActiveTab('renderer');
+    },
+    []
+  );
+
+  const handleClearPendingDirectorScript = useCallback(() => {
+    setPendingDirectorScript(null);
+  }, []);
+
+  const handleGenerateReplyReelFromComment = useCallback(
+    (comment: string, log: PerformanceLog) => {
+      const cleanComment = comment.trim();
+      const script = [
+        `كثيرين كتبوا: "${cleanComment}" — خلينا نشرح الحقيقة على الملعب في 25 ثانية!`,
+        `أغلب اللاعبين يظنون أن ${log.title} خطأ فردي، لكن الحقيقة إن زاوية التمركز هي التي تكشف المساحة.`,
+        `الحل العملي بالملعب: افتح زاوية الاستلام قبل وصول الكرة وغطِّ العمق مباشرة.`,
+        `احفظ القاعدة وشاركنا رأيك بالتعليقات: مع أم ضد هذا الحل؟`,
+      ].join('\n');
+      handleLaunchDirectorWithScript(
+        script,
+        `رد تكتيكي: ${cleanComment.slice(0, 48)}`,
+        log.pitchFormat
+      );
+      showToast('تم تجهيز سكربت الرد على التعليق داخل المخرج الواحد 3D.');
+    },
+    [handleLaunchDirectorWithScript, showToast]
+  );
+
   const handleTestConnection = useCallback(
     async (provider: AIProviderType, keys: StoredByokKeys) => {
       const adapter = createAIProviderAdapter(provider, keys);
@@ -636,6 +738,23 @@ export const MaydanFactoryShell: React.FC = () => {
       );
     },
     [reelLanguage, showToast]
+  );
+
+  const handleSendHqProjectTo3D = useCallback(
+    async (project: HqVideoProject) => {
+      const store = storeRef.current!;
+      const converted = convertHqProjectToFactoryIdea(project, ideas, settings);
+      await store.putIdea(converted);
+      setIdeas((prev) => [converted, ...prev]);
+      setSelectedIdeaId(converted.id);
+      setActiveTab('renderer');
+      showToast(
+        reelLanguage === 'en'
+          ? `Sent "${project.titleEn}" Blueprint to the 3D Pitch Engine.`
+          : `تم إرسال «${project.titleAr}» إلى محرك الملعب الـ 3D بنجاح.`
+      );
+    },
+    [ideas, settings, reelLanguage, showToast]
   );
 
   const handleExportJson = useCallback(async () => {
@@ -690,64 +809,61 @@ export const MaydanFactoryShell: React.FC = () => {
   const navTabs = useMemo(() => buildNavTabs(reelLanguage), [reelLanguage]);
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#080A0D] text-[#F3F3EE] flex flex-col">
-      {/* Compact 3-Zone Top Bar (strictly <= 15% mobile viewport height) */}
-      <header className="sticky top-0 z-40 bg-[#0B0E13]/95 backdrop-blur border-b border-[#1D222B]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-12 sm:h-14 flex items-center justify-between gap-4 lg:gap-8">
+    <div dir="rtl" className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex flex-col">
+      {/* Compact Obsidian Top Bar (strictly clean single row) */}
+      <header className="sticky top-0 z-40 bg-[#090B0E]/95 backdrop-blur border-b border-white/[0.08]">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-13 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('bank')}
-            className="flex items-center gap-2 whitespace-nowrap shrink-0 text-right group"
+            onClick={() => setActiveTab('renderer')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-right group"
           >
-            <span className="text-base sm:text-lg font-black tracking-tight text-[#D4AF37]">
+            <span className="text-base sm:text-lg font-black tracking-tight text-[#F5C518] font-en-display">
               MAYDAN
             </span>
-            <span className="hidden md:inline text-[11px] font-medium text-[#8B93A1]">
-              محرك الريلز الكروية
+            <span className="hidden sm:inline text-[11px] font-medium text-[#94A3B8]">
+              {reelLanguage === 'en' ? 'Tactical Reels Studio' : 'استوديو الريلز التكتيكية'}
             </span>
           </button>
 
-          {/* Zone 2: Primary Desktop Navigation */}
-          <nav
-            aria-label="مساحات عمل MAYDAN"
-            className="hidden md:flex items-center gap-1 lg:gap-2 overflow-x-auto"
-          >
-            {navTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`nav-tab-${tab.id}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-[#D4AF37]/15 text-[#F3D878] border border-[#D4AF37]/35'
-                      : 'text-[#9CA3AF] hover:text-[#F3F3EE] hover:bg-[#141922] border border-transparent'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Zone 2: Active Brand Pack Quick Switcher + Language + Settings */}
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-1.5 bg-[#12161D] border border-white/[0.08] rounded-lg px-2.5 py-1">
+              <Palette className="w-3.5 h-3.5 text-[#F5C518] shrink-0" />
+              <select
+                aria-label={reelLanguage === 'en' ? 'Active Brand Pack' : 'الهوية النشطة'}
+                value={activeBrandPack.id}
+                onChange={(e) => handleSelectActiveBrandPack(e.target.value)}
+                className="bg-transparent text-[11px] font-bold text-[#F4F5F7] focus:outline-none max-w-[165px] truncate cursor-pointer"
+              >
+                {brandPacks.map((pack) => (
+                  <option key={pack.id} value={pack.id} className="bg-[#12161D] text-[#F4F5F7]">
+                    {pack.clientLabel} ({pack.handle})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          {/* Zone 3: Single Primary Settings/Backup Action */}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="px-3 py-1.5 rounded-lg bg-[#141922] hover:bg-[#1C2330] border border-[#28303E] text-xs font-bold text-[#F3F3EE] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>الإعدادات والنسخ</span>
-          </button>
+            <BilingualToggle value={reelLanguage} onChange={setReelLanguage} />
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#12161D] hover:bg-[#191F29] border border-white/[0.08] text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#F5C518]" />
+              <span className="hidden sm:inline">
+                {reelLanguage === 'en' ? 'Settings & Backup' : 'الإعدادات والنسخ'}
+              </span>
+            </button>
+          </div>
         </div>
 
-        {/* Mobile Compact Horizontal Nav Strip (single 38px row -> total header 86px < 11% of 844px) */}
+        {/* Mobile / Tablet Compact Horizontal Nav Strip */}
         <nav
           aria-label="مساحات عمل MAYDAN للجوال"
-          className="md:hidden border-t border-[#181D26] px-2 py-1.5 flex items-center gap-1 overflow-x-auto"
+          className="lg:hidden border-t border-white/[0.06] px-2 py-1.5 flex items-center gap-1 overflow-x-auto"
         >
           {navTabs.map((tab) => {
             const active = activeTab === tab.id;
@@ -759,8 +875,8 @@ export const MaydanFactoryShell: React.FC = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-[#D4AF37]/15 text-[#F3D878] border border-[#D4AF37]/35'
-                    : 'text-[#9CA3AF] hover:text-[#F3F3EE] border border-transparent'
+                    ? 'bg-[#F5C518]/15 text-[#F5C518] border border-[#F5C518]/40'
+                    : 'text-[#94A3B8] hover:text-[#F4F5F7] border border-transparent'
                 }`}
               >
                 {tab.label}
@@ -775,88 +891,198 @@ export const MaydanFactoryShell: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 right-4 sm:right-auto sm:max-w-md z-50 bg-[#141922] border border-[#D4AF37]/45 text-[#F3F3EE] text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl"
+          className="fixed bottom-4 left-4 right-4 sm:right-auto sm:max-w-md z-50 bg-[#12161D] border border-[#F5C518]/50 text-[#F4F5F7] text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl"
         >
           {toastMsg}
         </div>
       )}
 
-      {/* Main Workspace */}
-      {activeTab === 'classic' ? (
-        <div className="flex-1">
-          <MaydanStudio />
-        </div>
-      ) : (
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-6">
-          {isHydrating ? (
-            <div className="bg-[#0F131A] border border-[#1E242E] rounded-xl p-10 text-center text-sm text-[#9CA3AF]">
-              جاري تحميل قاعدة بيانات MAYDAN المحلية (IndexedDB)...
+      {/* Main Obsidian Workstation Body: Desktop Sidebar + Focused Content */}
+      <div className="flex-1 flex min-w-0">
+        <aside
+          aria-label="تنقل الاستوديو"
+          className="hidden lg:flex w-56 shrink-0 flex-col justify-between bg-[#090B0E] border-l border-white/[0.08] p-3"
+        >
+          <nav aria-label="مساحات عمل MAYDAN" className="space-y-1">
+            {navTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`nav-tab-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full text-right px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center justify-between gap-2 ${
+                    active
+                      ? 'bg-[#12161D] text-[#F5C518] border border-[#F5C518]/40'
+                      : 'text-[#94A3B8] hover:text-[#F4F5F7] hover:bg-[#12161D]/60 border border-transparent'
+                  }`}
+                >
+                  <span className="truncate">{tab.label}</span>
+                  {active && <span className="w-1.5 h-1.5 rounded-full bg-[#F5C518] shrink-0" />}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Compact Active Brand Pack Card at Sidebar Footer */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('brand_packs')}
+            className="mt-4 text-right bg-[#12161D] border border-white/[0.08] hover:border-[#F5C518]/40 rounded-xl p-3 space-y-1.5 transition-colors"
+          >
+            <div className="flex items-center justify-between text-[10px] text-[#94A3B8]">
+              <span>{reelLanguage === 'en' ? 'Active Brand' : 'الهوية المفعّلة'}</span>
+              <span
+                className="w-2.5 h-2.5 rounded-sm border border-white/20"
+                style={{ backgroundColor: activeBrandPack.accentGold }}
+              />
             </div>
-          ) : activeTab === 'bank' ? (
-            <IdeaBankView
-              ideas={ideas}
-              checkpoint={checkpoint}
-              isGeneratingBatch={isGeneratingBatch}
-              batchProgress={batchProgress}
-              onGenerateBatch={(size, resume) => void handleGenerateBatch(size, resume)}
-              onStopBatch={handleStopBatch}
-              onTacticalRoulette={() => void handleTacticalRoulette()}
-              onAddCustomIdea={(input) => void handleAddCustomIdea(input)}
-              onUpdateIdea={(idea) => void handleUpdateIdea(idea)}
-              onDeleteIdea={(id) => void handleDeleteIdea(id)}
-              onOpenInStudio={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
-              onOpenInRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
-            />
-          ) : activeTab === 'studio' ? (
-            <ProductionStudioView
-              selectedIdea={selectedIdea}
-              ideas={ideas}
-              reelLanguage={reelLanguage}
-              onChangeReelLanguage={setReelLanguage}
-              onSelectIdea={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
-              onSaveProduction={(ideaId, prod) => void handleSaveProduction(ideaId, prod)}
-              onRegenerateProduction={(idea) => void handleRegenerateProduction(idea)}
-              onSendToRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
-              onEnhanceHookWithAI={handleEnhanceHookWithAI}
-            />
-          ) : activeTab === 'renderer' ? (
-            <FactoryRendererView
-              idea={selectedIdea}
-              settings={settings}
-              aiAdapter={aiAdapter}
-              reelLanguage={reelLanguage}
-              playerAssets={playerAssets}
-              onChangeReelLanguage={setReelLanguage}
-              onUpdateSettings={(patch) => void handleUpdatePartialSettings(patch)}
-              onSaveProduction={(ideaId, prod) => void handleSaveProduction(ideaId, prod)}
-              onCreateFromRawScript={(script, fmt) => void handleCreateFromRawScript(script, fmt)}
-            />
-          ) : activeTab === 'players' ? (
-            <PlayerBlueprintsView
-              ideas={ideas}
-              settings={settings}
-              reelLanguage={reelLanguage}
-              playerAssets={playerAssets}
-              onChangeReelLanguage={setReelLanguage}
-              onSavePlayerAsset={handleSavePlayerAsset}
-              onDeletePlayerAsset={handleDeletePlayerAsset}
-              onGenerateStarReel={handleGenerateStarReel}
-              onNotify={showToast}
-            />
-          ) : (
-            <PerformanceView
-              logs={performanceLogs}
-              ideas={ideas}
-              onAddLog={(log) => void handleAddPerformanceLog(log)}
-              onDeleteLog={(id) => void handleDeletePerformanceLog(id)}
-              onApplyCalibratedWeights={(weights) => void handleApplyCalibratedWeights(weights)}
-              onGenerateFromWinningPrinciple={(pillar, format) =>
-                void handleGenerateFromWinningPrinciple(pillar, format)
+            <div className="text-xs font-extrabold text-[#F4F5F7] truncate">
+              {activeBrandPack.clientLabel}
+            </div>
+            <div className="text-[11px] font-mono-tabular text-[#F5C518] truncate" dir="ltr">
+              {activeBrandPack.handle}
+            </div>
+          </button>
+        </aside>
+
+        {/* Active View Surface */}
+        {activeTab === 'human_motion' ? (
+          <div className="flex-1 min-w-0 bg-[#090B0E]">
+            <Suspense
+              fallback={
+                <div className="w-full h-[calc(100vh-52px)] bg-[#090B0E] flex items-center justify-center text-sm font-bold text-[#F5C518]">
+                  Loading Human Motion Engine (Babylon.js)...
+                </div>
               }
-            />
-          )}
-        </main>
-      )}
+            >
+              <LazyHumanMotionWorkspace
+                initialLang={reelLanguage === 'en' ? 'en' : 'ar'}
+                onOpenTacticalDiscStudio={() => setActiveTab('classic')}
+              />
+            </Suspense>
+          </div>
+        ) : activeTab === 'holosim' ? (
+          <div className="flex-1 min-w-0 bg-[#0B132B]">
+            <Suspense
+              fallback={
+                <div className="w-full h-[calc(100vh-52px)] bg-[#0B132B] flex items-center justify-center text-sm font-bold text-[#38BDF8]">
+                  Loading HoloSim 3D Engine...
+                </div>
+              }
+            >
+              <LazyHoloSimModule initialLang={reelLanguage === 'en' ? 'en' : 'ar'} />
+            </Suspense>
+          </div>
+        ) : activeTab === 'classic' ? (
+          <div className="flex-1 min-w-0">
+            <MaydanStudio language={reelLanguage} onLanguageChange={setReelLanguage} />
+          </div>
+        ) : (
+          <main className="flex-1 min-w-0 max-w-[1360px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
+            {isHydrating ? (
+              <div className="bg-[#12161D] border border-white/[0.08] rounded-xl p-10 text-center text-sm text-[#94A3B8]">
+                جاري تحميل قاعدة بيانات MAYDAN المحلية (IndexedDB)...
+              </div>
+            ) : activeTab === 'hq' ? (
+              <MaydanHqWorkspace
+                initialLanguage={reelLanguage}
+                onLanguageChange={setReelLanguage}
+                onSendProjectTo3D={(proj) => void handleSendHqProjectTo3D(proj)}
+                onNotify={showToast}
+              />
+            ) : activeTab === 'bank' ? (
+              <IdeaBankView
+                ideas={ideas}
+                reelLanguage={reelLanguage}
+                onAddCustomIdea={(input) => void handleAddCustomIdea(input)}
+                onUpdateIdea={(idea) => void handleUpdateIdea(idea)}
+                onDeleteIdea={(id) => void handleDeleteIdea(id)}
+                onOpenInStudio={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
+                onOpenInRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
+                onLaunchVaultEpisode={(entry, tab, autoPlay) =>
+                  void handleLaunchVaultEpisode(entry, tab, autoPlay)
+                }
+                onLaunchVaultInOneScript={(entry) => {
+                  const fullScript = entry.scenes.map((s) => s.voiceAr).join('\n');
+                  void handleLaunchVaultEpisode(entry, 'renderer', false);
+                  handleLaunchDirectorWithScript(fullScript, entry.titleAr, entry.pitchFormat);
+                }}
+                onPurgeLegacyRoboticIdeas={() => void handlePurgeLegacyRoboticIdeas()}
+                onSendToOneScriptDirector={(idea) => {
+                  const scriptLines = idea.production?.fullVoiceoverScript
+                    ? idea.production.fullVoiceoverScript
+                    : `${idea.hookPreview}\n${idea.problemSummary}\n${idea.tacticalSolution}`;
+                  handleLaunchDirectorWithScript(scriptLines, idea.title, idea.pitchFormat);
+                }}
+              />
+            ) : activeTab === 'studio' ? (
+              <ProductionStudioView
+                selectedIdea={selectedIdea}
+                ideas={ideas}
+                reelLanguage={reelLanguage}
+                onChangeReelLanguage={setReelLanguage}
+                onSelectIdea={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
+                onSaveProduction={(ideaId, prod) => void handleSaveProduction(ideaId, prod)}
+                onRegenerateProduction={(idea) => void handleRegenerateProduction(idea)}
+                onSendToRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
+                onEnhanceHookWithAI={handleEnhanceHookWithAI}
+              />
+            ) : activeTab === 'renderer' ? (
+              <FactoryRendererView
+                idea={selectedIdea}
+                settings={settings}
+                aiAdapter={aiAdapter}
+                reelLanguage={reelLanguage}
+                playerAssets={playerAssets}
+                activeBrandPack={activeBrandPack}
+                pendingDirectorScript={pendingDirectorScript}
+                autoPlayTrigger={autoPlayTrigger}
+                onClearPendingDirectorScript={handleClearPendingDirectorScript}
+                onChangeReelLanguage={setReelLanguage}
+                onUpdateSettings={(patch) => void handleUpdatePartialSettings(patch)}
+                onSaveProduction={(ideaId, prod) => void handleSaveProduction(ideaId, prod)}
+                onCreateFromRawScript={(script, fmt) => void handleCreateFromRawScript(script, fmt)}
+                onCreateProductionFromDirector={handleCreateProductionFromDirector}
+              />
+            ) : activeTab === 'brand_packs' ? (
+              <BrandPacksView
+                brandPacks={brandPacks}
+                activeBrandPackId={activeBrandPack.id}
+                language={reelLanguage}
+                onSelectActivePack={handleSelectActiveBrandPack}
+                onSaveBrandPacks={handleSaveBrandPacks}
+                onNotify={showToast}
+              />
+            ) : activeTab === 'players' ? (
+              <PlayerBlueprintsView
+                ideas={ideas}
+                settings={settings}
+                reelLanguage={reelLanguage}
+                playerAssets={playerAssets}
+                onChangeReelLanguage={setReelLanguage}
+                onSavePlayerAsset={handleSavePlayerAsset}
+                onDeletePlayerAsset={handleDeletePlayerAsset}
+                onGenerateStarReel={handleGenerateStarReel}
+                onNotify={showToast}
+              />
+            ) : (
+              <PerformanceView
+                logs={performanceLogs}
+                ideas={ideas}
+                onAddLog={(log) => void handleAddPerformanceLog(log)}
+                onDeleteLog={(id) => void handleDeletePerformanceLog(id)}
+                onApplyCalibratedWeights={(weights) => void handleApplyCalibratedWeights(weights)}
+                onGenerateFromWinningPrinciple={(pillar, format) =>
+                  void handleGenerateFromWinningPrinciple(pillar, format)
+                }
+                onGenerateReplyReelFromComment={handleGenerateReplyReelFromComment}
+              />
+            )}
+          </main>
+        )}
+      </div>
 
       {/* Settings, Dual-Mode BYOK & Portability Modal */}
       {settingsOpen && (

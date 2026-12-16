@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { GEMINI_TTS_VOICES, resolveGeminiTtsVoice } from '../audio/geminiVoices';
 import {
   CLIP_EDGE_MARGIN_SEC,
   CLIP_EDGE_SILENCE_THRESHOLD,
@@ -50,16 +51,67 @@ import {
   evaluateMaydan7v7_321Frame,
 } from './choreography7v7_321';
 import {
+  evaluate8v8_331CoverFrame,
+  evaluateMaydan8v8_331Frame,
+} from './choreography8v8_331';
+import {
+  evaluate7v7Break231CoverFrame,
+  evaluateMaydan7v7Break231Frame,
+} from './choreography7v7Break231';
+import {
+  VIRAL_3ROLES_FIXED_FPS,
+  VIRAL_3ROLES_MIN_SEPARATION,
+  VIRAL_3ROLES_SEED,
+  buildDefaultViral3RolesSchedule,
+  evaluateMaydanViral3RolesFrame,
+  evaluateViral3RolesCoverFrame,
+  resolveZeroOverlapPositions,
+} from './choreographyViral3Roles';
+import {
+  BUILD_OUT_331_BEAT_ENDS,
+  BUILD_OUT_331_COLORS,
+  BUILD_OUT_331_DEFAULT_SPEED,
+  BUILD_OUT_331_LOOP_TAIL_SEC,
+  evaluateBuildOut331CoverFrame,
+  evaluateMaydanBuildOut331Frame,
+} from './choreographyBuildOut331';
+import {
+  evaluateMaydanSidelineTrapFrame,
+  evaluateSidelineTrapCoverFrame,
+} from './choreographySidelineTrap6v6';
+import {
+  PEDRI_BELLINGHAM_BEAT_ENDS,
+  evaluateMaydanPedriBellinghamFrame,
+  evaluatePedriBellinghamCoverFrame,
+} from './choreographyPedriBellingham';
+import { getLocalizedClassicPreset, localizeClassicFrame } from './classicEnglish';
+import {
   ASPECT_RATIO_CONFIGS,
+  BUILD_OUT_331_STYLE_PROMPTS,
+  BUILD_OUT_331_VO_SCRIPTS,
+  DEFAULT_PEDRI_BELLINGHAM_SCRIPTS,
+  DEFAULT_SIDELINE_TRAP_SCRIPTS,
+  FC_VIRAL_3ROLES_STYLE_PROMPTS,
   MAYDAN_PRESETS,
   PRESET_5V5_BEAT_ENDS,
   PRESET_7V7_321_BEAT_ENDS,
+  PRESET_7V7_BREAK_231_BEAT_ENDS,
+  PRESET_8V8_331_BEAT_ENDS,
   PRESET_BLINDSIDE_BEAT_ENDS,
+  PRESET_BUILD_OUT_331_BEAT_ENDS,
+  PRESET_FC_VIRAL_3ROLES_BEAT_ENDS,
   PRESET_LIST,
+  PRESET_PEDRI_BELLINGHAM_BEAT_ENDS,
   PRESET_POSITION001_BEAT_ENDS,
+  PRESET_SIDELINE_TRAP_BEAT_ENDS,
 } from './presets';
+import { enforce6v6TeamNumbers, ensureArabicCanvasLabel } from '../factory/tacticalTextRules';
 import {
+  DIEGETIC_BREATH_DIP_GAIN,
+  DIEGETIC_LOOP_RISE_GAIN,
+  DIEGETIC_ROOM_TONE_GAIN,
   buildScheduledSfx,
+  computeDiegeticBedGainAtTime,
   findCrossedSfxCues,
   findLeadingSilenceEndIndex,
   findTrailingSilenceStartIndex,
@@ -76,10 +128,13 @@ import {
   resampleFloat32ToRate,
   resolveTargetPlaybackRate,
   stitchSceneClipsFloat32,
+  stitchViralColdOpenAndClipsFloat32,
+  tightenViralClipSilenceFloat32,
   timeScalePitchPreservingFloat32,
   trimClipEdgesFloat32,
 } from './ttsClient';
 import {
+  FULL_BLEED_STADIUM_PALETTE,
   PITCH_SURFACE_PALETTE,
   SERIES_BAR_SAFE_Y_RATIO,
   TACTICAL_TURF_PALETTE,
@@ -361,8 +416,14 @@ test('audioEngine: trims leading & trailing silence and schedules dynamic SceneS
 });
 
 test('ttsClient: decodes raw 16-bit PCM, trims ONLY outer dead silence (35ms margins) preserving internal pauses, resamples 1.00x to 48kHz, and encodes WAV', () => {
-  assert.equal(MAYDAN_TTS_VOICES.length, 4);
-  assert.equal(MAYDAN_TTS_VOICES[0]?.id, 'Fenrir');
+  assert.equal(MAYDAN_TTS_VOICES.length, 8);
+  assert.deepEqual(
+    MAYDAN_TTS_VOICES.map((v) => v.id),
+    ['Orus', 'Fenrir', 'Puck', 'Charon', 'Zephyr', 'Alnilam', 'Enceladus', 'Kore']
+  );
+  assert.equal(GEMINI_TTS_VOICES.length, 8);
+  assert.equal(resolveGeminiTtsVoice('Orus'), 'Orus', 'Orus must never be silently replaced with Charon');
+  assert.equal(resolveGeminiTtsVoice('unknown-voice'), 'Orus');
   assert.equal(TARGET_AUDIO_SAMPLE_RATE, 48000);
   assert.equal(CLIP_EDGE_SILENCE_THRESHOLD, 0.01);
   assert.equal(CLIP_EDGE_MARGIN_SEC, 0.035);
@@ -513,7 +574,7 @@ test('ttsClient + beats: stitchSceneClipsFloat32 builds 48kHz master buffer with
 });
 
 test('5v5 1-2-1 Moving Diamond Masterpiece: 7 phases (38s, exact 0.08/0.21/0.34/0.47/0.71/0.89/1.00), sleek hollow 5v5 tokens with Arabic labels, strict color discipline & Golden Rule Banner', () => {
-  assert.equal(PRESET_LIST.length, 5);
+  assert.equal(PRESET_LIST.length, 11);
   const p5 = MAYDAN_PRESETS['5v5-121'];
   assert.equal(p5.defaultTotalDurationSec, 38.0);
   assert.equal(p5.scenes.length, 7);
@@ -1124,6 +1185,962 @@ test('Episode 7v7 3-2-1 (7v7-321): 42s 5-scene سر خطة 3-2-1 — 7v7 obsidia
   assert.equal(cover.tokens.length, 14);
   const cues = buildScheduledSfx(PRESET_7V7_321_BEAT_ENDS, '7v7-321');
   assert.ok(cues.length >= 10 && cues.every((c) => c.timeSec >= 0 && c.timeSec <= 42.0));
+});
+
+test('Episode 8v8 3-3-1 (8v8-331): 30s 8-scene خطة الثماني 3-3-1 — exact 8v8 (16 discs), embedded 3D MAYDAN center-circle watermark, all 8 tactical scenes & zero regression', () => {
+  const preset = MAYDAN_PRESETS['8v8-331'];
+  assert.equal(preset.headerTitle, 'خطة الثماني 3-3-1 (8v8)');
+  assert.equal(preset.pitchFormat, '8v8');
+  assert.equal(preset.defaultTotalDurationSec, 30.0);
+  assert.equal(preset.scenes.length, 8);
+  assert.deepEqual(PRESET_8V8_331_BEAT_ENDS, [3.0, 7.0, 10.0, 14.0, 18.0, 22.0, 26.0, 30.0]);
+  assert.equal(getTotalDuration(PRESET_8V8_331_BEAT_ENDS), 30.0);
+  assert.ok(PRESET_LIST.some((p) => p.id === '8v8-331'));
+  assert.ok(PRESET_LIST.some((p) => p.id === '5v5-121'));
+  assert.ok(PRESET_LIST.some((p) => p.id === '7v7-321'));
+
+  // Exact Arabic scripts provided by user
+  assert.equal(preset.defaultScripts[0], 'أقوى خطة بالثماني 8 ضد 8.. والسبب ليش فريقك بيضيع بنص الملعب!');
+  assert.equal(preset.defaultScripts[1], 'أغلب الفرق بتلعب 3-2-2 بعشوائية؛ النتيجة؟ وسط فاضي، ومرتدات رايح جاي.');
+  assert.equal(preset.defaultScripts[2], 'الحل بخطة وحدة: 3-3-1.. شوف كيف بتشتغل صح:');
+  assert.equal(preset.defaultScripts[3], 'الدفاع: قلب دفاع ثابت، والظهيرين ما بيطلعوا سوا أبداً؛ واحد بيساند والتاني بيغطّي وراه.');
+  assert.equal(preset.defaultScripts[4], 'الوسط — سر الخطة: ارتكاز يقفل العمق، وجناحين بيعملولك مثلثات تمرير بكل مكان.');
+  assert.equal(preset.defaultScripts[5], 'الهجوم: المهاجم بيسحب المدافعين معه، وبيفتح الطريق للاعبي الوسط يسددوا ويسجلوا.');
+  assert.equal(preset.defaultScripts[6], 'وبالدفاع؟ أطراف الوسط بيرجعوا فوراً، فبتتحوّل لـ 5-1-1.. جدار مستحيل ينخترق!');
+  assert.equal(preset.defaultScripts[7], 'ابعتها لقروب الحجز! والفيديو الجاي: 1- كيف تكسر الـ 3-3-1 ولا 2- خطة فريقكم؟ اكتبوا بالتعليقات.');
+
+  // Verify exact 8v8 (8 Gold + 8 Opponent = 16 discs) + embedded 3D MAYDAN center-circle watermark across EVERY scene
+  const sampleTimes = [1.5, 5.2, 8.8, 12.6, 16.2, 20.5, 24.8, 28.6];
+  sampleTimes.forEach((t, idx) => {
+    const f = evaluateMaydan8v8_331Frame(t);
+    assert.equal(f.sceneIndex, idx, `Expected sceneIndex ${idx} at t=${t}`);
+    assert.equal(f.presetPitchType, '8v8');
+    assert.equal(f.tokens.length, 16, `Scene ${idx + 1} must have exactly 16 discs`);
+    assert.equal(f.tokens.filter((tk) => tk.team === 'gold').length, 8, `Scene ${idx + 1} must have 8 gold players`);
+    assert.equal(f.tokens.filter((tk) => tk.team === 'opponent').length, 8, `Scene ${idx + 1} must have 8 opponent players`);
+    assert.equal(f.grassWatermarkText, 'MAYDAN');
+    assert.equal(f.grassWatermarkStyle, 'center-circle-brand');
+    assert.ok(f.showGrass231Watermark >= 0.85, 'Embedded 3D MAYDAN center-circle watermark must stay active');
+  });
+
+  // Scene 1: Pulsing Red Danger Zone in midfield + 2 penetrating red arrows
+  const s1 = evaluateMaydan8v8_331Frame(1.6);
+  assert.ok(s1.zoneBoxes?.some((z) => z.tone === 'red'), 'Scene 1 must show red danger zone in midfield');
+  assert.ok(s1.arrows.filter((a) => a.color === 'red').length >= 2, 'Scene 1 must show 2 opponent penetration arrows');
+
+  // Scene 2: Chaotic 3-2-2 + dashed red counter arrows + 3v2 badge
+  const s2 = evaluateMaydan8v8_331Frame(5.5);
+  assert.ok(s2.arrows.some((a) => a.color === 'red' && a.dashed), 'Scene 2 must show dashed red turnover/counter arrows');
+  assert.ok(s2.turfBadges.some((b) => b.text.includes('3 ضد 2')), 'Scene 2 must display 3v2 counter badge');
+
+  // Scene 3: Red cleared + balanced golden 3-3-1 lines
+  const s3 = evaluateMaydan8v8_331Frame(9.2);
+  assert.equal(s3.zoneBoxes?.length ?? 0, 0, 'Scene 3 clears red danger zone');
+  assert.ok(s3.lines.filter((l) => l.color === 'gold').length >= 6, 'Scene 3 connects 3-3-1 lines in gold');
+
+  // Scene 4: Back-3 zoom + CB anchor shield + RB emerald push + LB dashed gold cover + red X warning
+  const s4Warn = evaluateMaydan8v8_331Frame(11.3);
+  const s4Balanced = evaluateMaydan8v8_331Frame(13.2);
+  assert.ok(s4Warn.turfBadges.some((b) => b.text.includes('❌')), 'Scene 4 warns against both fullbacks pushing together');
+  assert.ok(s4Balanced.cameraZoom > 1.08, 'Scene 4 smoothly zooms on back 3');
+  assert.ok(s4Balanced.shieldArc && s4Balanced.shieldArc.color === 'gold', 'CB anchored with gold shield ring');
+  assert.ok(s4Balanced.arrows.some((a) => a.color === 'emerald'), 'RB pushes forward with emerald arrow');
+  assert.ok(s4Balanced.arrows.some((a) => a.color === 'gold' && a.dashed), 'LB tucks inside with dashed gold cover arrow');
+
+  // Scene 5: Midfield 3 zoom + CDM control halo + emerald/gold passing triangles
+  const s5 = evaluateMaydan8v8_331Frame(16.6);
+  assert.ok(s5.polygons.length >= 2, 'Scene 5 renders luminous emerald/gold passing triangles');
+  assert.ok(s5.shieldArc && s5.shieldArc.color === 'emerald', 'CDM control shield active');
+
+  // Scene 6: ST diagonal pull + golden open pocket + midfielder burst & rising shot with net ripple
+  const s6Pull = evaluateMaydan8v8_331Frame(19.8);
+  const s6Shot = evaluateMaydan8v8_331Frame(21.7);
+  assert.ok(s6Pull.zoneBoxes?.some((z) => z.tone === 'gold'), 'Scene 6 opens golden central gap');
+  assert.ok(s6Shot.ball.isShot && s6Shot.ball.y < 0.15, 'Scene 6 finishes with rising midfield shot toward goal');
+
+  // Scene 7: Defensive 5-1-1 transition — blue/gold recovery arrows + 5-man energy wall
+  const s7 = evaluateMaydan8v8_331Frame(25.2);
+  assert.ok(s7.arrows.some((a) => a.color === 'blue'), 'Scene 7 uses blue defensive recovery arrows for wide mids');
+  assert.equal(s7.energyWallPoints.length, 5, 'Scene 7 locks full 5-man defensive wall (LM-LB-CB-RB-RM)');
+  assert.ok(s7.energyWallStrength > 0.7, 'Scene 7 5-man wall is visibly active');
+  assert.ok(s7.turfBadges.some((b) => b.text.includes('5-1-1')), 'Scene 7 displays 5-1-1 wall badge');
+
+  // Scene 8: Panoramic CTA + comment options card
+  const s8 = evaluateMaydan8v8_331Frame(28.8);
+  assert.ok(s8.cameraZoom < 0.92, 'Scene 8 pulls out to panoramic full-pitch framing');
+  assert.ok(s8.saveCard && s8.saveCard.placement === 'lower-rule-banner');
+  assert.ok(s8.saveCard.ruleLines?.some((r) => r.text.includes('1- كيف تكسر الـ \u20663-3-1\u2069')));
+  assert.ok(s8.saveCard.ruleLines?.some((r) => r.text.includes('2- خطة فريقكم')));
+  const s8Cdm = s8.tokens.find((tk) => tk.id === 'CDM');
+  assert.ok(s8Cdm && s8Cdm.y >= 0.60, 'Scene 8 keeps CDM clear below center-circle MAYDAN watermark');
+
+  // Cover art + scheduled SFX
+  const cover = evaluate8v8_331CoverFrame();
+  assert.equal(cover.tokens.length, 16);
+  assert.equal(cover.grassWatermarkText, 'MAYDAN');
+  const cues = buildScheduledSfx(PRESET_8V8_331_BEAT_ENDS, '8v8-331');
+  assert.ok(cues.length >= 14 && cues.every((c) => c.timeSec >= 0 && c.timeSec <= 30.0));
+});
+
+test('35. Classic formations AR/EN binding: zero 3D engine mutation & zero Arabic leakage across 5v5, 6v6, 7v7, and 8v8', () => {
+  const ARABIC_RE = /[\u0600-\u06FF]/;
+  const presetIds = ['fc-viral-3roles', '7v7-231', '7v7-break-231', '5v5-121', 'blind-side-001', 'position-001', '7v7-321', '8v8-331'] as const;
+
+  for (const id of presetIds) {
+    const base = MAYDAN_PRESETS[id];
+    const arPack = getLocalizedClassicPreset(id, 'ar');
+    const enPack = getLocalizedClassicPreset(id, 'en');
+
+    // AR pack preserves exact existing Arabic metadata
+    assert.equal(arPack.selectLabel, base.selectLabel);
+    assert.deepEqual(arPack.defaultScripts, base.defaultScripts);
+    assert.equal(arPack.defaultSubtitlesText, base.defaultSubtitlesText);
+
+    // EN pack matches scene counts exactly and contains zero Arabic characters
+    assert.equal(enPack.shortChipLabels.length, base.scenes.length, `${id} chip count`);
+    assert.equal(enPack.sceneLabels.length, base.scenes.length, `${id} sceneLabel count`);
+    assert.equal(enPack.sceneTopCallouts.length, base.scenes.length, `${id} callout count`);
+    assert.equal(enPack.defaultScripts.length, base.defaultScripts.length, `${id} script count`);
+    assert.equal(enPack.defaultSubtitles.length, base.scenes.length, `${id} subtitle count`);
+
+    assert.ok(!ARABIC_RE.test(enPack.selectLabel), `${id} EN selectLabel leaked Arabic`);
+    assert.ok(!ARABIC_RE.test(enPack.headerTitle), `${id} EN headerTitle leaked Arabic`);
+    enPack.shortChipLabels.forEach((s) => assert.ok(!ARABIC_RE.test(s), `${id} EN chip leaked Arabic: ${s}`));
+    enPack.sceneLabels.forEach((s) => assert.ok(!ARABIC_RE.test(s), `${id} EN sceneLabel leaked Arabic: ${s}`));
+    enPack.sceneTopCallouts.forEach((s) => assert.ok(!ARABIC_RE.test(s), `${id} EN callout leaked Arabic: ${s}`));
+    enPack.defaultScripts.forEach((s) => assert.ok(!ARABIC_RE.test(s), `${id} EN script leaked Arabic: ${s}`));
+    enPack.defaultSubtitles.forEach((s) => assert.ok(!ARABIC_RE.test(s), `${id} EN subtitle leaked Arabic: ${s}`));
+    if (enPack.publishMeta) {
+      assert.ok(!ARABIC_RE.test(enPack.publishMeta.coverHeadline), `${id} EN coverHeadline leaked Arabic`);
+      assert.ok(!ARABIC_RE.test(enPack.publishMeta.caption), `${id} EN caption leaked Arabic`);
+      assert.ok(!ARABIC_RE.test(enPack.publishMeta.pinnedComment), `${id} EN pinnedComment leaked Arabic`);
+    }
+  }
+
+  // Evaluate frames across all 8 presets + all 6 cover frames and assert STRICT 3D ENGINE FREEZE + ZERO ARABIC LEAKAGE
+  const framesToVerify = [
+    ...([0.5, 2.0, 5.5, 11.0, 15.0, 17.5, 19.5, 25.0, 31.2, 35.5].map((t) => ({ tag: `fc-viral-3roles@${t}`, frame: evaluateMaydanViral3RolesFrame(t) }))),
+    ...([1.5, 8.0, 15.0, 22.0, 30.0, 38.0].map((t) => ({ tag: `7v7-231@${t}`, frame: evaluateMaydanFrame(t) }))),
+    ...([0.6, 2.6, 7.2, 13.5, 15.8, 20.5, 23.0, 26.9, 29.2].map((t) => ({ tag: `7v7-break-231@${t}`, frame: evaluateMaydan7v7Break231Frame(t) }))),
+    ...([1.5, 5.5, 11.0, 18.0, 25.0, 35.0].map((t) => ({ tag: `5v5-121@${t}`, frame: evaluateMaydan5v5Frame(t) }))),
+    ...([1.5, 6.0, 11.5, 18.0, 25.0, 32.0].map((t) => ({ tag: `blind-side@${t}`, frame: evaluateMaydanBlindSideFrame(t) }))),
+    ...([1.5, 5.5, 10.5, 16.0, 20.5, 24.5].map((t) => ({ tag: `6v6-pos001@${t}`, frame: evaluateMaydanPosition001Frame(t) }))),
+    ...([1.5, 6.0, 13.0, 21.0, 33.0, 39.5].map((t) => ({ tag: `7v7-321@${t}`, frame: evaluateMaydan7v7_321Frame(t) }))),
+    ...([1.5, 5.5, 9.2, 11.3, 13.2, 16.6, 20.5, 25.2, 28.8].map((t) => ({ tag: `8v8-331@${t}`, frame: evaluateMaydan8v8_331Frame(t) }))),
+    { tag: 'cover-fc-viral-3roles', frame: evaluateViral3RolesCoverFrame('7v7') },
+    { tag: 'cover-blind-side', frame: evaluateBlindSideCoverFrame() },
+    { tag: 'cover-pos001', frame: evaluatePosition001CoverFrame() },
+    { tag: 'cover-7v7-321', frame: evaluate7v7_321CoverFrame() },
+    { tag: 'cover-8v8-331', frame: evaluate8v8_331CoverFrame() },
+    { tag: 'cover-7v7-break-231', frame: evaluate7v7Break231CoverFrame() },
+  ];
+
+  for (const { tag, frame: raw } of framesToVerify) {
+    // AR returns exact reference untouched
+    assert.strictEqual(localizeClassicFrame(raw, 'ar'), raw, `${tag} AR must return exact original frame`);
+
+    const en = localizeClassicFrame(raw, 'en');
+    assert.equal(en.textDirection, 'ltr', `${tag} EN textDirection must be ltr`);
+
+    // 3D Engine Freeze: coordinates, ball, camera, arrows, polygons, lines, energyWallPoints are 100% identical
+    assert.equal(en.tokens.length, raw.tokens.length, `${tag} token count`);
+    en.tokens.forEach((tk, idx) => {
+      const orig = raw.tokens[idx]!;
+      assert.equal(tk.id, orig.id);
+      assert.equal(tk.x, orig.x, `${tag} token ${tk.id} x mutated`);
+      assert.equal(tk.y, orig.y, `${tag} token ${tk.id} y mutated`);
+      assert.equal(tk.team, orig.team);
+      assert.equal(tk.label, orig.label);
+      if (tk.aboveLabel) {
+        assert.ok(!ARABIC_RE.test(tk.aboveLabel), `${tag} EN aboveLabel leaked Arabic: ${tk.aboveLabel}`);
+      }
+    });
+    assert.deepEqual(en.ball, raw.ball, `${tag} ball mutated`);
+    assert.deepEqual(en.camera, raw.camera, `${tag} camera mutated`);
+    assert.equal(en.cameraZoom, raw.cameraZoom, `${tag} cameraZoom mutated`);
+    assert.deepEqual(en.cameraFocus, raw.cameraFocus, `${tag} cameraFocus mutated`);
+    assert.deepEqual(en.arrows, raw.arrows, `${tag} arrows mutated`);
+    assert.deepEqual(en.polygons, raw.polygons, `${tag} polygons mutated`);
+    assert.deepEqual(en.lines, raw.lines, `${tag} lines mutated`);
+    assert.deepEqual(en.energyWallPoints, raw.energyWallPoints, `${tag} energyWallPoints mutated`);
+
+    // Zero Arabic leakage in any rendered canvas text overlay
+    assert.ok(!ARABIC_RE.test(en.topCallout), `${tag} EN topCallout leaked Arabic: ${en.topCallout}`);
+    en.turfBadges.forEach((b) =>
+      assert.ok(!ARABIC_RE.test(b.text), `${tag} EN turfBadge leaked Arabic: ${b.text}`)
+    );
+    en.zoneBoxes?.forEach((z) => {
+      if (z.label) {
+        assert.ok(!ARABIC_RE.test(z.label), `${tag} EN zoneBox label leaked Arabic: ${z.label}`);
+      }
+    });
+    if (en.saveCard) {
+      assert.ok(!ARABIC_RE.test(en.saveCard.title), `${tag} EN saveCard.title leaked Arabic: ${en.saveCard.title}`);
+      if (en.saveCard.headline) {
+        assert.ok(!ARABIC_RE.test(en.saveCard.headline), `${tag} EN saveCard.headline leaked Arabic: ${en.saveCard.headline}`);
+      }
+      en.saveCard.items.forEach((it) =>
+        assert.ok(!ARABIC_RE.test(it), `${tag} EN saveCard.item leaked Arabic: ${it}`)
+      );
+      en.saveCard.compactPills?.forEach((p) =>
+        assert.ok(!ARABIC_RE.test(p), `${tag} EN compactPill leaked Arabic: ${p}`)
+      );
+      en.saveCard.ruleLines?.forEach((r) =>
+        assert.ok(!ARABIC_RE.test(r.text), `${tag} EN ruleLine leaked Arabic: ${r.text}`)
+      );
+    }
+    if (en.debatePillText) {
+      assert.ok(!ARABIC_RE.test(en.debatePillText), `${tag} EN debatePillText leaked Arabic: ${en.debatePillText}`);
+    }
+    if (en.viralOverlay) {
+      if (en.viralOverlay.kineticHeadline?.text) {
+        assert.ok(!ARABIC_RE.test(en.viralOverlay.kineticHeadline.text), `${tag} EN kineticHeadline leaked Arabic: ${en.viralOverlay.kineticHeadline.text}`);
+      }
+      en.viralOverlay.excuseLines?.forEach((line) => {
+        assert.ok(!ARABIC_RE.test(line.text), `${tag} EN excuseLine leaked Arabic: ${line.text}`);
+      });
+      if (en.viralOverlay.persistentBadges) {
+        if (en.viralOverlay.persistentBadges.topLeft) {
+          assert.ok(!ARABIC_RE.test(en.viralOverlay.persistentBadges.topLeft), `${tag} EN persistentBadges.topLeft leaked Arabic`);
+        }
+        if (en.viralOverlay.persistentBadges.topRight) {
+          assert.ok(!ARABIC_RE.test(en.viralOverlay.persistentBadges.topRight), `${tag} EN persistentBadges.topRight leaked Arabic`);
+        }
+      }
+      if (en.viralOverlay.ctaStack) {
+        assert.ok(!ARABIC_RE.test(en.viralOverlay.ctaStack.mainText), `${tag} EN ctaStack.mainText leaked Arabic`);
+        assert.ok(!ARABIC_RE.test(en.viralOverlay.ctaStack.subText), `${tag} EN ctaStack.subText leaked Arabic`);
+      }
+    }
+  }
+});
+
+test('36. Episode 7v7 Break 2-3-1 (7v7-break-231): 30.0s 5-scene continuous breakdown — zero-gap TTS compaction, 1.2s freeze-frame + dual flank exposure, high-pressing wingers, 2v1 overlap + CB drag, ST pin + third-man slice pass, 0.4s slow-mo goal & seamless loop', () => {
+  const preset = MAYDAN_PRESETS['7v7-break-231'];
+  assert.equal(preset.pitchFormat, '7v7');
+  assert.equal(preset.defaultTotalDurationSec, 30.0);
+  assert.equal(preset.scenes.length, 5);
+  assert.deepEqual(PRESET_7V7_BREAK_231_BEAT_ENDS, [4.0, 10.0, 17.0, 25.0, 30.0]);
+  assert.equal(getTotalDuration(PRESET_7V7_BREAK_231_BEAT_ENDS), 30.0);
+  assert.ok(PRESET_LIST.some((p) => p.id === '7v7-break-231'));
+  // Ensure existing presets remain completely untouched
+  assert.ok(PRESET_LIST.some((p) => p.id === '7v7-231'));
+  assert.ok(PRESET_LIST.some((p) => p.id === '7v7-321'));
+  assert.ok(PRESET_LIST.some((p) => p.id === '5v5-121'));
+  assert.ok(PRESET_LIST.some((p) => p.id === '8v8-331'));
+
+  // Exact 5 Arabic voiceover scripts
+  assert.equal(preset.defaultScripts[0], 'أغلب فرق السباعي بتلعب 2-3-1 لأنها قوية بالوسط، بس فيها ثغرة قاتلة بتكسرها بـ 3 خطوات بس!');
+  assert.equal(preset.defaultScripts[1], 'المشكلة إن الـ 2-3-1 بتترك مدافعين اتنين بس بالخلف، وبمجرد ما تتقدم أجنحتهم للضغط بتفضى المساحات عالأطراف بالكامل.');
+  assert.equal(preset.defaultScripts[2], 'أول خطوة: انقل اللعب بسرعة للطرف واعمل زيادة عددية 2 ضد 1؛ جناح الخصم ما بيكفي، فبينجبر واحد من المدافعين يترك العمق ويطلع يغطي.');
+  assert.equal(preset.defaultScripts[3], 'وهون الضربة القاضية: مهاجمك ما بيطلب الكرة، بس بيثبّت آخر مدافع معاه للجهة التانية، وبنفس الثانية لاعب وسطك القادم من الخلف بيضرب الفراغ اللي انفتح بالعمق!');
+  assert.equal(preset.defaultScripts[4], 'تمريرة وحدة وانفراد صريح، ابعت الريل لقروب الحجز وتابع للحلقة الجاية عشان تكسر الـ 3-2-1، وهيك عرفت ليش...');
+
+  // Continuous zero-pause TTS script join & dead-air compaction (removes 0.55s inter-paragraph pause cleanly)
+  const continuousPayload = combineSceneScriptsForSingleTts(preset.defaultScripts, true);
+  assert.ok(!continuousPayload.includes('\n'), 'Continuous TTS script payload must not contain paragraph newlines');
+  const sr = 24000;
+  const toneA = new Float32Array(sr * 0.6);
+  const gap550ms = new Float32Array(Math.round(sr * 0.55));
+  const toneB = new Float32Array(sr * 0.6);
+  for (let i = 0; i < toneA.length; i++) {
+    toneA[i] = Math.sin((2 * Math.PI * 220 * i) / sr) * 0.4;
+    toneB[i] = Math.sin((2 * Math.PI * 330 * i) / sr) * 0.4;
+  }
+  const combined = new Float32Array(toneA.length + gap550ms.length + toneB.length);
+  combined.set(toneA, 0);
+  combined.set(toneB, toneA.length + gap550ms.length);
+  const compacted = compactLongPausesFloat32(combined, sr, 0.14, 0.02, 0.015);
+  const removedSec = (combined.length - compacted.length) / sr;
+  assert.ok(
+    removedSec >= 0.48 && removedSec <= 0.56,
+    `Inter-paragraph 0.55s pause must collapse down to ~0.02s (removed=${removedSec.toFixed(3)}s)`
+  );
+
+  // Verify exact 7v7 (7 gold + 7 opponent = 14 discs) + embedded 3D MAYDAN center-circle watermark across EVERY scene
+  const sceneTimes = [2.0, 7.2, 14.2, 21.5, 26.9];
+  sceneTimes.forEach((t, idx) => {
+    const f = evaluateMaydan7v7Break231Frame(t);
+    assert.equal(f.sceneIndex, idx, `Expected sceneIndex ${idx} at t=${t}`);
+    assert.equal(f.tokens.length, 14, `Scene ${idx + 1} must have exactly 14 discs`);
+    assert.equal(f.tokens.filter((tk) => tk.team === 'gold').length, 7, `Scene ${idx + 1} must have 7 gold discs`);
+    assert.equal(f.tokens.filter((tk) => tk.team === 'opponent').length, 7, `Scene ${idx + 1} must have 7 opponent discs`);
+    assert.equal(f.grassWatermarkText, 'MAYDAN');
+    assert.equal(f.grassWatermarkStyle, 'center-circle-brand');
+    assert.ok(f.showGrass231Watermark >= 0.85, 'Embedded 3D MAYDAN center-circle watermark must be active');
+  });
+
+  // Scene 1 (0:00–0:04): Instant pass 0.0–1.2s, FULL FREEZE-FRAME 1.2–4.0s + zooming camera + 2 red flank exposure zones
+  const s1Start = evaluateMaydan7v7Break231Frame(0.0);
+  const s1Move = evaluateMaydan7v7Break231Frame(0.6);
+  assert.ok(Math.hypot(s1Move.ball.x - s1Start.ball.x, s1Move.ball.y - s1Start.ball.y) > 0.08);
+  const s1FreezeEarly = evaluateMaydan7v7Break231Frame(1.5);
+  const s1FreezeLate = evaluateMaydan7v7Break231Frame(3.6);
+  assert.equal(s1FreezeLate.topCallout, 'ثغرة خطة الـ \u20662-3-1\u2069 ❌');
+  assert.ok(s1FreezeEarly.freezeFrameStrength > 0.85 && s1FreezeLate.freezeFrameStrength > 0.85);
+  assert.equal(s1FreezeEarly.ball.x, s1FreezeLate.ball.x);
+  assert.equal(s1FreezeEarly.ball.y, s1FreezeLate.ball.y);
+  s1FreezeEarly.tokens.forEach((tk, idx) => {
+    const lateTk = s1FreezeLate.tokens[idx]!;
+    assert.equal(tk.x, lateTk.x, `Token ${tk.id} X must remain frozen during Scene 1 freeze-frame`);
+    assert.equal(tk.y, lateTk.y, `Token ${tk.id} Y must remain frozen during Scene 1 freeze-frame`);
+  });
+  assert.ok(s1FreezeLate.cameraZoom > s1FreezeEarly.cameraZoom && s1FreezeLate.cameraZoom >= 1.22);
+  assert.ok((s1FreezeLate.zoneBoxes?.filter((z) => z.tone === 'red').length ?? 0) >= 2, 'Both wide flank exposure zones light up red in Scene 1');
+
+  // Scene 2 (0:04–0:10): High tactical angle + opponent wingers press forward + 2 isolated CBs + dual open red flanks
+  const s2 = evaluateMaydan7v7Break231Frame(8.0);
+  assert.equal(s2.sceneIndex, 1);
+  assert.equal(s2.topCallout, 'السبب: مدافعين بس بالخلف! ⚠️');
+  assert.ok(s2.camera.pitchDeg >= 55, 'Scene 2 lifts camera to high tactical overview angle');
+  const oRmS2 = s2.tokens.find((tk) => tk.id === 'O4')!;
+  const oLmS2 = s2.tokens.find((tk) => tk.id === 'O6')!;
+  assert.ok(oRmS2.y > 0.54 && oLmS2.y > 0.54, 'Opponent wingers push forward to press in Scene 2');
+  assert.ok((s2.zoneBoxes?.filter((z) => z.tone === 'red').length ?? 0) >= 2, 'Both flanks empty out in crimson behind pressing wingers');
+
+  // Scene 3 (0:10–0:17): Right flank zoom + 2v1 overlap (RB + RM) + dashed red CB drag + pulsing red central circle
+  const s3 = evaluateMaydan7v7Break231Frame(15.6);
+  assert.equal(s3.sceneIndex, 2);
+  assert.equal(s3.topCallout, '1️⃣ اعمل 2 ضد 1 عالطرف واسحب المدافع');
+  assert.ok(s3.camera.panX > 0.58, 'Scene 3 zooms dynamically onto the right flank');
+  const rbS3 = s3.tokens.find((tk) => tk.id === 'RB')!;
+  assert.ok(rbS3.y < 0.42 && rbS3.x > 0.85, 'RB overlaps high on right wing to build 2v1');
+  assert.ok(s3.turfBadges.some((b) => b.text === '2 ضد 1 ⚡'), '2v1 overload badge renders');
+  assert.ok(s3.arrows.some((a) => a.color === 'red' && a.dashed), 'Dashed red arrow shows CB forced out wide');
+  assert.ok(s3.polygons.length >= 3, 'Overload box + pulsing 3D red central danger circle render');
+
+  // Scene 4 (0:17–0:25): Tracking shot + ST diagonal pin (dashed gold + 🔒 badge) + CM emerald third-man run + curved golden slice pass
+  const s4 = evaluateMaydan7v7Break231Frame(22.4);
+  assert.equal(s4.sceneIndex, 3);
+  assert.equal(s4.topCallout, '2️⃣ المهاجم يثبّت.. 3️⃣ والوسط يخترق! 🎯');
+  assert.ok(s4.arrows.some((a) => a.color === 'gold' && a.dashed), 'Dashed golden diagonal pin arrow for ST renders');
+  assert.ok(s4.turfBadges.some((b) => b.text.includes('🔒')), 'Lock/pin icon badge renders next to pinned last CB');
+  assert.ok(s4.arrows.some((a) => a.color === 'emerald'), 'Emerald arrow renders for CM third-man burst into central void');
+  assert.ok(s4.passPreviews.length >= 1, 'Curved golden slice-pass trajectory arc renders');
+
+  // Scene 5 (0:25–0:30): Far-corner shot + exact 0.4s slow-motion net impact + exact SEAMLESS LOOP back to t=0.0s
+  const s5Shot = evaluateMaydan7v7Break231Frame(26.0);
+  const s5SlowMo = evaluateMaydan7v7Break231Frame(26.9);
+  const s5LoopEnd = evaluateMaydan7v7Break231Frame(30.0);
+  assert.equal(s5Shot.sceneIndex, 4);
+  assert.equal(s5Shot.topCallout, 'الحلقة 2: كسر الـ \u20663-2-1\u2069 🔥 | تابع للمزيد');
+  assert.equal(s5Shot.ball.isShot, true);
+  assert.ok(s5SlowMo.netRippleStrength > 0.8, '0.4s slow-motion net ripple peaks at 26.7–27.1s');
+  assert.ok(
+    Math.abs(s5LoopEnd.camera.pitchDeg - s1Start.camera.pitchDeg) < 0.01 &&
+      Math.abs(s5LoopEnd.camera.yawDeg - s1Start.camera.yawDeg) < 0.01 &&
+      Math.abs(s5LoopEnd.camera.zoom - s1Start.camera.zoom) < 0.01,
+    'Seamless loop: camera at t=30.0s must return to exact t=0.0s angle and zoom'
+  );
+  s5LoopEnd.tokens.forEach((tk, idx) => {
+    const startTk = s1Start.tokens[idx]!;
+    assert.ok(
+      Math.hypot(tk.x - startTk.x, tk.y - startTk.y) < 0.002,
+      `Seamless loop: token ${tk.id} at t=30.0s must match exact t=0.0s position`
+    );
+  });
+
+  // Cover art + scheduled SFX cues across 30.0s
+  const cover = evaluate7v7Break231CoverFrame();
+  assert.equal(cover.tokens.length, 14);
+  assert.equal(cover.grassWatermarkText, 'MAYDAN');
+  const cues = buildScheduledSfx(PRESET_7V7_BREAK_231_BEAT_ENDS, '7v7-break-231');
+  assert.ok(cues.length >= 15 && cues.every((c) => c.timeSec >= 0 && c.timeSec <= 30.0));
+  assert.ok(cues.some((c) => c.id === 'b231-s1-freeze' && Math.abs(c.timeSec - 1.2) < 0.05));
+});
+
+test('37. FC_AR_VIRAL_3ROLES_V1 (fc-viral-3roles): 6v6 & 7v7 deterministic seed 734219, 60fps, zero overlap, 38s/30s schedules, Cold Open/0.6s loop parity, 3-layer TTS stitcher & viral SFX', () => {
+  const preset = MAYDAN_PRESETS['fc-viral-3roles'];
+  assert.equal(preset.exportSlug, 'fc-ar-viral-3roles-v1');
+  assert.equal(preset.defaultTotalDurationSec, 38.0);
+  assert.equal(preset.scenes.length, 7);
+  assert.deepEqual(PRESET_FC_VIRAL_3ROLES_BEAT_ENDS, [1.2, 3.5, 8.0, 18.0, 21.0, 31.8, 38.0]);
+  assert.equal(VIRAL_3ROLES_SEED, 734219);
+  assert.equal(VIRAL_3ROLES_FIXED_FPS, 60);
+  assert.equal(preset.defaultScripts[0], '', 'Scene 0 Cold Open must have empty silent script');
+  assert.equal(FC_VIRAL_3ROLES_STYLE_PROMPTS.length, 6, '6 per-scene voiceStylePrompts for VO_1..VO_6');
+
+  // Original realistic 3D stadium engine palette & safe zones (> bottom_reserved_px=250 on 1080x1920)
+  assert.equal(TACTICAL_TURF_PALETTE.stripeEven, '#0B2A1A');
+  const safeViral = computeReelsSafeZones(1920, true, true, true);
+  assert.ok(1920 - safeViral.watermarkY >= 250, 'Bottom reserved safe zone >= 250px on 1920h');
+
+  // 1. Both 6v6 (12 tokens) and 7v7 (14 tokens) enforce zero-overlap separation & original realistic 3D styling across Scenes 0..6
+  const sched38 = buildDefaultViral3RolesSchedule(true);
+  assert.equal(sched38.scenes.length, 7);
+  assert.equal(sched38.totalDurationSec, 38.0);
+
+  for (const format of ['6v6', '7v7'] as const) {
+    const expectedTeamCount = format === '6v6' ? 6 : 7;
+    for (let t = 0.2; t <= 37.8; t += 1.4) {
+      const f = evaluateMaydanViral3RolesFrame(t, sched38, undefined, { pitchFormat: format, includeScene2: true });
+      assert.equal(f.pitchTheme, 'tactical-turf');
+      assert.equal(f.showGrass231Watermark, 0);
+      assert.equal(f.cinematicBroadcastPolish, true);
+      assert.equal(f.realisticSoccerBall, true);
+      assert.ok(
+        f.camera.pitchDeg >= 54 && f.camera.pitchDeg <= 58,
+        `Authentic broadcast camera pitch expected ~55-57deg (got ${f.camera.pitchDeg})`
+      );
+      assert.equal(f.tokens.length, expectedTeamCount * 2, `${format} token count at t=${t.toFixed(1)}`);
+      assert.equal(
+        f.tokens.filter((tk) => tk.team === 'gold' && tk.geometricShape === 'cylinder').length,
+        expectedTeamCount
+      );
+      assert.equal(
+        f.tokens.filter(
+          (tk) => tk.team === 'opponent' && tk.geometricShape === 'cylinder' && tk.metallicSlate === true
+        ).length,
+        expectedTeamCount
+      );
+      for (let i = 0; i < f.tokens.length; i++) {
+        for (let j = i + 1; j < f.tokens.length; j++) {
+          const a = f.tokens[i]!;
+          const b = f.tokens[j]!;
+          const dist = Math.hypot(b.x - a.x, (b.y - a.y) * 1.56);
+          assert.ok(
+            dist >= VIRAL_3ROLES_MIN_SEPARATION - 0.002,
+            `${format} overlap at t=${t.toFixed(1)} between ${a.id} & ${b.id}: dist=${dist.toFixed(4)}`
+          );
+        }
+      }
+    }
+  }
+
+  // Deterministic seed parity (identical timestamps -> byte-for-byte identical coordinates)
+  const detA = evaluateMaydanViral3RolesFrame(13.5, sched38, undefined, { pitchFormat: '7v7' });
+  const detB = evaluateMaydanViral3RolesFrame(13.5, sched38, undefined, { pitchFormat: '7v7' });
+  assert.deepEqual(detA.tokens, detB.tokens);
+  assert.deepEqual(detA.ball, detB.ball);
+
+  // ResolveZeroOverlapPositions deterministic even on stacked inputs
+  const stacked = resolveZeroOverlapPositions([
+    { id: 'a', x: 0.5, y: 0.5 },
+    { id: 'b', x: 0.5, y: 0.5 },
+  ]);
+  assert.ok(Math.hypot(stacked[1]!.x - stacked[0]!.x, (stacked[1]!.y - stacked[0]!.y) * 1.56) >= VIRAL_3ROLES_MIN_SEPARATION - 0.002);
+
+  // 2. Scene keyframe behaviors & visual checkpoints
+  // Scene 0 Cold Open + Cover Frame + Final 0.6s Loop Tail match
+  const s0 = evaluateMaydanViral3RolesFrame(0.3, sched38);
+  const cover = evaluateViral3RolesCoverFrame('7v7');
+  const tail = evaluateMaydanViral3RolesFrame(37.65, sched38);
+  assert.equal(s0.sceneIndex, 0);
+  assert.equal(s0.activeCaptionChunk, null, 'Cold open has silent caption track');
+  assert.equal(s0.viralOverlay?.kineticHeadline?.text, 'الحارس جا راس حربة 🤯');
+  assert.ok(
+    s0.viralOverlay?.emptyGoalArrow &&
+      s0.viralOverlay.persistentBadges
+  );
+  assert.equal(cover.viralOverlay?.kineticHeadline?.text, 'الحارس جا راس حربة 🤯');
+  assert.equal(tail.viralOverlay?.kineticHeadline?.text, 'الحارس جا راس حربة 🤯');
+  assert.equal(tail.camera.pitchDeg, s0.camera.pitchDeg);
+  assert.equal(tail.camera.zoom, s0.camera.zoom);
+
+  // Scene 2 Excuses: 3 quick cuts + strikeProgress
+  const s2Cut3 = evaluateMaydanViral3RolesFrame(7.4, sched38);
+  assert.equal(s2Cut3.sceneIndex, 2);
+  assert.equal(s2Cut3.viralOverlay?.excuseLines?.length, 3);
+  assert.equal(s2Cut3.viralOverlay?.excuseLines?.[0]?.strikeProgress, 1);
+  assert.ok((s2Cut3.viralOverlay?.excuseLines?.[2]?.strikeProgress ?? 0) > 0.5);
+
+  // Scene 3: 3B RGB glitch at start + speed ramp motion blur + lofted ball z >= 0.20 + 3C empty goal flash
+  const s3Glitch = evaluateMaydanViral3RolesFrame(11.1, sched38); // p=0.31 -> 3B onset
+  assert.equal(s3Glitch.sceneIndex, 3);
+  assert.ok((s3Glitch.viralOverlay?.rgbGlitchStrength ?? 0) > 0.5, 'Scene 3B triggers 1-frame RGB glitch');
+  const s3Loft = evaluateMaydanViral3RolesFrame(13.9, sched38); // p=0.59 -> subP3B=0.604 (motion blur + peak loft)
+  assert.ok((s3Loft.viralOverlay?.motionBlurStrength ?? 0) > 0.5, 'Scene 3B applies motion blur streaks');
+  assert.ok(s3Loft.ball.z >= 0.18, `Lofted long ball must arch cleanly (z=${s3Loft.ball.z.toFixed(3)})`);
+  const s3Goal = evaluateMaydanViral3RolesFrame(16.7, sched38); // 3C
+  assert.equal(s3Goal.viralOverlay?.kineticHeadline?.text, 'المرمى فاضي ❌');
+  assert.ok((s3Goal.netRippleBottomStrength ?? 0) > 0.2);
+
+  // Scene 4: Blue desaturate rewind + rewindTimecode + final 22% color restore
+  const s4Mid = evaluateMaydanViral3RolesFrame(19.0, sched38);
+  const s4End = evaluateMaydanViral3RolesFrame(20.9, sched38);
+  assert.equal(s4Mid.sceneIndex, 4);
+  assert.ok((s4Mid.viralOverlay?.desaturateBlueShift ?? 0) > 0.8);
+  assert.ok(s4Mid.viralOverlay?.rewindTimecode?.startsWith('⏪'));
+  assert.ok((s4End.viralOverlay?.desaturateBlueShift ?? 1) < 0.15, 'Scene 4 restores color cleanly at end');
+
+  // Scene 5: 3-role rule beats + GK emerald shield + clean interception freeze
+  const s5B2 = evaluateMaydanViral3RolesFrame(25.3, sched38); // p~0.40
+  const s5B3 = evaluateMaydanViral3RolesFrame(28.0, sched38); // p~0.65
+  const s5B4 = evaluateMaydanViral3RolesFrame(30.0, sched38); // p~0.83
+  const s5Ev = evaluateMaydanViral3RolesFrame(31.5, sched38); // p~0.97
+  assert.ok(s5B2.polygons.length >= 1, 'Beat 2 draws 45 deg cover-shadow triangle');
+  assert.ok(s5B3.lines.filter((l) => l.color === 'emerald' && l.dashed).length >= 2, 'Beat 3 cuts passing lanes');
+  assert.ok(s5B4.shieldArc && s5B4.shieldArc.color === 'emerald', 'Beat 4 locks GK emerald shield');
+  assert.ok(s5Ev.freezeFrameStrength > 0.6 && s5Ev.turfBadges.some((b) => b.text.includes('انقطعت بنظافة')));
+
+  // Scene 6: Counter goal + CTA stack before tail
+  const s6Cta = evaluateMaydanViral3RolesFrame(36.2, sched38);
+  assert.equal(s6Cta.sceneIndex, 6);
+  assert.equal(s6Cta.viralOverlay?.ctaStack?.mainText, 'منشن حارس فريقك 😂👇');
+  assert.equal(s6Cta.viralOverlay?.ctaStack?.subText, '🔖 احفظه للسبت');
+
+  // 3. 30s fallback (includeScene2: false) deletes Scene 2 cleanly
+  const sched30 = buildDefaultViral3RolesSchedule(false);
+  assert.equal(sched30.scenes.length, 6);
+  assert.equal(sched30.totalDurationSec, 30.0);
+  const s3Fallback = evaluateMaydanViral3RolesFrame(5.0, sched30, undefined, { includeScene2: false, pitchFormat: '6v6' });
+  assert.equal(s3Fallback.sceneIndex, 2);
+  assert.equal(s3Fallback.viralOverlay?.excuseLines, undefined, '30s fallback skips Excuses scene');
+
+  // 4. Per-scene TTS stitcher: 1.2s silent Cold Open + 0ms inter-clip concatenation + 0.6s loop tail
+  const sr = 48000;
+  const voiceDurs = [2.2, 4.4, 9.8, 2.9, 10.6, 5.4];
+  const clips = voiceDurs.map((sec, idx) => {
+    const arr = new Float32Array(Math.round(sr * sec));
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = 0.25 * Math.sin((2 * Math.PI * (200 + idx * 30) * i) / sr);
+    }
+    return arr;
+  });
+  const viralStitched = stitchViralColdOpenAndClipsFloat32(clips, 1.2, 0.6, sr);
+  assert.equal(viralStitched.schedule.scenes.length, 7);
+  assert.equal(viralStitched.schedule.scenes[0]!.startSec, 0);
+  assert.equal(viralStitched.schedule.scenes[0]!.endSec, 1.2);
+  assert.equal(viralStitched.schedule.scenes[1]!.startSec, 1.2);
+  const expectedTotal = 1.2 + voiceDurs.reduce((a, b) => a + b, 0) + 0.6;
+  assert.ok(Math.abs(viralStitched.schedule.totalDurationSec - expectedTotal) <= 0.002);
+  assert.ok(Math.abs(viralStitched.stitched.length / sr - expectedTotal) <= 0.002);
+
+  // Verify Cold Open silence & 0ms gaps between VO_1..VO_6
+  for (let i = 1; i < viralStitched.schedule.scenes.length - 1; i++) {
+    assert.equal(
+      viralStitched.schedule.scenes[i]!.endSec,
+      viralStitched.schedule.scenes[i + 1]!.startSec,
+      'Zero ms inter-clip gap between voiced scenes'
+    );
+  }
+
+  // 5. Viral SFX cue scheduler handles both 38s (7-scene) and 30s (6-scene) schedules
+  const cues38 = buildScheduledSfx(sched38, 'fc-viral-3roles');
+  assert.ok(cues38.some((c) => c.type === 'bass_drop'));
+  assert.ok(cues38.some((c) => c.type === 'pop'));
+  assert.ok(cues38.some((c) => c.type === 'whoosh'));
+  assert.ok(cues38.some((c) => c.type === 'tape_rewind'));
+  assert.ok(cues38.some((c) => c.type === 'tick'));
+  assert.ok(cues38.some((c) => c.type === 'ding'));
+  assert.ok(cues38.some((c) => c.type === 'network_pop'));
+  assert.ok(cues38.every((c) => c.timeSec >= 0 && c.timeSec <= 38.0));
+
+  const cues30 = buildScheduledSfx(sched30, 'fc-viral-3roles');
+  assert.ok(!cues30.some((c) => c.id.startsWith('v3r-s2-')), '30s schedule omits Scene 2 pop SFX');
+  assert.ok(cues30.every((c) => c.timeSec >= 0 && c.timeSec <= 30.0));
+
+  // 6. Auto Silence Trimmer + 1.15x fast pacing verification
+  const ttsSr = 24000;
+  const leadPad = Math.round(ttsSr * 0.25);
+  const speechA = Math.round(ttsSr * 0.4);
+  const longPause = Math.round(ttsSr * 0.42);
+  const speechB = Math.round(ttsSr * 0.4);
+  const trailPad = Math.round(ttsSr * 0.25);
+  const rawClip = new Float32Array(leadPad + speechA + longPause + speechB + trailPad);
+  for (let i = leadPad; i < leadPad + speechA; i++) {
+    rawClip[i] = 0.45 * Math.sin((2 * Math.PI * 330 * i) / ttsSr);
+  }
+  const speechBStart = leadPad + speechA + longPause;
+  for (let i = speechBStart; i < speechBStart + speechB; i++) {
+    rawClip[i] = 0.45 * Math.sin((2 * Math.PI * 330 * i) / ttsSr);
+  }
+  const tightened = tightenViralClipSilenceFloat32(rawClip, ttsSr);
+  assert.ok(tightened.trimmedTrailingSec > 0.55, 'Trailing silence + internal pause >140ms must be compacted down');
+  assert.ok(tightened.trimmedLeadingSec > 0.2, 'Leading dead silence must be trimmed tight');
+  assert.ok(tightened.samples.length / ttsSr < 0.92, 'Compacted clip must stay crisp & fast-paced');
+
+  const schedFast115 = scaleScheduleBySpeed(sched38, 1.15);
+  assert.ok(
+    Math.abs(schedFast115.totalDurationSec - 38.0 / 1.15) < 0.05,
+    '1.15x default speed tightens total reel duration cleanly'
+  );
+});
+
+test('build-out-331: Pro Preset 3-3-1 Build-Out — original 3D engine, 8v8/7v7 dynamic morph, 5 scenes, diegetic -28/-35dB bed, 0.00s start & EN parity', () => {
+  // 1. Preset registry, exact 5 scenes, 5 style prompts, 1.08x default speed, unlocked voices
+  const preset = MAYDAN_PRESETS['build-out-331'];
+  assert.ok(preset, 'build-out-331 preset must be registered');
+  assert.equal(PRESET_LIST[0]?.id, 'build-out-331', 'build-out-331 must appear first in PRESET_LIST');
+  assert.deepEqual(preset.defaultBeatEnds, [3.0, 11.0, 18.5, 25.5, 29.5]);
+  assert.deepEqual(PRESET_BUILD_OUT_331_BEAT_ENDS, BUILD_OUT_331_BEAT_ENDS);
+  assert.equal(preset.scenes.length, 5);
+  assert.equal(BUILD_OUT_331_VO_SCRIPTS.length, 5);
+  assert.equal(BUILD_OUT_331_STYLE_PROMPTS.length, 5);
+  assert.equal(BUILD_OUT_331_DEFAULT_SPEED, 1.08);
+  assert.equal(BUILD_OUT_331_LOOP_TAIL_SEC, 0.3);
+  assert.equal(BUILD_OUT_331_COLORS.danger, '#FF3B30');
+  assert.equal(BUILD_OUT_331_COLORS.solution, '#34C759');
+  assert.equal(BUILD_OUT_331_COLORS.reward, '#FFD60A');
+  assert.ok(MAYDAN_TTS_VOICES.length >= 8, 'All 8 Gemini TTS voices must remain unlocked');
+
+  const sched = scheduleFromBeatEnds(PRESET_BUILD_OUT_331_BEAT_ENDS);
+
+  // 2. Original realistic 3D stadium engine parity + dynamic 8v8 (16 tokens) vs 7v7 (14 tokens)
+  const s1Early = evaluateMaydanBuildOut331Frame(0.5, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.equal(s1Early.pitchTheme, undefined, 'Must reuse exact original obsidian MAYDAN 3D pitch (zero green override)');
+  assert.equal(s1Early.realisticSoccerBall, true);
+  assert.equal(s1Early.cinematicBroadcastPolish, true);
+  assert.equal(s1Early.showGrass231Watermark, 0);
+  assert.equal(s1Early.tokens.length, 16, '8v8 format renders 16 3D tokens');
+  assert.ok(s1Early.tokens.every((tok) => tok.geometricShape === 'cylinder'));
+  assert.equal(s1Early.freezeFrameStrength ?? 0, 0, 'Scene 1 starts at full speed (NO silent freeze cold open)');
+
+  const s1TapIn = evaluateMaydanBuildOut331Frame(2.5, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.equal(s1TapIn.ball.isShot, true, 'Scene 1 slow-mo tap-in at 0:02.0–0:03.0 triggers shot strike');
+  assert.ok((s1TapIn.netRippleBottomStrength ?? 0) > 0, 'Tap-in goal ripples bottom net');
+  assert.equal(s1TapIn.viralOverlay?.flashColor, 'red', 'Tap-in impact triggers #FF3B30 red flash');
+  assert.equal(s1TapIn.viralOverlay?.kineticHeadline?.text, '❌ التمريرة العرضية = جول هدية');
+
+  // 3. Scene 2: 8v8 ready vs 7v7 GK stepping up between LCB & RCB to become 3rd defender
+  const s2_8v8 = evaluateMaydanBuildOut331Frame(8.5, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  const s2_7v7 = evaluateMaydanBuildOut331Frame(8.5, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '7v7' });
+  assert.equal(s2_8v8.tokens.length, 16);
+  assert.equal(s2_7v7.tokens.length, 14, '7v7 format renders 14 3D tokens');
+  const gk7v7 = s2_7v7.tokens.find((tok) => tok.id === 'gk');
+  assert.ok(gk7v7 && gk7v7.y <= 0.84, 'In 7v7 Scene 2, GK steps up between LCB & RCB as 3rd defender');
+  assert.equal(s2_7v7.viralOverlay?.subBanner?.text, '8 ضد 8 ✅ | 7 ضد 7 ✅');
+
+  // 4. Scene 3: Twin emerald passing triangles + 4v2 golden breakaway corridor
+  const s3Break = evaluateMaydanBuildOut331Frame(16.8, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.equal(s3Break.polygons.length, 2, 'Scene 3 draws twin #34C759 passing triangles');
+  assert.ok(s3Break.zoneBoxes?.some((z) => z.tone === 'gold'), 'Scene 3 illuminates #FFD60A 4v2 corridor');
+  assert.equal(s3Break.viralOverlay?.kineticHeadline?.text, 'بلمستين = 4 ضد 2 ⚡');
+
+  // 5. Scene 4: Glowing red X blocking fatal lateral pass -> GK safety valve 3D lofted green curved switch
+  const s4Danger = evaluateMaydanBuildOut331Frame(21.0, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.ok(s4Danger.viralOverlay?.forbiddenPassX && s4Danger.viralOverlay.forbiddenPassX.opacity > 0.5);
+  assert.equal(s4Danger.viralOverlay?.kineticHeadline?.text, '⛔ ممنوع العرضي قدام مرماك');
+
+  const s4Loft = evaluateMaydanBuildOut331Frame(23.6, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.ok(s4Loft.ball.z >= 0.16, 'GK opposite-flank switch is a true 3D lofted ball above turf');
+  assert.equal(s4Loft.ball.trailColor, 'emerald', 'Lofted safe pass uses #34C759 emerald trail');
+  assert.ok(s4Loft.zoneBoxes?.some((z) => z.tone === 'emerald'), 'Opposite flank opens in emerald green');
+  assert.equal(s4Loft.viralOverlay?.kineticHeadline?.text, '✅ الحارس = صمام الأمان');
+
+  // 6. Scene 5: Top-down 3-3-1 + 3 animated tactical arrow sets + subtle golden loop frame
+  const s5Loop = evaluateMaydanBuildOut331Frame(27.5, sched, BUILD_OUT_331_VO_SCRIPTS, { pitchFormat: '8v8' });
+  assert.ok((s5Loop.viralOverlay?.goldFrameOpacity ?? 0) > 0.5, 'Scene 5 renders golden #FFD60A loop frame');
+  assert.ok(s5Loop.arrows.length >= 3, 'Scene 5 animates 3 tactical arrow sets');
+  assert.equal(s5Loop.viralOverlay?.kineticHeadline?.text, '💾 احفظ | 📤 شارك');
+
+  // Cover art frame validity
+  const cover = evaluateBuildOut331CoverFrame('8v8');
+  assert.equal(cover.pitchTheme, undefined);
+  assert.equal(cover.viralOverlay?.kineticHeadline?.text, 'كسر الضغط العالي 3-3-1 ⚡');
+
+  // 7. Diegetic Sound Bed gain curve (-28dB continuous -> -35dB Breath Moment in Scene 4 -> gentle Scene 5 rise)
+  const breathStart = 22.14;
+  const breathEnd = 23.19;
+  const gS1 = computeDiegeticBedGainAtTime(0.0, 29.5, breathStart, breathEnd, 25.5);
+  const gBreath = computeDiegeticBedGainAtTime(22.65, 29.5, breathStart, breathEnd, 25.5);
+  const gEnd = computeDiegeticBedGainAtTime(29.5, 29.5, breathStart, breathEnd, 25.5);
+  assert.ok(Math.abs(gS1 - DIEGETIC_ROOM_TONE_GAIN) < 1e-4, 'Starts immediately at -28 dB at 0.00s');
+  assert.ok(Math.abs(gBreath - DIEGETIC_BREATH_DIP_GAIN) < 1e-4, 'Breath Moment dips smoothly to -35 dB');
+  assert.ok(gBreath < gS1 * 0.5, '-35 dB Breath Moment is audibly lower than -28 dB room tone');
+  assert.ok(Math.abs(gEnd - DIEGETIC_LOOP_RISE_GAIN) < 1e-4 && gEnd > gS1, 'Scene 5 rises gently for seamless loop');
+
+  // 8. Tactical SFX cue scheduler (zero music, exact scene cues)
+  const cues = buildScheduledSfx(sched, 'build-out-331');
+  const cueTypes = new Set(cues.map((c) => c.type));
+  for (const requiredType of [
+    'kickPass',
+    'bass_drop',
+    'whoosh',
+    'pop',
+    'tick',
+    'cleanRiser',
+    'shortAlarm',
+    'softRelease',
+    'lightWhistle',
+    'cleanEndHit',
+  ] as const) {
+    assert.ok(cueTypes.has(requiredType), `Missing required build-out-331 SFX cue: ${requiredType}`);
+  }
+  assert.ok(cues.every((c) => c.timeSec >= 0 && c.timeSec <= 29.5));
+
+  // 9. Zero-cold-open 5-scene stitcher (starts at 0.000s, 0ms gaps, 0.30s clean loop tail)
+  const sr = TARGET_AUDIO_SAMPLE_RATE;
+  const durs = [2.8, 7.6, 7.1, 6.8, 3.6];
+  const clips = durs.map((sec, idx) => {
+    const arr = new Float32Array(Math.round(sr * sec));
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = 0.25 * Math.sin((2 * Math.PI * (220 + idx * 25) * i) / sr);
+    }
+    return arr;
+  });
+  const stitched = stitchSceneClipsFloat32(clips, sr, 0, BUILD_OUT_331_LOOP_TAIL_SEC);
+  assert.equal(stitched.schedule.scenes.length, 5);
+  assert.equal(stitched.schedule.scenes[0]!.startSec, 0, 'Scene 1 voice starts at exact 0.000s');
+  const expectedTotal = durs.reduce((a, b) => a + b, 0) + BUILD_OUT_331_LOOP_TAIL_SEC;
+  assert.ok(Math.abs(stitched.schedule.totalDurationSec - expectedTotal) <= 0.002);
+
+  // 10. English localization parity — zero Arabic characters leak on any scene
+  const enPack = getLocalizedClassicPreset('build-out-331', 'en');
+  assert.equal(enPack.defaultScripts.length, 5);
+  const arabicRe = /[\u0600-\u06FF]/;
+  for (const sampleT of [1.2, 2.5, 8.5, 16.8, 21.0, 23.6, 27.5]) {
+    const raw = evaluateMaydanBuildOut331Frame(sampleT, sched, enPack.defaultSubtitles, { pitchFormat: '8v8' });
+    const loc = localizeClassicFrame(raw, 'en');
+    assert.equal(loc.textDirection, 'ltr');
+    assert.ok(!arabicRe.test(loc.topCallout), `Arabic leaked into topCallout at t=${sampleT}: ${loc.topCallout}`);
+    if (loc.viralOverlay?.kineticHeadline?.text) {
+      assert.ok(
+        !arabicRe.test(loc.viralOverlay.kineticHeadline.text),
+        `Arabic leaked into kineticHeadline at t=${sampleT}: ${loc.viralOverlay.kineticHeadline.text}`
+      );
+    }
+    if (loc.viralOverlay?.subBanner?.text) {
+      assert.ok(
+        !arabicRe.test(loc.viralOverlay.subBanner.text),
+        `Arabic leaked into subBanner at t=${sampleT}: ${loc.viralOverlay.subBanner.text}`
+      );
+    }
+  }
+});
+
+test('sideline-trap-6v6: فخ الخط — إيقاف المراوغ (6v6 role numbers, 1 bright RED dribbler + 5 silver opponents, 6 scenes, Scene 5 warning SFX, Cover PNG & EN parity)', () => {
+  const preset = MAYDAN_PRESETS['sideline-trap-6v6'];
+  assert.ok(preset, 'sideline-trap-6v6 must be registered in MAYDAN_PRESETS');
+  assert.equal(preset.headerTitle, 'فخ الخط — إيقاف المراوغ');
+  assert.equal(preset.pitchFormat, '6v6');
+  assert.equal(preset.defaultTotalDurationSec, 38.0);
+  assert.deepEqual(preset.defaultBeatEnds, [2.5, 8.0, 17.0, 24.0, 32.0, 38.0]);
+  assert.equal(preset.scenes.length, 6);
+  assert.equal(DEFAULT_SIDELINE_TRAP_SCRIPTS.length, 6);
+  assert.ok(PRESET_LIST.some((p) => p.id === 'sideline-trap-6v6'));
+  assert.equal(PRESET_LIST[0]?.id, 'build-out-331', 'Existing first preset must remain untouched');
+
+  // Verify exact scene titles, voiceovers, and captions
+  const expectedTitles = [
+    '1. لا تهجم على المراوغ',
+    '2. الغلطة',
+    '3. فخ الخط',
+    '4. الخط مدافع ثالث',
+    '5. الانهيار',
+    '6. القاعدة الذهبية',
+  ];
+  const expectedCaptions = [
+    'لا تهجم على المراوغ!',
+    'مدافعين سوا = شارع للمرمى',
+    'فخ الخط: زاوية + تغطية',
+    'الخط = مدافع ثالث',
+    'لا تمد رجلك!',
+    'اسحب المساحة… لا تندفع',
+  ];
+  assert.deepEqual(preset.scenes.map((s) => s.label), expectedTitles);
+  assert.deepEqual(preset.scenes.map((s) => s.defaultSubtitle), expectedCaptions);
+  assert.equal(DEFAULT_SFX_VOLUME, 0.28);
+  assert.equal(DEFAULT_VOICE_SPEED, 1.0);
+
+  const sched = scheduleFromBeatEnds(PRESET_SIDELINE_TRAP_BEAT_ENDS);
+  const sampleTimes = [0.2, 1.8, 4.2, 6.8, 11.5, 15.0, 19.8, 22.8, 26.2, 30.5, 34.0, 37.8];
+
+  for (const t of sampleTimes) {
+    const f = evaluateMaydanSidelineTrapFrame(t, sched, preset.scenes.map((s) => s.defaultSubtitle));
+    assert.equal(f.pitchTheme, undefined, 'Uses default obsidian pitch');
+    assert.equal(f.realisticSoccerBall, true);
+    assert.equal(f.tokens.length, 12, `6v6 must render exact 12 discs at t=${t}`);
+
+    const gold = f.tokens.filter((tok) => tok.team === 'gold');
+    const opp = f.tokens.filter((tok) => tok.team === 'opponent');
+    assert.equal(gold.length, 6);
+    assert.equal(opp.length, 6);
+
+    const goldNums = enforce6v6TeamNumbers(gold.map((g) => ({ id: g.id, label: g.label, x: g.x, y: g.y })), 'gold');
+    assert.deepEqual([...goldNums].sort(), ['1', '11', '4', '5', '6', '9'], 'Gold 6v6 numbers must be strictly 1,4,5,6,11,9 (no #10)');
+    assert.ok(!gold.some((g) => g.label === '10'), 'Must NEVER render #10 on 6v6 pitch');
+
+    // Opponents: exactly 5 silver/grey discs + 1 glowing RED dribbler
+    const redOpps = opp.filter((o) => !o.metallicSlate && o.dangerLevel >= 0.99);
+    const silverOpps = opp.filter((o) => o.metallicSlate === true && o.dangerLevel === 0 && o.dangerRing === 0);
+    assert.equal(redOpps.length, 1, `Must have exact 1 glowing RED dribbler at t=${t}`);
+    assert.equal(silverOpps.length, 5, `Must have exact 5 silver/grey opponent discs at t=${t}`);
+    assert.ok(redOpps[0]!.dangerRing > 0.35, 'Red dribbler must have pulsing warning aura');
+
+    // Minimum separation & bounds clamp
+    for (let i = 0; i < f.tokens.length; i++) {
+      const a = f.tokens[i]!;
+      assert.ok(a.x >= 0.04 && a.x <= 0.96 && a.y >= 0.04 && a.y <= 0.96, `Token ${a.id} out of pitch bounds at t=${t}`);
+      for (let j = i + 1; j < f.tokens.length; j++) {
+        const b = f.tokens[j]!;
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 0.07, `Tokens ${a.id} & ${b.id} overlap at t=${t}`);
+      }
+    }
+
+    // Strict Arabic on-pitch callout (no stray English text)
+    const arLabel = ensureArabicCanvasLabel(f.topCallout);
+    assert.ok(arLabel.length > 0 && !/[A-Za-z]{2,}/.test(arLabel), `Arabic callout leaked Latin at t=${t}: ${arLabel}`);
+  }
+
+  // Scene-specific visual checks:
+  // Scene 2: bold glowing red arrow toward GK
+  const s2 = evaluateMaydanSidelineTrapFrame(6.8, sched);
+  assert.ok(s2.arrows.some((a) => a.color === 'red'), 'Scene 2 opens bold red highway arrow toward GK 1');
+
+  // Scene 3: angled gold blocking line + 6 cover
+  const s3 = evaluateMaydanSidelineTrapFrame(13.5, sched);
+  assert.ok(s3.lines.some((l) => l.color === 'gold'), 'Scene 3 shows glowing gold blocking line from 4');
+  assert.ok(s3.shieldArc !== null, 'Scene 3 displays shield arc on 4');
+
+  // Scene 4: glowing gold sideline + trap triangle + multiple red X marks
+  const s4 = evaluateMaydanSidelineTrapFrame(20.0, sched);
+  assert.ok(s4.lines.some((l) => l.color === 'gold' && l.from.x >= 0.98), 'Scene 4 illuminates right sideline in gold');
+  assert.ok(s4.polygons.some((p) => p.stroke === '#F5B700'), 'Scene 4 closes tight gold triangle around dribbler');
+  assert.ok((s4.viralOverlay?.forbiddenPassXs?.length ?? 0) >= 2, 'Scene 4 places multiple red X marks on blocked lanes');
+
+  // Scene 5: 4 reckless lunge warning ring + 1v1 inside cut
+  const s5 = evaluateMaydanSidelineTrapFrame(26.0, sched);
+  const rcbS5 = s5.tokens.find((tok) => tok.id === 'rcb');
+  assert.ok(rcbS5 && rcbS5.dangerRing >= 0.5, 'Scene 5 highlights reckless lunge by #4 with pulsing red warning ring');
+  assert.ok(s5.arrows.some((a) => a.color === 'red'), 'Scene 5 shows inside breakaway red arrow onto GK 1');
+
+  // Scene 6: fast gold counterattack up to 11 & 9 + seamless loop tail
+  const s6Counter = evaluateMaydanSidelineTrapFrame(35.2, sched);
+  assert.ok(s6Counter.arrows.some((a) => a.color === 'gold'), 'Scene 6 draws fast gold counterattack arrows');
+  const s1Start = evaluateMaydanSidelineTrapFrame(0.0, sched);
+  const s6End = evaluateMaydanSidelineTrapFrame(38.0, sched);
+  assert.ok(Math.abs(s6End.camera.zoom - s1Start.camera.zoom) < 0.02, 'Scene 6 loop tail snaps camera cleanly back to Scene 1');
+
+  // Scene 5 sharp warning SFX scheduled cleanly
+  const cues = buildScheduledSfx(sched, 'sideline-trap-6v6');
+  const s5Cues = cues.filter((c) => c.timeSec >= 24.0 && c.timeSec <= 32.0);
+  assert.ok(s5Cues.some((c) => c.type === 'shortAlarm'), 'Scene 5 must trigger sharp shortAlarm SFX');
+  assert.ok(s5Cues.some((c) => c.type === 'warningPulse'), 'Scene 5 must trigger warningPulse SFX');
+
+  // PNG cover frame: white + gold text and trapped red dribbler against gold sideline
+  const cover = evaluateSidelineTrapCoverFrame();
+  assert.equal(cover.topCallout, 'كيف تطفّي أخطر لاعب\nبالحجز!');
+  assert.equal(ensureArabicCanvasLabel(cover.topCallout), 'كيف تطفّي أخطر لاعب\nبالحجز!');
+  assert.equal(cover.activeCaptionChunk, null);
+  assert.equal(preset.publishMeta?.coverHeadline, 'كيف تطفّي أخطر لاعب بالحجز!');
+
+  // EN parity check
+  const enPack = getLocalizedClassicPreset('sideline-trap-6v6', 'en');
+  assert.equal(enPack.defaultScripts.length, 6);
+  const arabicRe = /[\u0600-\u06FF]/;
+  for (const sampleT of [1.2, 6.0, 12.0, 20.0, 27.0, 35.0]) {
+    const raw = evaluateMaydanSidelineTrapFrame(sampleT, sched, enPack.defaultSubtitles);
+    const loc = localizeClassicFrame(raw, 'en');
+    assert.equal(loc.textDirection, 'ltr');
+    assert.ok(!arabicRe.test(loc.topCallout), `Arabic leaked in EN topCallout at t=${sampleT}: ${loc.topCallout}`);
+  }
+});
+
+test('PART A & PART B — Full-Bleed Stadium, Micro-SFX Engine & pedri-vs-bellingham (بيدري VS بيلينغهام)', () => {
+  // PART A: Full-bleed stadium palette preserves existing palettes untouched
+  assert.equal(FULL_BLEED_STADIUM_PALETTE.studioBg, '#06090D');
+  assert.ok(FULL_BLEED_STADIUM_PALETTE.stripeEven.startsWith('#'));
+  assert.ok(FULL_BLEED_STADIUM_PALETTE.stripeOdd.startsWith('#'));
+  assert.ok(FULL_BLEED_STADIUM_PALETTE.lineStroke.includes('rgba'));
+
+  // PART B: Preset registration & non-destructive order
+  const preset = MAYDAN_PRESETS['pedri-vs-bellingham'];
+  assert.ok(preset, 'pedri-vs-bellingham must be registered');
+  assert.equal(preset.headerTitle, 'بيدري VS بيلينغهام — شو الفرق الحقيقي؟');
+  assert.equal(preset.defaultTotalDurationSec, 36.5);
+  assert.deepEqual(preset.defaultBeatEnds, PRESET_PEDRI_BELLINGHAM_BEAT_ENDS);
+  assert.equal(preset.scenes.length, 6);
+  assert.equal(DEFAULT_PEDRI_BELLINGHAM_SCRIPTS.length, 6);
+  assert.equal(PRESET_LIST[0]?.id, 'build-out-331');
+
+  // Verify scripts & captions never refer to players by jersey numbers
+  const numberRefRe = /(لاعب\s*\d+|اللاعب\s*\d+|رقم\s*\d+)/;
+  for (const script of DEFAULT_PEDRI_BELLINGHAM_SCRIPTS) {
+    assert.ok(!numberRefRe.test(script), `Script leaked player number reference: ${script}`);
+  }
+  for (const sc of preset.scenes) {
+    assert.ok(!numberRefRe.test(sc.defaultSubtitle), `Caption leaked player number reference: ${sc.defaultSubtitle}`);
+  }
+
+  const sched = scheduleFromBeatEnds(PEDRI_BELLINGHAM_BEAT_ENDS);
+
+  // Scene 1: Staggered Dual VS cutout timing & #8/#5 side-by-side
+  const s1Start = evaluateMaydanPedriBellinghamFrame(0.2, sched);
+  const s1Mid = evaluateMaydanPedriBellinghamFrame(1.1, sched);
+  const s1Vs = evaluateMaydanPedriBellinghamFrame(2.05, sched);
+  assert.equal(s1Start.sceneIndex, 0);
+  assert.equal(s1Start.stadiumFullBleed, true);
+  assert.equal(s1Start.broadcastHud?.badgeType, 'vs');
+  assert.equal(s1Start.broadcastHud?.sceneTag, 'السيناريو 1/6');
+  assert.ok(s1Start.dualCutoutOverlay?.active);
+  assert.ok(s1Start.dualCutoutOverlay!.rightProgress > 0.2 && s1Start.dualCutoutOverlay!.leftProgress === 0);
+  assert.ok(s1Mid.dualCutoutOverlay!.leftProgress > 0.2);
+  assert.ok(s1Vs.dualCutoutOverlay!.vsSnapProgress > 0.4);
+
+  // Pitch tokens include exact #8 and #5 (7 gold tokens -> untouched by 6v6 overrider)
+  const goldLabels = s1Start.tokens.filter((tok) => tok.team === 'gold').map((tok) => tok.label);
+  assert.equal(goldLabels.length, 7);
+  assert.ok(goldLabels.includes('8') && goldLabels.includes('5'));
+
+  // Scene 2: Split progressive zones (Control vs Decisive)
+  const s2 = evaluateMaydanPedriBellinghamFrame(6.8, sched);
+  assert.equal(s2.sceneIndex, 1);
+  assert.equal(s2.broadcastHud?.badgeType, 'vs');
+  assert.equal(s2.zoneBoxes?.length, 2);
+  assert.ok(s2.zoneBoxes!.every((z) => (z.progress ?? 0) > 0.5));
+
+  // Scene 3: Pedri 3-man press trap -> half-turn escape + progressive through pass
+  const s3Early = evaluateMaydanPedriBellinghamFrame(10.0, sched);
+  const s3Late = evaluateMaydanPedriBellinghamFrame(15.2, sched);
+  assert.equal(s3Early.broadcastHud?.badgeType, 'x');
+  assert.equal(s3Late.broadcastHud?.badgeType, 'check');
+  assert.ok((s3Late.polygons[0]?.progress ?? 0) > 0.8);
+  assert.ok(s3Late.arrows.some((a) => a.color === 'gold' && a.progress > 0.7));
+
+  // Scene 4: Bellingham quiet 6/10 -> late box surge 10/10 -> top-corner goal + net ripple
+  const s4Quiet = evaluateMaydanPedriBellinghamFrame(17.5, sched);
+  const s4Goal = evaluateMaydanPedriBellinghamFrame(22.9, sched);
+  assert.equal(s4Quiet.broadcastHud?.badgeType, 'x');
+  assert.ok(s4Quiet.turfBadges.some((b) => b.text === '6/10'));
+  assert.equal(s4Goal.broadcastHud?.badgeType, 'check');
+  assert.ok(s4Goal.turfBadges.some((b) => b.text.includes('10/10')));
+  assert.ok(s4Goal.ball.isShot && s4Goal.netRippleStrength > 0.2);
+
+  // Scene 5 & Scene 6: Combo + simultaneous VS return + zero-overlap bounds across all scenes
+  const s5 = evaluateMaydanPedriBellinghamFrame(28.2, sched);
+  assert.equal(s5.sceneIndex, 4);
+  assert.equal(s5.broadcastHud?.badgeType, 'vs');
+  const s6 = evaluateMaydanPedriBellinghamFrame(33.2, sched);
+  assert.equal(s6.sceneIndex, 5);
+  assert.equal(s6.dualCutoutOverlay?.simultaneous, true);
+  assert.ok((s6.dualCutoutOverlay?.rightProgress ?? 0) > 0.9 && (s6.dualCutoutOverlay?.leftProgress ?? 0) > 0.9);
+  assert.equal(s6.debatePillText, 'عقل بيدري  🆚  حسم بيلينغهام');
+
+  for (const t of [0.5, 5.5, 12.5, 19.5, 22.8, 27.5, 34.5]) {
+    const f = evaluateMaydanPedriBellinghamFrame(t, sched, preset.scenes.map((s) => s.defaultSubtitle));
+    for (let i = 0; i < f.tokens.length; i++) {
+      const a = f.tokens[i]!;
+      assert.ok(a.x >= 0.05 && a.x <= 0.95 && a.y >= 0.05 && a.y <= 0.95);
+      for (let j = i + 1; j < f.tokens.length; j++) {
+        const b = f.tokens[j]!;
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 0.064, `Overlap at t=${t} between ${a.id} and ${b.id}`);
+      }
+    }
+  }
+
+  // Micro-SFX Engine cues & toggle ON/OFF
+  const cuesOn = buildScheduledSfx(sched, 'pedri-vs-bellingham', { microSfxEnabled: true });
+  const cuesOff = buildScheduledSfx(sched, 'pedri-vs-bellingham', { microSfxEnabled: false });
+  assert.ok(cuesOn.some((c) => c.type === 'microWhoosh'));
+  assert.ok(cuesOn.some((c) => c.type === 'microErrorPulse'));
+  assert.ok(cuesOn.some((c) => c.type === 'microConfirmPop'));
+  assert.ok(cuesOn.some((c) => c.type === 'microBallKick'));
+  assert.ok(!cuesOff.some((c) => c.type.startsWith('micro')), 'Turning Micro-SFX OFF must strip micro* cues');
+
+  // Cover & EN localization
+  const cover = evaluatePedriBellinghamCoverFrame();
+  assert.equal(cover.broadcastHud?.headline, 'بيدري VS بيلينغهام: شو الفرق الحقيقي؟');
+  const enPack = getLocalizedClassicPreset('pedri-vs-bellingham', 'en');
+  assert.equal(enPack.defaultScripts.length, 6);
+  const arabicRe = /[\u0600-\u06FF]/;
+  for (const sampleT of [1.0, 6.0, 14.0, 21.0, 28.0, 34.0]) {
+    const raw = evaluateMaydanPedriBellinghamFrame(sampleT, sched, enPack.defaultSubtitles);
+    const loc = localizeClassicFrame(raw, 'en');
+    assert.equal(loc.textDirection, 'ltr');
+    assert.ok(!arabicRe.test(loc.broadcastHud?.headline ?? ''), `Arabic leaked in EN HUD at t=${sampleT}`);
+    assert.ok(!arabicRe.test(loc.broadcastHud?.sceneTag ?? ''), `Arabic leaked in EN tag at t=${sampleT}`);
+  }
 });
 
 

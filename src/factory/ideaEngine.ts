@@ -30,7 +30,17 @@ import {
   SceneKeyframePlan,
   ScoringWeights,
   TacticalMoveId,
+  ViralAngleId,
 } from './types';
+
+function resolveViralAngle(format: CognitiveFormat, pillar: PillarId): ViralAngleId {
+  if (format === 'فخ تكتيكي') return 'hidden_trap';
+  if (format === 'صدمة خطأ وحل' || pillar === 'errors_set_pieces') return 'defender_error';
+  if (format === 'كشف سر بصري' || pillar === 'off_ball' || pillar === 'roles_triangles') {
+    return 'tight_space_3s';
+  }
+  return 'last_min_5050';
+}
 
 interface TacticalScenarioSeed {
   keySubject: string;
@@ -661,6 +671,7 @@ export function generateDeterministicIdea(params: {
     pillar,
     cognitiveFormat,
     goal,
+    viralAngle: resolveViralAngle(cognitiveFormat, pillar),
     situation: `${seed.situation} (${ctx.tag})`,
     problemSummary,
     tacticalSolution,
@@ -813,6 +824,7 @@ export function createCustomIdeaRecord(params: {
     pillar: params.pillar,
     cognitiveFormat: params.cognitiveFormat,
     goal: GOAL_BY_FORMAT[params.cognitiveFormat],
+    viralAngle: resolveViralAngle(params.cognitiveFormat, params.pillar),
     situation: params.problemSummary.trim(),
     problemSummary: params.problemSummary.trim(),
     tacticalSolution: params.tacticalSolution.trim(),

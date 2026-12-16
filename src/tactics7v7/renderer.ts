@@ -919,27 +919,7 @@ function drawGoldToken(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText(String(tok.jersey), cx, cy + 1 * sc);
 
-  // Compact uppercase English position pill anchored directly underneath (GK, LCB, RCB, CDM, LW, RW, ST)
-  if (tok.role) {
-    const pillFontPx = Math.max(10, Math.round(13.5 * sc));
-    ctx.font = `700 ${pillFontPx}px "Montserrat", sans-serif`;
-    const labelW = ctx.measureText(tok.role).width;
-    const pillW = Math.max(38 * sc, labelW + 14 * sc);
-    const pillH = 20 * sc;
-    const pillX = cx - pillW / 2;
-    const pillY = cy + r + 5 * sc;
-
-    ctx.fillStyle = '#09090B';
-    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 6 * sc);
-    ctx.fill();
-
-    ctx.lineWidth = 1.4 * sc;
-    ctx.strokeStyle = tok.crimsonHaloStrength > 0.3 ? '#EF4444' : '#E5C158';
-    ctx.stroke();
-
-    ctx.fillStyle = '#F3D98B';
-    ctx.fillText(tok.role, cx, pillY + pillH / 2 + 0.5 * sc);
-  }
+  // Clean jersey number only — no position letters on the pitch
 
   ctx.restore();
 }

@@ -4,6 +4,8 @@ import {
   BallVisual,
   Coord,
   CurvedArrowVisual,
+  DualCutoutOverlayState,
+  FollowCardVisual,
   MaydanFrameState,
   PassPreviewArcVisual,
   PlayerCardFrameOverlay,
@@ -13,8 +15,16 @@ import {
   TurfZoneBoxVisual,
   VisionConeVisual,
   clamp01,
+  easeOutExpo,
   lerp,
 } from './choreography';
+import {
+  enforce6v6TeamNumbers,
+  ensureArabicCanvasLabel,
+  getArabicRoleTitleFromCode,
+  naturalizeArabicTacticalText,
+  resolveStandardPositionNumber,
+} from '../factory/tacticalTextRules';
 
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
@@ -32,9 +42,19 @@ export const SERIES_BAR_SAFE_Y_RATIO = 0.76;
 export function computeReelsSafeZones(
   vpHeight: number,
   is5v5: boolean,
-  hasSubtitle: boolean
+  hasSubtitle: boolean,
+  isViralOverlay = false
 ): { stageTop: number; stageBottom: number; subtitleY: number; watermarkY: number } {
   const stageTop = Math.round(vpHeight * 0.14);
+  if (isViralOverlay) {
+    const baseSubY = is5v5 ? Math.round(vpHeight * 0.81) : Math.round(vpHeight * 0.858);
+    return {
+      stageTop,
+      stageBottom: is5v5 ? Math.round(vpHeight * 0.775) : Math.round(vpHeight * 0.82),
+      subtitleY: Math.min(baseSubY, Math.round(vpHeight * 0.805)), // Strictly above bottom_reserved_px=250 (1670px at 1920h)
+      watermarkY: Math.round(vpHeight * 0.858), // ~1647px at 1920h, safely inside 250px bottom clearance
+    };
+  }
   if (is5v5) {
     return {
       stageTop,
@@ -60,6 +80,42 @@ export interface MaydanRenderOptions {
   /** Strictly pre-decoded local DataURL images (zero external URLs / zero CORS taint) */
   playerImages?: Record<string, HTMLImageElement | null>;
   playerAssetsMeta?: Record<string, { isCutout: boolean }>;
+  matchCutImage?: HTMLImageElement | null;
+  /** Activates PART A Global Studio Engine upgrades (full-bleed 3D stadium, LED boards, Broadcast HUD, 20% caption bar) */
+  studioBroadcastMode?: boolean;
+  /** Scene counter tag displayed in top-right HUD pill (e.g. 'السيناريو 1/6') */
+  sceneTag?: string;
+  /** Optional scene title fallback so Alert Card never duplicates identical bottom captions */
+  sceneTitle?: string;
+}
+
+const matchCutImageCache = new Map<string, HTMLImageElement>();
+
+function resolveMatchCutImage(dataUrl: string, provided?: HTMLImageElement | null): HTMLImageElement | null {
+  if (provided && provided.complete && provided.naturalWidth > 0) return provided;
+  if (typeof Image === 'undefined' || !dataUrl) return null;
+  let img = matchCutImageCache.get(dataUrl);
+  if (!img) {
+    img = new Image();
+    img.src = dataUrl;
+    matchCutImageCache.set(dataUrl, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function preloadMatchCutImage(dataUrl?: string | null): Promise<HTMLImageElement | null> {
+  if (!dataUrl || typeof Image === 'undefined') return Promise.resolve(null);
+  const existing = matchCutImageCache.get(dataUrl);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    return Promise.resolve(existing);
+  }
+  return new Promise((resolve) => {
+    const img = existing ?? new Image();
+    matchCutImageCache.set(dataUrl, img);
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    if (!existing) img.src = dataUrl;
+  });
 }
 
 export const PITCH_SURFACE_PALETTE = {
@@ -80,6 +136,16 @@ export const TACTICAL_TURF_PALETTE = {
   skirtFront: '#071B11',
   skirtSide: '#05140C',
   lineStroke: 'rgba(248, 250, 252, 0.76)',
+} as const;
+
+export const FULL_BLEED_STADIUM_PALETTE = {
+  studioBg: '#06090D',
+  apronBase: '#071A12',
+  stripeEven: '#0B281B',
+  stripeOdd: '#103524',
+  skirtFront: '#06150E',
+  skirtSide: '#040F0A',
+  lineStroke: 'rgba(248, 250, 252, 0.74)',
 } as const;
 
 let cachedMatteGrainCanvas: HTMLCanvasElement | null = null;
@@ -202,39 +268,225 @@ function drawArc3D(
 function drawStadiumBackdrop(
   ctx: CanvasRenderingContext2D,
   vp: ViewportDimensions,
-  cinematicPolish = false
+  cinematicPolish = false,
+  customBg?: string
 ): void {
-  ctx.fillStyle = PITCH_SURFACE_PALETTE.studioBg;
+  ctx.fillStyle = customBg || PITCH_SURFACE_PALETTE.studioBg;
   ctx.fillRect(0, 0, vp.width, vp.height);
 
   const cx = vp.width * 0.5;
   const cy = vp.height * 0.485;
   const rad = Math.max(vp.width, vp.height) * 0.44;
   const centerGlow = ctx.createRadialGradient(cx, cy, 60, cx, cy, rad);
-  centerGlow.addColorStop(0, cinematicPolish ? 'rgba(212, 175, 55, 0.048)' : 'rgba(255, 255, 255, 0.018)');
-  centerGlow.addColorStop(0.55, cinematicPolish ? 'rgba(16, 185, 129, 0.025)' : 'rgba(5, 6, 8, 0)');
+  centerGlow.addColorStop(0, cinematicPolish ? 'rgba(245, 197, 24, 0.045)' : 'rgba(255, 255, 255, 0.018)');
+  centerGlow.addColorStop(0.55, cinematicPolish ? 'rgba(16, 185, 129, 0.022)' : 'rgba(5, 6, 8, 0)');
   centerGlow.addColorStop(1, 'rgba(5, 6, 8, 0)');
   ctx.fillStyle = centerGlow;
   ctx.fillRect(0, 0, vp.width, vp.height);
 }
 
 function drawTopFloodlightVignettes(ctx: CanvasRenderingContext2D, vp: ViewportDimensions): void {
-  const hBand = Math.round(vp.height * 0.5);
-  const spread = Math.max(vp.width, vp.height) * 0.42;
+  const hBand = Math.round(vp.height * 0.56);
+  const spread = Math.max(vp.width, vp.height) * 0.46;
 
-  const leftFlood = ctx.createRadialGradient(70, 80, 12, 70, 80, spread);
-  leftFlood.addColorStop(0, 'rgba(226, 232, 240, 0.06)');
-  leftFlood.addColorStop(0.35, 'rgba(245, 183, 0, 0.022)');
+  const leftFlood = ctx.createRadialGradient(70, 72, 14, 70, 72, spread);
+  leftFlood.addColorStop(0, 'rgba(241, 245, 249, 0.11)');
+  leftFlood.addColorStop(0.32, 'rgba(245, 197, 24, 0.048)');
   leftFlood.addColorStop(1, 'rgba(5, 6, 8, 0)');
   ctx.fillStyle = leftFlood;
   ctx.fillRect(0, 0, vp.width, hBand);
 
-  const rightFlood = ctx.createRadialGradient(vp.width - 70, 80, 12, vp.width - 70, 80, spread);
-  rightFlood.addColorStop(0, 'rgba(226, 232, 240, 0.06)');
-  rightFlood.addColorStop(0.35, 'rgba(245, 183, 0, 0.022)');
+  const rightFlood = ctx.createRadialGradient(vp.width - 70, 72, 14, vp.width - 70, 72, spread);
+  rightFlood.addColorStop(0, 'rgba(241, 245, 249, 0.11)');
+  rightFlood.addColorStop(0.32, 'rgba(245, 197, 24, 0.048)');
   rightFlood.addColorStop(1, 'rgba(5, 6, 8, 0)');
   ctx.fillStyle = rightFlood;
   ctx.fillRect(0, 0, vp.width, hBand);
+}
+
+function drawFullBleedStadiumBackdrop(
+  ctx: CanvasRenderingContext2D,
+  vp: ViewportDimensions,
+  camera: Camera3D,
+  customBg?: string
+): void {
+  ctx.fillStyle = customBg || FULL_BLEED_STADIUM_PALETTE.studioBg;
+  ctx.fillRect(0, 0, vp.width, vp.height);
+
+  const fitScale = Math.min(vp.width / 1080, vp.height / 1920);
+  const topHorizon = project3D(0.5, -0.08, 0, camera, vp);
+  const standBotY = Math.max(vp.height * 0.34, topHorizon.sy + 48 * fitScale);
+
+  // 1. Atmospheric Night Stadium Sky & Softly Blurred Tiered Stands
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, vp.height);
+  skyGrad.addColorStop(0, '#04070B');
+  skyGrad.addColorStop(0.28, '#0A1219');
+  skyGrad.addColorStop(0.65, '#071811');
+  skyGrad.addColorStop(1, '#050F0B');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, vp.width, vp.height);
+
+  // Softly blurred upper stadium bowl tiers (3 concentric arc tiers)
+  ctx.save();
+  for (let tier = 0; tier < 3; tier++) {
+    const tY = standBotY - (tier + 1) * 78 * fitScale;
+    const archSag = 38 * fitScale;
+    ctx.beginPath();
+    ctx.moveTo(-40, tY - archSag);
+    ctx.quadraticCurveTo(vp.width * 0.5, tY + archSag, vp.width + 40, tY - archSag);
+    ctx.lineTo(vp.width + 40, tY + 95 * fitScale);
+    ctx.quadraticCurveTo(vp.width * 0.5, tY + archSag + 95 * fitScale, -40, tY + 95 * fitScale);
+    ctx.closePath();
+    const tierGrad = ctx.createLinearGradient(0, tY - archSag, 0, tY + 95 * fitScale);
+    const baseShade = 12 + tier * 5;
+    tierGrad.addColorStop(0, `rgba(${baseShade}, ${baseShade + 7}, ${baseShade + 15}, ${0.82 - tier * 0.12})`);
+    tierGrad.addColorStop(1, `rgba(5, 8, 12, ${0.95 - tier * 0.1})`);
+    ctx.fillStyle = tierGrad;
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(212, 175, 55, ${0.14 - tier * 0.035})`;
+    ctx.lineWidth = Math.max(1.2, 2.0 * fitScale);
+    ctx.stroke();
+  }
+
+  // Subtle out-of-focus crowd bokeh & stadium depth specks across stands
+  let seed = 0x73f19b;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 120; i++) {
+    const bx = rand() * vp.width;
+    const by = Math.max(12, standBotY - (12 + rand() * 260) * fitScale);
+    const br = (2.0 + rand() * 5.2) * fitScale;
+    const isGold = rand() > 0.72;
+    const isWarm = !isGold && rand() > 0.65;
+    const alpha = 0.06 + rand() * 0.14;
+    ctx.fillStyle = isGold
+      ? `rgba(245, 197, 24, ${alpha})`
+      : isWarm
+        ? `rgba(248, 250, 252, ${alpha * 0.85})`
+        : `rgba(148, 163, 184, ${alpha * 0.65})`;
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Dim stadium roof floodlight bokeh beams (left & right upper corners)
+  const beamRadius = Math.max(vp.width, vp.height) * 0.42;
+  for (const fx of [vp.width * 0.12, vp.width * 0.88]) {
+    const fy = vp.height * 0.04;
+    const fg = ctx.createRadialGradient(fx, fy, 8 * fitScale, fx, fy, beamRadius);
+    fg.addColorStop(0, 'rgba(248, 250, 252, 0.18)');
+    fg.addColorStop(0.24, 'rgba(245, 197, 24, 0.065)');
+    fg.addColorStop(1, 'rgba(6, 9, 13, 0)');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, vp.width, vp.height * 0.48);
+
+    // Subtle soft lens bokeh dots at floodlight rig
+    ctx.fillStyle = 'rgba(255, 250, 232, 0.18)';
+    ctx.beginPath();
+    ctx.arc(fx, fy + 16 * fitScale, 14 * fitScale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Atmospheric turf sheen extending seamlessly down the sides & bottom so ZERO dead black margins exist
+  const pitchGlow = ctx.createRadialGradient(
+    vp.width * 0.5,
+    vp.height * 0.56,
+    40 * fitScale,
+    vp.width * 0.5,
+    vp.height * 0.56,
+    Math.max(vp.width, vp.height) * 0.62
+  );
+  pitchGlow.addColorStop(0, 'rgba(16, 53, 36, 0.42)');
+  pitchGlow.addColorStop(0.6, 'rgba(8, 28, 19, 0.35)');
+  pitchGlow.addColorStop(1, 'rgba(5, 14, 10, 0.88)');
+  ctx.fillStyle = pitchGlow;
+  ctx.fillRect(0, Math.max(0, standBotY - 30 * fitScale), vp.width, vp.height);
+  ctx.restore();
+}
+
+function drawPerimeterLedBoards(
+  ctx: CanvasRenderingContext2D,
+  camera: Camera3D,
+  vp: ViewportDimensions,
+  apX: number,
+  apY: number,
+  brandText = 'MAYDAN'
+): void {
+  const fitScale = Math.min(vp.width / 1080, vp.height / 1920);
+  const boardH = 0.036;
+  const topY = -apY - 0.008;
+  const leftX = -apX - 0.006;
+  const rightX = 1 + apX + 0.006;
+
+  // Helper to draw glowing LED board strip with subtle gold MAYDAN branding
+  const drawBoardStrip = (
+    a: Coord,
+    b: Coord,
+    repeats: number,
+    showText = true
+  ) => {
+    const pA0 = project3D(a.x, a.y, 0, camera, vp);
+    const pB0 = project3D(b.x, b.y, 0, camera, vp);
+    const pB1 = project3D(b.x, b.y, boardH, camera, vp);
+    const pA1 = project3D(a.x, a.y, boardH, camera, vp);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pA0.sx, pA0.sy);
+    ctx.lineTo(pB0.sx, pB0.sy);
+    ctx.lineTo(pB1.sx, pB1.sy);
+    ctx.lineTo(pA1.sx, pA1.sy);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(pA1.sx, pA1.sy, pA0.sx, pA0.sy);
+    grad.addColorStop(0, '#0C1016');
+    grad.addColorStop(0.5, '#070A0F');
+    grad.addColorStop(1, '#040608');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.34)';
+    ctx.lineWidth = Math.max(1.2, 1.8 * fitScale);
+    ctx.stroke();
+
+    if (showText) {
+      for (let i = 0; i < repeats; i++) {
+        const u = (i + 0.5) / repeats;
+        const wx = lerp(a.x, b.x, u);
+        const wy = lerp(a.y, b.y, u);
+        const mid = project3D(wx, wy, boardH * 0.48, camera, vp);
+        const segNext = project3D(
+          lerp(a.x, b.x, Math.min(1, u + 0.08)),
+          lerp(a.y, b.y, Math.min(1, u + 0.08)),
+          boardH * 0.48,
+          camera,
+          vp
+        );
+        const ang = Math.atan2(segNext.sy - mid.sy, segNext.sx - mid.sx);
+        ctx.save();
+        ctx.translate(mid.sx, mid.sy);
+        ctx.rotate(ang);
+        ctx.direction = 'ltr';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const fSz = Math.max(8, Math.round(13 * mid.scale));
+        ctx.font = `900 ${fSz}px "Montserrat", sans-serif`;
+        ctx.fillStyle = 'rgba(245, 197, 24, 0.62)';
+        ctx.shadowColor = 'rgba(245, 197, 24, 0.38)';
+        ctx.shadowBlur = 6;
+        ctx.fillText(brandText, 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  };
+
+  drawBoardStrip({ x: leftX, y: topY }, { x: rightX, y: topY }, 4, true);
+  drawBoardStrip({ x: leftX, y: topY }, { x: leftX, y: 1 + apY }, 5, true);
+  drawBoardStrip({ x: rightX, y: topY }, { x: rightX, y: 1 + apY }, 5, true);
 }
 
 /**
@@ -243,21 +495,49 @@ function drawTopFloodlightVignettes(ctx: CanvasRenderingContext2D, vp: ViewportD
 function draw3DPitchSurface(
   ctx: CanvasRenderingContext2D,
   frame: MaydanFrameState,
-  vp: ViewportDimensions
+  vp: ViewportDimensions,
+  fullBleedMode = false
 ): void {
   const { camera } = frame;
   const is5v5 = frame.presetPitchType === '5v5';
   const isTurf = frame.pitchTheme === 'tactical-turf';
-  const palette = isTurf ? TACTICAL_TURF_PALETTE : PITCH_SURFACE_PALETTE;
+  const basePalette = fullBleedMode
+    ? FULL_BLEED_STADIUM_PALETTE
+    : isTurf
+      ? TACTICAL_TURF_PALETTE
+      : PITCH_SURFACE_PALETTE;
+  const bp = frame.brandPalette;
+  const palette = bp
+    ? {
+        studioBg: bp.studioBg || basePalette.studioBg,
+        apronBase: bp.stripeEven || basePalette.apronBase,
+        stripeEven: bp.stripeEven || basePalette.stripeEven,
+        stripeOdd: bp.stripeOdd || basePalette.stripeOdd,
+        skirtFront: basePalette.skirtFront,
+        skirtSide: basePalette.skirtSide,
+        lineStroke: bp.lineColor || basePalette.lineStroke,
+      }
+    : basePalette;
   const fitScale = Math.min(vp.width / 1080, vp.height / 1920);
-  const apX = 0.038;
-  const apY = 0.032;
+  const apX = fullBleedMode ? 0.14 : 0.038;
+  const apY = fullBleedMode ? 0.085 : 0.032;
   const slabZ = -0.028;
 
   const tl = { x: -apX, y: -apY };
   const tr = { x: 1 + apX, y: -apY };
   const br = { x: 1 + apX, y: 1 + apY };
   const bl = { x: -apX, y: 1 + apY };
+
+  if (fullBleedMode) {
+    drawPerimeterLedBoards(
+      ctx,
+      camera,
+      vp,
+      apX,
+      apY,
+      frame.broadcastHud?.topLeftBrand || 'MAYDAN'
+    );
+  }
 
   // Subtle drop shadow underneath floating 3D tactical pitch slab
   ctx.save();
@@ -346,23 +626,32 @@ function draw3DPitchSurface(
     ctx.fillRect(0, 0, vp.width, vp.height);
   }
 
-  // Stadium overhead lighting falloff
+  // Stadium overhead lighting falloff + central broadcast floodlight pool
   const pTop = project3D(0.5, 0, 0, camera, vp);
   const pBot = project3D(0.5, 1, 0, camera, vp);
+  const pMid = project3D(0.5, 0.48, 0, camera, vp);
   const turfSheen = ctx.createLinearGradient(pTop.sx, pTop.sy, pBot.sx, pBot.sy);
   if (isTurf) {
-    turfSheen.addColorStop(0, 'rgba(255, 250, 225, 0.09)');
-    turfSheen.addColorStop(0.45, 'rgba(16, 185, 129, 0.04)');
-    turfSheen.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+    turfSheen.addColorStop(0, 'rgba(255, 250, 225, 0.11)');
+    turfSheen.addColorStop(0.45, 'rgba(16, 185, 129, 0.05)');
+    turfSheen.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
   } else {
-    turfSheen.addColorStop(0, 'rgba(255, 255, 255, 0.024)');
-    turfSheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.008)');
+    turfSheen.addColorStop(0, 'rgba(248, 250, 252, 0.065)');
+    turfSheen.addColorStop(0.45, 'rgba(255, 245, 210, 0.028)');
     turfSheen.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
   }
   ctx.fillStyle = turfSheen;
   ctx.fillRect(0, 0, vp.width, vp.height);
 
-  // Translucent formation watermark projected flat on center-circle turf
+  const floodRad = Math.max(vp.width, vp.height) * 0.42;
+  const centerPool = ctx.createRadialGradient(pMid.sx, pMid.sy, 24, pMid.sx, pMid.sy, floodRad);
+  centerPool.addColorStop(0, isTurf ? 'rgba(255, 250, 225, 0.08)' : 'rgba(255, 248, 224, 0.075)');
+  centerPool.addColorStop(0.55, isTurf ? 'rgba(16, 185, 129, 0.025)' : 'rgba(148, 163, 184, 0.025)');
+  centerPool.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = centerPool;
+  ctx.fillRect(0, 0, vp.width, vp.height);
+
+  // Translucent formation or anti-theft center-circle brand watermark projected flat on 3D turf
   if (frame.showGrass231Watermark > 0.01) {
     const cMid = project3D(0.5, 0.5, 0, camera, vp);
     const cRight = project3D(0.66, 0.5, 0, camera, vp);
@@ -381,15 +670,26 @@ function draw3DPitchSurface(
       cMid.sx,
       cMid.sy
     );
-    ctx.globalAlpha = 0.14 * frame.showGrass231Watermark;
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 144px "Montserrat", sans-serif';
-    ctx.fillStyle = '#F5B700';
-    ctx.shadowColor = 'rgba(245, 183, 0, 0.45)';
-    ctx.shadowBlur = 18;
-    ctx.fillText(frame.grassWatermarkText ?? '2-3-1', 0, 0);
+    const label = frame.grassWatermarkText ?? '2-3-1';
+    if (frame.grassWatermarkStyle === 'center-circle-brand') {
+      // Anti-theft brand mark embedded cleanly INSIDE the 3D center circle (15%-20% opacity)
+      ctx.globalAlpha = 0.185 * clamp01(frame.showGrass231Watermark);
+      ctx.font = '900 44px "Montserrat", sans-serif';
+      ctx.fillStyle = '#F4E5BE';
+      ctx.shadowColor = 'rgba(212, 175, 55, 0.42)';
+      ctx.shadowBlur = 10;
+      ctx.fillText(label, 0, 0);
+    } else {
+      ctx.globalAlpha = 0.14 * frame.showGrass231Watermark;
+      ctx.font = '800 144px "Montserrat", sans-serif';
+      ctx.fillStyle = '#F5B700';
+      ctx.shadowColor = 'rgba(245, 183, 0, 0.45)';
+      ctx.shadowBlur = 18;
+      ctx.fillText(label, 0, 0);
+    }
     ctx.restore();
   }
 
@@ -724,31 +1024,53 @@ function draw3DZoneBox(
   vp: ViewportDimensions
 ): void {
   if (box.opacity <= 0.02) return;
+  const drawProg = clamp01(box.progress ?? 1);
+  if (drawProg <= 0.02) return;
   const rgb =
     box.tone === 'red' ? '239, 68, 68' : box.tone === 'emerald' ? '16, 185, 129' : '245, 183, 0';
   const pulseAlpha = 0.72 + box.pulse * 0.28;
 
   ctx.save();
   ctx.globalAlpha = box.opacity;
-  tracePoly3D(
-    ctx,
-    [
-      { x: box.xMin, y: box.yMin, z: 0.003 },
-      { x: box.xMax, y: box.yMin, z: 0.003 },
-      { x: box.xMax, y: box.yMax, z: 0.003 },
-      { x: box.xMin, y: box.yMax, z: 0.003 },
-    ],
-    camera,
-    true,
-    vp
-  );
-  ctx.fillStyle = `rgba(${rgb}, ${0.18 + box.pulse * 0.14})`;
+  const corners = [
+    { x: box.xMin, y: box.yMin, z: 0.003 },
+    { x: box.xMax, y: box.yMin, z: 0.003 },
+    { x: box.xMax, y: box.yMax, z: 0.003 },
+    { x: box.xMin, y: box.yMax, z: 0.003 },
+  ];
+  tracePoly3D(ctx, corners, camera, true, vp);
+  ctx.fillStyle = `rgba(${rgb}, ${(0.18 + box.pulse * 0.14) * clamp01(drawProg * 1.15)})`;
   ctx.fill();
+
   ctx.strokeStyle = `rgba(${rgb}, ${pulseAlpha})`;
   ctx.lineWidth = 3.2;
   ctx.setLineDash([12, 8]);
   ctx.lineDashOffset = -timeSec * 36;
-  ctx.stroke();
+  if (drawProg >= 0.995) {
+    ctx.stroke();
+  } else {
+    const segTotal = 4;
+    const activeSegs = drawProg * segTotal;
+    ctx.beginPath();
+    for (let s = 0; s < segTotal; s++) {
+      const segFrac = clamp01(activeSegs - s);
+      if (segFrac <= 0) break;
+      const cA = corners[s]!;
+      const cB = corners[(s + 1) % segTotal]!;
+      const pA = project3D(cA.x, cA.y, cA.z, camera, vp);
+      const pB = project3D(
+        lerp(cA.x, cB.x, segFrac),
+        lerp(cA.y, cB.y, segFrac),
+        cA.z,
+        camera,
+        vp
+      );
+      if (s === 0) ctx.moveTo(pA.sx, pA.sy);
+      else ctx.lineTo(pA.sx, pA.sy);
+      ctx.lineTo(pB.sx, pB.sy);
+    }
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
 
   if (box.label) {
@@ -757,11 +1079,14 @@ function draw3DZoneBox(
     const labelZ = isCompactBox ? 0.045 : 0.015;
     const anchor = project3D((box.xMin + box.xMax) * 0.5, labelY, labelZ, camera, vp);
     const s = Math.max(0.75, Math.min(1.15, anchor.scale));
-    ctx.direction = 'rtl';
+    const isLtrZone = !/[\u0600-\u06FF]/.test(box.label);
+    ctx.direction = isLtrZone ? 'ltr' : 'rtl';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = Math.round((isCompactBox ? 22 : 25) * s);
-    ctx.font = `800 ${fontSize}px "Cairo", "Tajawal", sans-serif`;
+    const fontSize = Math.round((isCompactBox ? (isLtrZone ? 20 : 22) : (isLtrZone ? 22 : 25)) * s);
+    ctx.font = isLtrZone
+      ? `800 ${fontSize}px "Montserrat", "Inter", sans-serif`
+      : `800 ${fontSize}px "Cairo", "Tajawal", sans-serif`;
     if (isCompactBox) {
       const tw = ctx.measureText(box.label).width;
       const pw = tw + 24 * s;
@@ -800,8 +1125,13 @@ function draw3DTacticalOverlays(
     }
   }
   if (frame.zoneBoxes) {
+    const isArMode = frame.textDirection !== 'ltr';
     for (const box of frame.zoneBoxes) {
-      draw3DZoneBox(ctx, box, camera, frame.timeSec, vp);
+      const safeBox =
+        isArMode && box.label
+          ? { ...box, label: ensureArabicCanvasLabel(box.label) }
+          : box;
+      draw3DZoneBox(ctx, safeBox, camera, frame.timeSec, vp);
     }
   }
   if (frame.shieldArc && frame.shieldArc.opacity > 0.02) {
@@ -889,9 +1219,11 @@ function draw3DTacticalOverlays(
     ctx.restore();
   }
 
-  // 4b. Translucent golden 3D passing triangles
+  // 4b. Translucent golden 3D passing triangles & progressive zone polygons
   for (const poly of frame.polygons) {
     if (poly.opacity <= 0.01 || poly.points.length < 3) continue;
+    const polyProg = clamp01(poly.progress ?? 1);
+    if (polyProg <= 0.02) continue;
     ctx.save();
     ctx.globalAlpha = poly.opacity;
     tracePoly3D(
@@ -901,11 +1233,33 @@ function draw3DTacticalOverlays(
       true,
       vp
     );
+    ctx.save();
+    ctx.globalAlpha = poly.opacity * clamp01(polyProg * 1.15);
     ctx.fillStyle = poly.fill;
     ctx.fill();
+    ctx.restore();
+
     ctx.strokeStyle = poly.stroke;
-    ctx.lineWidth = 2.8;
-    ctx.stroke();
+    ctx.lineWidth = 3.0;
+    if (polyProg >= 0.995) {
+      ctx.stroke();
+    } else {
+      const n = poly.points.length;
+      const activeEdges = polyProg * n;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const edgeFrac = clamp01(activeEdges - i);
+        if (edgeFrac <= 0) break;
+        const aPt = poly.points[i]!;
+        const bPt = poly.points[(i + 1) % n]!;
+        const pA = project3D(aPt.x, aPt.y, 0.002, camera, vp);
+        const pB = project3D(lerp(aPt.x, bPt.x, edgeFrac), lerp(aPt.y, bPt.y, edgeFrac), 0.002, camera, vp);
+        if (i === 0) ctx.moveTo(pA.sx, pA.sy);
+        else ctx.lineTo(pA.sx, pA.sy);
+        ctx.lineTo(pB.sx, pB.sy);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1063,14 +1417,17 @@ function draw3DTurfBadge(
   ctx: CanvasRenderingContext2D,
   badge: TurfBadgeVisual,
   camera: Camera3D,
-  vp: ViewportDimensions
+  vp: ViewportDimensions,
+  isArMode = false
 ): void {
   if (badge.opacity <= 0.02) return;
+  const displayText = isArMode ? ensureArabicCanvasLabel(badge.text) : badge.text.trim();
+  if (!displayText) return;
   const anchor = project3D(badge.x, badge.y, badge.z, camera, vp);
   const pulseScale = 0.96 + badge.pulse * 0.08;
   const s = Math.max(0.6, Math.min(1.22, anchor.scale)) * pulseScale;
 
-  const boxW = (badge.text.length >= 5 ? 148 : 112) * s;
+  const boxW = (displayText.length >= 5 ? 148 : 112) * s;
   const boxH = 44 * s;
   const x = anchor.sx - boxW / 2;
   const y = anchor.sy - boxH / 2;
@@ -1109,7 +1466,7 @@ function draw3DTurfBadge(
   ctx.fillStyle = borderHex;
   ctx.fill();
 
-  const hasArabic = /[\u0600-\u06FF]/.test(badge.text);
+  const hasArabic = /[\u0600-\u06FF]/.test(displayText);
   ctx.direction = hasArabic ? 'rtl' : 'ltr';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1118,7 +1475,7 @@ function draw3DTurfBadge(
     : `800 ${Math.round(23 * s)}px "Montserrat", sans-serif`;
   ctx.fillStyle = '#FFFFFF';
   ctx.shadowBlur = 0;
-  ctx.fillText(badge.text, anchor.sx, anchor.sy + 1);
+  ctx.fillText(displayText, anchor.sx, anchor.sy + 1);
   ctx.restore();
 }
 
@@ -1161,9 +1518,11 @@ function draw3DArrow(
       ? '#EF4444'
       : arrow.color === 'emerald'
         ? '#10B981'
-        : arrow.color === 'white'
-          ? '#E2E8F0'
-          : '#F5B700';
+        : arrow.color === 'blue'
+          ? '#38BDF8'
+          : arrow.color === 'white'
+            ? '#E2E8F0'
+            : '#F5B700';
   ctx.strokeStyle = strokeHex;
   ctx.fillStyle = strokeHex;
   const midScale = sampled[Math.floor(sampled.length / 2)]?.scale ?? 1;
@@ -1174,9 +1533,11 @@ function draw3DArrow(
       ? 'rgba(239, 68, 68, 0.58)'
       : arrow.color === 'emerald'
         ? 'rgba(16, 185, 129, 0.58)'
-        : arrow.color === 'white'
-          ? 'rgba(226, 232, 240, 0.45)'
-          : 'rgba(212, 175, 55, 0.62)';
+        : arrow.color === 'blue'
+          ? 'rgba(56, 189, 248, 0.58)'
+          : arrow.color === 'white'
+            ? 'rgba(226, 232, 240, 0.45)'
+            : 'rgba(212, 175, 55, 0.62)';
   ctx.shadowBlur = 9;
 
   if (arrow.dashed) {
@@ -1318,6 +1679,15 @@ function draw3DEnergyWallSegment(
   ctx.restore();
 }
 
+function stripPositionAcronymFromAboveLabel(text: string, isArMode = true): string {
+  if (isArMode || /[\u0600-\u06FF]/.test(text)) {
+    return ensureArabicCanvasLabel(text);
+  }
+  return text
+    .replace(/\s*[·\-|]\s*(GK|LCB|RCB|CB|LB|RB|LWB|RWB|CDM|DM|LCM|RCM|CM|CAM|AM|LM|RM|LW|RW|ST|CF|SS|DEF|MID|FWD)\b/gi, '')
+    .trim();
+}
+
 /**
  * 6. 3D Elevated Player Discs (Cylinder Thickness + Grounded Drop Shadow + Glowing Directional Turf Rings)
  */
@@ -1326,18 +1696,33 @@ function draw3DToken(
   tok: TokenVisual,
   camera: Camera3D,
   vp: ViewportDimensions,
-  useCrimsonOpponents: boolean
+  useCrimsonOpponents: boolean,
+  isArMode = true,
+  broadcastStyle = false
 ): void {
+  const numericLabel = resolveStandardPositionNumber({
+    label: tok.label,
+    id: tok.id,
+    x: tok.x,
+    y: tok.y,
+    team: tok.team,
+  });
   const basePt = project3D(tok.x, tok.y, 0, camera, vp);
-  const discHeight = tok.team === 'gold' ? 0.02 : 0.015;
+  const discHeight = broadcastStyle
+    ? tok.team === 'gold'
+      ? 0.026
+      : 0.021
+    : tok.team === 'gold'
+      ? 0.02
+      : 0.015;
   const topPt = project3D(tok.x, tok.y, discHeight, camera, vp);
 
   const pitchRad = (Math.max(22, Math.min(90, camera.pitchDeg)) * Math.PI) / 180;
   const tiltSquash = Math.max(0.52, Math.sin(pitchRad));
 
-  const rx = (tok.team === 'gold' ? 30 : 23.5) * basePt.scale;
+  const rx = (broadcastStyle ? (tok.team === 'gold' ? 35 : 28.5) : tok.team === 'gold' ? 30 : 23.5) * basePt.scale;
   const ry = rx * tiltSquash;
-  const cylDy = Math.max(3, basePt.sy - topPt.sy);
+  const cylDy = Math.max(broadcastStyle ? 5 : 3, basePt.sy - topPt.sy);
 
   ctx.save();
   ctx.globalAlpha = tok.opacity;
@@ -1528,7 +1913,7 @@ function draw3DToken(
     }
 
     // Bold high-contrast geometric number on the top surface
-    if (tok.label) {
+    if (numericLabel) {
       ctx.direction = 'ltr';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1543,16 +1928,24 @@ function draw3DToken(
         ctx.shadowColor = 'rgba(255, 255, 255, 0.5)';
         ctx.shadowBlur = 2;
       }
-      ctx.fillText(tok.label, basePt.sx, hexTopY + 1);
+      ctx.fillText(numericLabel, basePt.sx, hexTopY + 1);
     }
 
     ctx.restore();
     return;
   }
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+  ctx.fillStyle = broadcastStyle ? 'rgba(0, 0, 0, 0.68)' : 'rgba(0, 0, 0, 0.56)';
   ctx.beginPath();
-  ctx.ellipse(basePt.sx + 2 * basePt.scale, basePt.sy + 4.5 * basePt.scale, rx * 1.06, ry * 1.02, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    basePt.sx + (broadcastStyle ? 3.5 : 2) * basePt.scale,
+    basePt.sy + (broadcastStyle ? 6.5 : 4.5) * basePt.scale,
+    rx * (broadcastStyle ? 1.12 : 1.06),
+    ry * (broadcastStyle ? 1.08 : 1.02),
+    0,
+    0,
+    Math.PI * 2
+  );
   ctx.fill();
 
   if (tok.team === 'opponent') {
@@ -1606,6 +1999,20 @@ function draw3DToken(
       ctx.ellipse(topPt.sx, topPt.sy, rx * 0.62, ry * 0.62, 0, 0, Math.PI * 2);
       ctx.stroke();
 
+      // Render crisp position number (1–11) centered inside hollow opponent disc
+      if (numericLabel) {
+        ctx.direction = 'ltr';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const oppFont = Math.max(11, Math.round(14 * Math.min(1.2, Math.max(0.76, basePt.scale))));
+        ctx.font = `800 ${oppFont}px "Montserrat", sans-serif`;
+        ctx.fillStyle = tok.dangerLevel > 0.35 ? '#FECACA' : '#E2E8F0';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+        ctx.shadowBlur = 3;
+        ctx.fillText(numericLabel, topPt.sx, topPt.sy + 0.5);
+        ctx.shadowBlur = 0;
+      }
+
       ctx.restore();
       return;
     }
@@ -1643,12 +2050,13 @@ function draw3DToken(
     }
 
     if (tok.metallicSlate) {
-      // Solid matte metallic slate-gray/silver 3D puck (#6B7280 / #9CA3AF with subtle 3D shading)
+      // High-contrast brushed titanium/silver 3D puck (with luminous crimson press rim when pressing)
+      const isPressingDanger = tok.dangerRing > 0.14;
       const sideGrad = ctx.createLinearGradient(topPt.sx - rx, topPt.sy, topPt.sx + rx, topPt.sy);
-      sideGrad.addColorStop(0, '#374151');
-      sideGrad.addColorStop(0.35, '#525B6B');
-      sideGrad.addColorStop(0.7, '#434B59');
-      sideGrad.addColorStop(1, '#2B323F');
+      sideGrad.addColorStop(0, isPressingDanger ? '#7F1D1D' : '#475569');
+      sideGrad.addColorStop(0.35, isPressingDanger ? '#B91C1C' : '#64748B');
+      sideGrad.addColorStop(0.7, isPressingDanger ? '#991B1B' : '#526075');
+      sideGrad.addColorStop(1, isPressingDanger ? '#450A0A' : '#334155');
       ctx.fillStyle = sideGrad;
       ctx.beginPath();
       ctx.ellipse(basePt.sx, basePt.sy, rx, ry, 0, 0, Math.PI);
@@ -1660,24 +2068,46 @@ function draw3DToken(
       const capGrad = ctx.createRadialGradient(
         topPt.sx - rx * 0.28,
         topPt.sy - ry * 0.28,
-        rx * 0.1,
+        rx * 0.08,
         topPt.sx,
         topPt.sy,
         rx
       );
-      capGrad.addColorStop(0, '#9CA3AF');
-      capGrad.addColorStop(0.62, '#6B7280');
-      capGrad.addColorStop(1, '#4B5563');
+      if (isPressingDanger) {
+        capGrad.addColorStop(0, '#FCA5A5');
+        capGrad.addColorStop(0.52, '#DC2626');
+        capGrad.addColorStop(1, '#991B1B');
+      } else {
+        capGrad.addColorStop(0, '#E2E8F0');
+        capGrad.addColorStop(0.55, '#94A3B8');
+        capGrad.addColorStop(1, '#64748B');
+      }
       ctx.fillStyle = capGrad;
       ctx.beginPath();
       ctx.ellipse(topPt.sx, topPt.sy, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(15, 19, 26, 0.52)';
-      ctx.lineWidth = Math.max(1.8, 2.5 * basePt.scale);
+      ctx.strokeStyle = isPressingDanger
+        ? 'rgba(254, 202, 202, 0.85)'
+        : 'rgba(248, 250, 252, 0.64)';
+      ctx.lineWidth = Math.max(1.8, 2.4 * basePt.scale);
       ctx.beginPath();
-      ctx.ellipse(topPt.sx, topPt.sy, rx * 0.82, ry * 0.82, 0, 0, Math.PI * 2);
+      ctx.ellipse(topPt.sx, topPt.sy, rx * 0.88, ry * 0.88, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      if (numericLabel) {
+        const baseFont = numericLabel.length >= 2 ? 16.5 : 18.5;
+        const scaledFont = Math.max(12, Math.round(baseFont * Math.min(1.22, Math.max(0.76, basePt.scale))));
+        ctx.direction = 'ltr';
+        ctx.font = `900 ${scaledFont}px "Montserrat", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isPressingDanger ? '#FFFFFF' : '#0F172A';
+        ctx.shadowColor = isPressingDanger ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.45)';
+        ctx.shadowBlur = 2.5;
+        ctx.fillText(numericLabel, topPt.sx, topPt.sy + 0.5);
+        ctx.shadowBlur = 0;
+      }
 
       ctx.restore();
       return;
@@ -1702,14 +2132,17 @@ function draw3DToken(
     ctx.ellipse(topPt.sx, topPt.sy, rx * 0.82, ry * 0.82, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (tok.label) {
-      ctx.font = `900 ${Math.max(11, Math.round(14.5 * basePt.scale))}px "Cairo", "Tajawal", sans-serif`;
+    if (numericLabel) {
+      const baseFont = numericLabel.length >= 2 ? 16.5 : 18.5;
+      const scaledFont = Math.max(12, Math.round(baseFont * Math.min(1.22, Math.max(0.76, basePt.scale))));
+      ctx.direction = 'ltr';
+      ctx.font = `900 ${scaledFont}px "Montserrat", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#FFFFFF';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
       ctx.shadowBlur = 4;
-      ctx.fillText(tok.label, topPt.sx, topPt.sy + 0.5);
+      ctx.fillText(numericLabel, topPt.sx, topPt.sy + 0.5);
       ctx.shadowBlur = 0;
     }
 
@@ -1850,40 +2283,52 @@ function draw3DToken(
   ctx.ellipse(topPt.sx, topY, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  if (tok.hollowStyle && tok.aboveLabel) {
-    // Sleek minimal gold core dot inside the matte dark disc
-    ctx.fillStyle = 'rgba(245, 183, 0, 0.82)';
-    ctx.beginPath();
-    ctx.ellipse(topPt.sx, topY, rx * 0.17, ry * 0.17, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp short Arabic label floating cleanly ABOVE the token (حارس / مدافع / يمين / يسار / مهاجم)
-    const arFont = Math.max(14, Math.round(18.5 * Math.min(1.2, Math.max(0.76, basePt.scale))));
-    const labelY = topY - ry - Math.max(11, 13.5 * basePt.scale);
-    ctx.direction = 'rtl';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `800 ${arFont}px "Cairo", "Tajawal", sans-serif`;
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(3.5, 4.5 * basePt.scale);
-    ctx.strokeStyle = 'rgba(5, 6, 8, 0.92)';
-    ctx.strokeText(tok.aboveLabel, topPt.sx, labelY);
-    ctx.fillStyle = tok.goldHalo > 0.7 ? '#FFE066' : '#F8FAFC';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 5;
-    ctx.fillText(tok.aboveLabel, topPt.sx, labelY);
-  } else if (tok.label) {
-    // Crisp upright readable English position label: GK, LCB, RCB, CM, LW, RW, ST
+  // Crisp upright readable standard position number (1–11) centered inside EVERY gold disc
+  if (numericLabel) {
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const baseFont = tok.label.length >= 3 ? 15.5 : 18.5;
-    const scaledFont = Math.max(11.5, Math.round(baseFont * Math.min(1.22, Math.max(0.76, basePt.scale))));
-    ctx.font = `800 ${scaledFont}px "Montserrat", sans-serif`;
-    ctx.fillStyle = '#F8FAFC';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+    const baseFont = broadcastStyle
+      ? numericLabel.length >= 2
+        ? 20
+        : 22.5
+      : numericLabel.length >= 2
+        ? 17.5
+        : 19.5;
+    const scaledFont = Math.max(13, Math.round(baseFont * Math.min(1.25, Math.max(0.78, basePt.scale))));
+    ctx.font = `900 ${scaledFont}px "Montserrat", sans-serif`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 4;
-    ctx.fillText(tok.label, topPt.sx, topY + 0.5);
+    ctx.fillText(numericLabel, topPt.sx, topY + 0.5);
+    ctx.shadowBlur = 0;
+  }
+
+  if (tok.hollowStyle && tok.aboveLabel) {
+    const cleanAbove = stripPositionAcronymFromAboveLabel(tok.aboveLabel, isArMode);
+    // Crisp short label floating cleanly ABOVE the token (AR or EN LTR)
+    if (cleanAbove) {
+      const isLtrAbove = !/[\u0600-\u06FF]/.test(cleanAbove);
+      const arFont = Math.max(
+        isLtrAbove ? 12.5 : 14,
+        Math.round((isLtrAbove ? 15.5 : 18.5) * Math.min(1.2, Math.max(0.76, basePt.scale)))
+      );
+      const labelY = topY - ry - Math.max(11, 13.5 * basePt.scale);
+      ctx.direction = isLtrAbove ? 'ltr' : 'rtl';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = isLtrAbove
+        ? `800 ${arFont}px "Montserrat", "Inter", sans-serif`
+        : `800 ${arFont}px "Cairo", "Tajawal", sans-serif`;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(3.5, 4.5 * basePt.scale);
+      ctx.strokeStyle = 'rgba(5, 6, 8, 0.92)';
+      ctx.strokeText(cleanAbove, topPt.sx, labelY);
+      ctx.fillStyle = tok.goldHalo > 0.7 ? '#FFE066' : '#F8FAFC';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 5;
+      ctx.fillText(cleanAbove, topPt.sx, labelY);
+    }
   }
 
   ctx.restore();
@@ -1906,7 +2351,7 @@ function draw3DBall(
   const pitchRad = (Math.max(22, Math.min(90, camera.pitchDeg)) * Math.PI) / 180;
   const tiltSquash = Math.max(0.5, Math.sin(pitchRad));
 
-  const heightAtten = Math.max(0.35, 1 - ball.z * 4.5);
+  const heightAtten = Math.max(0.28, 1 - ball.z * 2.8);
   const shRx = 13.5 * groundPt.scale * heightAtten;
   const shRy = shRx * tiltSquash;
   ctx.save();
@@ -1923,12 +2368,18 @@ function draw3DBall(
       const a = project3D(pts[i]!.x, pts[i]!.y, pts[i]!.z, camera, vp);
       const b = project3D(pts[i + 1]!.x, pts[i + 1]!.y, pts[i + 1]!.z, camera, vp);
       const frac = (pts.length - 1 - i) / pts.length;
-      ctx.strokeStyle = ball.isShot
-        ? `rgba(255, 224, 112, ${0.88 * frac * ball.opacity})`
-        : `rgba(255, 255, 255, ${0.52 * frac * ball.opacity})`;
-      ctx.lineWidth = Math.max(2.5, (ball.isShot ? 16 : 11) * frac * a.scale);
+      ctx.strokeStyle =
+        ball.trailColor === 'emerald'
+          ? `rgba(52, 199, 89, ${0.92 * frac * ball.opacity})`
+          : ball.isShot
+            ? `rgba(255, 224, 112, ${0.88 * frac * ball.opacity})`
+            : `rgba(255, 255, 255, ${0.52 * frac * ball.opacity})`;
+      ctx.lineWidth = Math.max(2.5, (ball.trailColor === 'emerald' ? 14 : ball.isShot ? 16 : 11) * frac * a.scale);
       ctx.lineCap = 'round';
-      if (ball.isShot) {
+      if (ball.trailColor === 'emerald') {
+        ctx.shadowColor = 'rgba(52, 199, 89, 0.9)';
+        ctx.shadowBlur = 16;
+      } else if (ball.isShot) {
         ctx.shadowColor = 'rgba(245, 183, 0, 0.85)';
         ctx.shadowBlur = 16;
       }
@@ -2011,20 +2462,20 @@ function draw3DSpotlightCone(
 ): void {
   if (strength <= 0.02) return;
   const base = project3D(tok.x, tok.y, 0.005, camera, vp);
-  const top = project3D(tok.x, tok.y, 0.36, camera, vp);
+  const top = project3D(tok.x, tok.y, 0.22, camera, vp);
   const pitchRad = (Math.max(22, Math.min(90, camera.pitchDeg)) * Math.PI) / 180;
   const tiltSquash = Math.max(0.5, Math.sin(pitchRad));
 
-  const baseRx = 42 * base.scale;
-  const topRx = 96 * top.scale;
+  const baseRx = 34 * base.scale;
+  const topRx = 58 * top.scale;
 
   ctx.save();
   ctx.globalAlpha = strength;
 
   const coneGrad = ctx.createLinearGradient(base.sx, base.sy, top.sx, top.sy);
-  coneGrad.addColorStop(0, 'rgba(245, 183, 0, 0.42)');
-  coneGrad.addColorStop(0.42, 'rgba(255, 218, 92, 0.16)');
-  coneGrad.addColorStop(1, 'rgba(245, 183, 0, 0)');
+  coneGrad.addColorStop(0, 'rgba(245, 197, 24, 0.34)');
+  coneGrad.addColorStop(0.45, 'rgba(255, 224, 112, 0.12)');
+  coneGrad.addColorStop(1, 'rgba(245, 197, 24, 0)');
 
   ctx.beginPath();
   ctx.moveTo(base.sx - baseRx, base.sy);
@@ -2036,15 +2487,15 @@ function draw3DSpotlightCone(
   ctx.fill();
 
   const beamGrad = ctx.createLinearGradient(base.sx, base.sy, top.sx, top.sy);
-  beamGrad.addColorStop(0, 'rgba(255, 232, 138, 0.5)');
-  beamGrad.addColorStop(0.55, 'rgba(245, 183, 0, 0.12)');
-  beamGrad.addColorStop(1, 'rgba(245, 183, 0, 0)');
+  beamGrad.addColorStop(0, 'rgba(255, 232, 138, 0.42)');
+  beamGrad.addColorStop(0.52, 'rgba(245, 197, 24, 0.09)');
+  beamGrad.addColorStop(1, 'rgba(245, 197, 24, 0)');
 
   ctx.beginPath();
-  ctx.moveTo(base.sx - baseRx * 0.48, base.sy);
-  ctx.lineTo(base.sx + baseRx * 0.48, base.sy);
-  ctx.lineTo(top.sx + topRx * 0.36, top.sy);
-  ctx.lineTo(top.sx - topRx * 0.36, top.sy);
+  ctx.moveTo(base.sx - baseRx * 0.46, base.sy);
+  ctx.lineTo(base.sx + baseRx * 0.46, base.sy);
+  ctx.lineTo(top.sx + topRx * 0.34, top.sy);
+  ctx.lineTo(top.sx - topRx * 0.34, top.sy);
   ctx.closePath();
   ctx.fillStyle = beamGrad;
   ctx.fill();
@@ -2058,26 +2509,92 @@ function draw3DSpotlightCone(
   ctx.restore();
 }
 
-function drawDebatePill(
+function computeCenterMinimalCardMetrics(
+  itemCount: number,
+  vp: ViewportDimensions,
+  scale: number
+): { cardW: number; cardH: number; headerH: number; rowH: number; padBot: number } {
+  const safeCount = Math.max(1, itemCount);
+  const cardW = Math.round(Math.min(vp.width * 0.86, 880 * scale));
+  const headerH = Math.round(94 * scale);
+  const rowH = Math.round((safeCount >= 4 ? 76 : 82) * scale);
+  const padBot = Math.round(28 * scale);
+  const cardH = headerH + safeCount * rowH + padBot;
+  return { cardW, cardH, headerH, rowH, padBot };
+}
+
+function measureDebatePillBox(
   ctx: CanvasRenderingContext2D,
   text: string,
   vp: ViewportDimensions,
-  overrideCy?: number
-): void {
+  scale: number
+): {
+  lines: string[];
+  fontSize: number;
+  fontStack: string;
+  isLtr: boolean;
+  boxW: number;
+  boxH: number;
+  lineH: number;
+} {
+  const isLtr = !/[\u0600-\u06FF]/.test(text) && /[A-Za-z]/.test(text);
+  const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
+  const maxBoxW = Math.round(Math.min(vp.width * 0.86, 880 * scale));
+  const innerMaxW = maxBoxW - Math.round(56 * scale);
+  let fontSize = Math.round((isLtr ? 23 : 26) * scale);
+  ctx.font = `800 ${fontSize}px ${fontStack}`;
+
+  const words = text.trim().split(/\s+/);
+  let lines: string[] = [text.trim()];
+  if (ctx.measureText(text.trim()).width > innerMaxW && words.length > 3) {
+    // Split at the most balanced word boundary
+    let bestSplit = Math.ceil(words.length / 2);
+    let bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const w1 = ctx.measureText(words.slice(0, i).join(' ')).width;
+      const w2 = ctx.measureText(words.slice(i).join(' ')).width;
+      const diff = Math.abs(w1 - w2);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestSplit = i;
+      }
+    }
+    lines = [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+  }
+  while (lines.some((l) => ctx.measureText(l).width > innerMaxW) && fontSize > 15) {
+    fontSize -= 1;
+    ctx.font = `800 ${fontSize}px ${fontStack}`;
+  }
+
+  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const boxW = Math.min(maxBoxW, Math.max(Math.round(460 * scale), Math.round(widest + 60 * scale)));
+  const lineH = Math.round(fontSize * 1.4);
+  const boxH = Math.round((lines.length === 1 ? 74 : 112) * scale);
+  return { lines, fontSize, fontStack, isLtr, boxW, boxH, lineH };
+}
+
+function drawDebatePill(
+  ctx: CanvasRenderingContext2D,
+  rawText: string,
+  vp: ViewportDimensions,
+  overrideTopY?: number,
+  isArMode = true
+): number {
+  const text = isArMode ? naturalizeArabicTacticalText(rawText) : rawText;
   const fit = Math.min(vp.width / 1080, vp.height / 1920);
   const scale = Math.max(0.72, fit);
   const cx = vp.width * 0.5;
-  const cy = overrideCy ?? Math.round(vp.height * 0.22);
 
   ctx.save();
-  const isLtr = !/[\u0600-\u06FF]/.test(text) && /[A-Za-z]/.test(text);
+  const isLtr = !isArMode && !/[\u0600-\u06FF]/.test(text) && /[A-Za-z]/.test(text);
   const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
   ctx.direction = isLtr ? 'ltr' : 'rtl';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  // Classic short pill when no overrideCy is given; responsive 1-2 line safe-zone pill below center-minimal Save Card
-  if (overrideCy === undefined) {
+  // Classic short pill when no overrideTopY is given
+  if (overrideTopY === undefined) {
+    const cy = Math.round(vp.height * 0.22);
     const boxW = Math.round(480 * scale);
     const boxH = Math.round(68 * scale);
     ctx.shadowColor = 'rgba(245, 183, 0, 0.35)';
@@ -2095,63 +2612,295 @@ function drawDebatePill(
     ctx.fillStyle = '#FFE066';
     ctx.fillText(text, cx, cy + 2);
     ctx.restore();
-    return;
+    return boxH;
   }
 
-  const maxBoxW = Math.round(Math.min(vp.width * 0.84, 840 * scale));
-  const innerMaxW = maxBoxW - Math.round(52 * scale);
-  let fontSize = Math.round((isLtr ? 23 : 26) * scale);
-  ctx.font = `800 ${fontSize}px ${fontStack}`;
-
-  // Split into 1 or 2 balanced lines to keep debate question legible inside safe zone
-  const words = text.trim().split(/\s+/);
-  let lines: string[] = [text.trim()];
-  if (ctx.measureText(text.trim()).width > innerMaxW && words.length > 3) {
-    const mid = Math.ceil(words.length / 2);
-    lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
-  }
-  while (
-    lines.some((l) => ctx.measureText(l).width > innerMaxW) &&
-    fontSize > 15
-  ) {
-    fontSize -= 1;
-    ctx.font = `800 ${fontSize}px ${fontStack}`;
-  }
-
-  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
-  const boxW = Math.min(maxBoxW, Math.max(Math.round(420 * scale), Math.round(widest + 56 * scale)));
-  const lineH = Math.round(fontSize * 1.38);
-  const boxH = Math.round((lines.length === 1 ? 66 : 96) * scale);
+  const m = measureDebatePillBox(ctx, text, vp, scale);
+  const cy = overrideTopY + m.boxH * 0.5;
+  ctx.font = `800 ${m.fontSize}px ${m.fontStack}`;
 
   ctx.shadowColor = 'rgba(212, 175, 55, 0.28)';
   ctx.shadowBlur = 18;
   ctx.beginPath();
-  ctx.roundRect(cx - boxW * 0.5, cy - boxH * 0.5, boxW, boxH, Math.round(20 * scale));
-  ctx.fillStyle = 'rgba(10, 14, 21, 0.90)';
+  ctx.roundRect(cx - m.boxW * 0.5, overrideTopY, m.boxW, m.boxH, Math.round(20 * scale));
+  ctx.fillStyle = 'rgba(10, 14, 21, 0.92)';
   ctx.fill();
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.72)';
+  ctx.lineWidth = 1.9;
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.78)';
   ctx.stroke();
 
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#FDE68A';
-  if (lines.length === 1) {
-    ctx.fillText(lines[0]!, cx, cy + 1);
+  if (m.lines.length === 1) {
+    ctx.fillText(m.lines[0]!, cx, cy + 1);
   } else {
-    ctx.fillText(lines[0]!, cx, cy - lineH * 0.5 + 1);
-    ctx.fillText(lines[1]!, cx, cy + lineH * 0.5 + 1);
+    ctx.fillText(m.lines[0]!, cx, cy - m.lineH * 0.5 + 1);
+    ctx.fillText(m.lines[1]!, cx, cy + m.lineH * 0.5 + 1);
   }
   ctx.restore();
+  return m.boxH;
+}
+
+function drawAnimatedFollowCard(
+  ctx: CanvasRenderingContext2D,
+  card: FollowCardVisual,
+  vp: ViewportDimensions,
+  topY: number
+): number {
+  const fit = Math.min(vp.width / 1080, vp.height / 1920);
+  const scale = Math.max(0.68, fit);
+  const cardW = Math.round(Math.min(vp.width * 0.86, 880 * scale));
+  const cardH = Math.round(132 * scale);
+  if (card.opacity <= 0.02) return cardH;
+
+  const cx = vp.width * 0.5;
+  const x0 = cx - cardW * 0.5;
+  const slideOffset = Math.round((1 - easeOutExpo(card.opacity)) * 22 * scale);
+  const y0 = topY + slideOffset;
+  const isEn = Boolean(card.isEnglish);
+  const p = clamp01(card.animProgress);
+
+  // Timeline across final 4 seconds:
+  // 0.00..0.40 -> cursor glides smoothly toward Follow button
+  // 0.40..0.48 -> click press + expanding click ripple
+  // 0.46..1.00 -> button switches immediately to glowing gold "تمت المتابعة ✓"
+  const isFollowed = p >= 0.46;
+  const clickPress =
+    p >= 0.40 && p <= 0.52 ? Math.sin(((p - 0.40) / 0.12) * Math.PI) : 0;
+  const btnScale = 1 - clickPress * 0.07 + (isFollowed && p < 0.62 ? Math.sin(((p - 0.46) / 0.16) * Math.PI) * 0.04 : 0);
+
+  ctx.save();
+  ctx.globalAlpha = clamp01(card.opacity);
+
+  // Obsidian & Gold card shell
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.82)';
+  ctx.shadowBlur = 24;
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, cardW, cardH, Math.round(24 * scale));
+  const shellGrad = ctx.createLinearGradient(x0, y0, x0 + cardW, y0 + cardH);
+  shellGrad.addColorStop(0, 'rgba(12, 16, 23, 0.96)');
+  shellGrad.addColorStop(1, 'rgba(7, 9, 14, 0.95)');
+  ctx.fillStyle = shellGrad;
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  const borderGrad = ctx.createLinearGradient(x0, y0, x0 + cardW, y0);
+  borderGrad.addColorStop(0, 'rgba(245, 197, 24, 0.85)');
+  borderGrad.addColorStop(0.5, 'rgba(212, 175, 55, 0.42)');
+  borderGrad.addColorStop(1, 'rgba(245, 197, 24, 0.85)');
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = borderGrad;
+  ctx.stroke();
+
+  // Horizontal layout (RTL: Avatar + Handle on right, Follow Button on left; LTR: mirrored)
+  const padX = Math.round(30 * scale);
+  const avatarR = Math.round(36 * scale);
+  const midY = y0 + cardH * 0.5;
+  const avatarCx = isEn ? x0 + padX + avatarR : x0 + cardW - padX - avatarR;
+
+  // Circular Channel Avatar (Golden M emblem inside obsidian ring)
+  ctx.save();
+  const avGrad = ctx.createRadialGradient(
+    avatarCx - avatarR * 0.25,
+    midY - avatarR * 0.25,
+    avatarR * 0.1,
+    avatarCx,
+    midY,
+    avatarR
+  );
+  avGrad.addColorStop(0, '#232834');
+  avGrad.addColorStop(1, '#090B0E');
+  ctx.beginPath();
+  ctx.arc(avatarCx, midY, avatarR, 0, Math.PI * 2);
+  ctx.fillStyle = avGrad;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2.4, 3 * scale);
+  ctx.strokeStyle = '#F5C518';
+  ctx.shadowColor = 'rgba(245, 197, 24, 0.55)';
+  ctx.shadowBlur = 12;
+  ctx.stroke();
+
+  ctx.shadowBlur = 6;
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${Math.round(36 * scale)}px "Montserrat", "Inter", sans-serif`;
+  ctx.fillStyle = '#FFD60A';
+  ctx.fillText(card.channelBadgeLetter || 'M', avatarCx, midY + Math.round(2 * scale));
+  ctx.restore();
+
+  // Channel Handle (@Maydan.tactics) + subtle tagline
+  const textAnchorX = isEn
+    ? avatarCx + avatarR + Math.round(20 * scale)
+    : avatarCx - avatarR - Math.round(20 * scale);
+
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.textAlign = isEn ? 'left' : 'right';
+  ctx.textBaseline = 'middle';
+  let handleFontSz = Math.round(28 * scale);
+  ctx.font = `900 ${handleFontSz}px "Montserrat", "Inter", sans-serif`;
+  const maxHandleW = cardW * 0.44;
+  while (ctx.measureText(card.handle).width > maxHandleW && handleFontSz > 16) {
+    handleFontSz -= 1;
+    ctx.font = `900 ${handleFontSz}px "Montserrat", "Inter", sans-serif`;
+  }
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillText(card.handle, textAnchorX, midY - Math.round(14 * scale));
+
+  ctx.direction = isEn ? 'ltr' : 'rtl';
+  ctx.textAlign = isEn ? 'left' : 'right';
+  ctx.font = `700 ${Math.round(19 * scale)}px ${
+    isEn ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif'
+  }`;
+  ctx.fillStyle = 'rgba(245, 197, 24, 0.82)';
+  ctx.fillText(
+    isEn ? '6v6 & Small-Sided Tactics' : 'تكتيك السداسي والسباعي',
+    textAnchorX,
+    midY + Math.round(18 * scale)
+  );
+  ctx.restore();
+
+  // Interactive Follow -> Followed ✓ Button
+  const btnW = Math.round(244 * scale);
+  const btnH = Math.round(64 * scale);
+  const btnCx = isEn ? x0 + cardW - padX - btnW * 0.5 : x0 + padX + btnW * 0.5;
+  const btnCy = midY;
+
+  // Expanding Golden Click Ripple around button click point
+  if (p >= 0.42 && p <= 0.72) {
+    const ripT = clamp01((p - 0.42) / 0.30);
+    const ripR = lerp(12 * scale, 78 * scale, easeOutExpo(ripT));
+    ctx.save();
+    ctx.globalAlpha = clamp01(card.opacity * (1 - ripT) * 0.85);
+    ctx.beginPath();
+    ctx.arc(btnCx, btnCy, ripR, 0, Math.PI * 2);
+    ctx.strokeStyle = '#FFD60A';
+    ctx.lineWidth = Math.max(2, (4.5 - ripT * 3) * scale);
+    ctx.shadowColor = 'rgba(255, 214, 10, 0.75)';
+    ctx.shadowBlur = 14;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(btnCx, btnCy);
+  ctx.scale(btnScale, btnScale);
+  ctx.beginPath();
+  ctx.roundRect(-btnW * 0.5, -btnH * 0.5, btnW, btnH, Math.round(16 * scale));
+
+  if (isFollowed) {
+    const goldGrad = ctx.createLinearGradient(-btnW * 0.5, -btnH * 0.5, btnW * 0.5, btnH * 0.5);
+    goldGrad.addColorStop(0, '#FFE066');
+    goldGrad.addColorStop(0.5, '#F5C518');
+    goldGrad.addColorStop(1, '#D4AF37');
+    ctx.shadowColor = 'rgba(245, 197, 24, 0.68)';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = goldGrad;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(255, 246, 196, 0.9)';
+    ctx.stroke();
+  } else {
+    const neutralGrad = ctx.createLinearGradient(0, -btnH * 0.5, 0, btnH * 0.5);
+    neutralGrad.addColorStop(0, '#F8FAFC');
+    neutralGrad.addColorStop(1, '#CBD5E1');
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = neutralGrad;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.stroke();
+  }
+
+  const btnText = isFollowed
+    ? isEn
+      ? 'Followed ✓'
+      : 'تمت المتابعة ✓'
+    : isEn
+      ? 'Follow'
+      : 'متابعة';
+  ctx.direction = isEn ? 'ltr' : 'rtl';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${Math.round((isEn ? 23 : 24) * scale)}px ${
+    isEn ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif'
+  }`;
+  ctx.fillStyle = '#090B0E';
+  ctx.fillText(btnText, 0, Math.round(1 * scale));
+  ctx.restore();
+
+  // Animated Mouse Cursor gliding smoothly to button, clicking, then fading out cleanly
+  if (p >= 0.04 && p <= 0.86) {
+    const glideT = easeOutExpo(clamp01((p - 0.04) / 0.36));
+    const exitT = p > 0.56 ? clamp01((p - 0.56) / 0.30) : 0;
+    const cursorAlpha =
+      clamp01((p - 0.04) / 0.10) * (1 - exitT) * clamp01(card.opacity);
+
+    const startX = btnCx + Math.round((isEn ? -110 : 120) * scale);
+    const startY = btnCy + Math.round(74 * scale);
+    const targetX = btnCx + Math.round(14 * scale);
+    const targetY = btnCy + Math.round(8 * scale);
+
+    const curX = lerp(startX, targetX, glideT) + Math.round(exitT * 24 * scale);
+    const curY = lerp(startY, targetY, glideT) + Math.round(exitT * 20 * scale);
+    const curScale = (1 - clickPress * 0.16) * scale;
+
+    ctx.save();
+    ctx.globalAlpha = cursorAlpha;
+    ctx.translate(curX, curY);
+    ctx.scale(curScale, curScale);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 34);
+    ctx.lineTo(9, 25);
+    ctx.lineTo(15, 38);
+    ctx.lineTo(21, 35);
+    ctx.lineTo(15, 22);
+    ctx.lineTo(27, 22);
+    ctx.closePath();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#090B0E';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+  return cardH;
 }
 
 function drawSaveCardOverlay(
   ctx: CanvasRenderingContext2D,
-  card: SaveCardVisual,
+  rawCard: SaveCardVisual,
   vp: ViewportDimensions,
   stageTop: number,
-  stageBottom: number
+  stageBottom: number,
+  isArMode = true
 ): void {
-  if (card.opacity <= 0.02) return;
+  if (rawCard.opacity <= 0.02) return;
+  const card: SaveCardVisual = isArMode
+    ? {
+        ...rawCard,
+        title: naturalizeArabicTacticalText(rawCard.title),
+        headline: rawCard.headline ? naturalizeArabicTacticalText(rawCard.headline) : undefined,
+        items: rawCard.items.map((item) => naturalizeArabicTacticalText(item)),
+        compactPills: rawCard.compactPills?.map((pill) => ensureArabicCanvasLabel(pill)),
+        ruleLines: rawCard.ruleLines?.map((line) => ({
+          ...line,
+          text: naturalizeArabicTacticalText(line.text),
+        })),
+      }
+    : rawCard;
   const fit = Math.min(vp.width / 1080, vp.height / 1920);
   const cx = vp.width * 0.5;
 
@@ -2201,13 +2950,17 @@ function drawSaveCardOverlay(
     ctx.lineTo(x0 + cardW - 44 * scale, y0 + cardH * 0.5);
     ctx.stroke();
 
-    const isLtr = card.items.every((s) => !/[\u0600-\u06FF]/.test(s)) && card.items.some((s) => /[A-Za-z]/.test(s));
-    ctx.direction = isLtr ? 'ltr' : 'rtl';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     const linesToDraw = card.ruleLines && card.ruleLines.length > 0
       ? card.ruleLines
       : card.items.map((text, idx) => ({ text, tone: (idx === 0 ? 'gold' : 'emerald') as 'gold' | 'emerald' }));
+    const sampleTexts = linesToDraw.map((l) => l.text);
+    const isLtr =
+      sampleTexts.length > 0 &&
+      sampleTexts.every((s) => !/[\u0600-\u06FF]/.test(s)) &&
+      sampleTexts.some((s) => /[A-Za-z]/.test(s));
+    ctx.direction = isLtr ? 'ltr' : 'rtl';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
 
     const maxRuleW = cardW - 56 * scale;
     linesToDraw.slice(0, 2).forEach((line, idx) => {
@@ -2269,10 +3022,12 @@ function drawSaveCardOverlay(
     ctx.stroke();
 
     // Gold Title
-    ctx.direction = 'rtl';
+    const isLtrGlass = !/[\u0600-\u06FF]/.test(card.title + (card.headline ?? ''));
+    const glassFont = isLtrGlass ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
+    ctx.direction = isLtrGlass ? 'ltr' : 'rtl';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${Math.round(29 * scale)}px "Cairo", "Tajawal", sans-serif`;
+    ctx.font = `800 ${Math.round((isLtrGlass ? 25 : 29) * scale)}px ${glassFont}`;
     ctx.fillStyle = '#F5B700';
     ctx.fillText(card.title, cx, y0 + cardH * 0.23);
 
@@ -2320,12 +3075,15 @@ function drawSaveCardOverlay(
   }
 
   if (card.placement === 'center-minimal') {
-    // Clean stacked Obsidian & Champagne-Gold 3-bullet Save Card inside safe band
+    // Dynamic Obsidian & Champagne-Gold Save Card (supports 3 or 4+ steps cleanly without overflow)
     const scale = Math.max(0.68, fit);
-    const cardW = Math.round(Math.min(vp.width * 0.84, 840 * scale));
-    const cardH = Math.round(360 * scale);
+    const { cardW, cardH, headerH, rowH } = computeCenterMinimalCardMetrics(
+      card.items.length,
+      vp,
+      scale
+    );
     const x0 = cx - cardW * 0.5;
-    const y0 = Math.round(stageTop + 26 * scale);
+    const y0 = Math.round(stageTop + 24 * scale);
     const isLtrCard = !/[\u0600-\u06FF]/.test(card.title + (card.items[0] ?? ''));
     const fontFamily = isLtrCard
       ? '"Montserrat", "Inter", sans-serif'
@@ -2342,7 +3100,7 @@ function drawSaveCardOverlay(
     ctx.shadowBlur = 26;
     ctx.beginPath();
     ctx.roundRect(x0, y0, cardW, cardH, 24 * scale);
-    ctx.fillStyle = 'rgba(9, 12, 18, 0.92)';
+    ctx.fillStyle = 'rgba(9, 12, 18, 0.94)';
     ctx.fill();
 
     const borderGrad = ctx.createLinearGradient(x0, y0, x0, y0 + cardH);
@@ -2358,20 +3116,20 @@ function drawSaveCardOverlay(
     ctx.textBaseline = 'middle';
 
     // Gold Card Header (auto-fit inside 88% card width)
-    let titleSize = Math.round((isLtrCard ? 30 : 34) * scale);
+    let titleSize = Math.round((isLtrCard ? 29 : 33) * scale);
     ctx.font = `900 ${titleSize}px ${fontFamily}`;
     while (ctx.measureText(card.title).width > cardW * 0.88 && titleSize > 18) {
       titleSize -= 2;
       ctx.font = `900 ${titleSize}px ${fontFamily}`;
     }
-    ctx.fillStyle = '#D4AF37';
-    ctx.fillText(card.title, cx, y0 + cardH * 0.18);
+    ctx.fillStyle = '#F5C518';
+    ctx.fillText(card.title, cx, y0 + Math.round(headerH * 0.52));
 
-    // Subtle divider hairline
-    const divY = y0 + cardH * 0.31;
+    // Subtle divider hairline below header
+    const divY = y0 + headerH;
     const divGrad = ctx.createLinearGradient(x0 + 48 * scale, divY, x0 + cardW - 48 * scale, divY);
     divGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    divGrad.addColorStop(0.5, 'rgba(212, 175, 55, 0.38)');
+    divGrad.addColorStop(0.5, 'rgba(212, 175, 55, 0.42)');
     divGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.strokeStyle = divGrad;
     ctx.lineWidth = 1.4;
@@ -2380,19 +3138,20 @@ function drawSaveCardOverlay(
     ctx.lineTo(x0 + cardW - 48 * scale, divY);
     ctx.stroke();
 
-    // Sequential 3-step stacked bullets with auto-fit
-    const startY = y0 + cardH * 0.47;
-    const stepY = cardH * 0.20;
+    // Clean sequential stacked rows with generous vertical padding & auto-fit inside card bounds
+    const maxItemW = cardW - Math.round(72 * scale);
+    const lastIdx = card.items.length - 1;
     card.items.forEach((item, idx) => {
-      const ry = startY + idx * stepY;
-      let itemSize = Math.round((isLtrCard ? 26 : 30) * scale);
+      const ry = divY + Math.round((idx + 0.5) * rowH);
+      let itemSize = Math.round((isLtrCard ? 24 : card.items.length >= 4 ? 26 : 29) * scale);
       ctx.font = `800 ${itemSize}px ${fontFamily}`;
-      while (ctx.measureText(item).width > cardW * 0.88 && itemSize > 16) {
-        itemSize -= 2;
+      while (ctx.measureText(item).width > maxItemW && itemSize > 16) {
+        itemSize -= 1;
         ctx.font = `800 ${itemSize}px ${fontFamily}`;
       }
-      ctx.fillStyle = idx === 2 ? '#34D399' : idx === 0 ? '#F8FAFC' : '#FDE68A';
-      ctx.shadowColor = idx === 2 ? 'rgba(16, 185, 129, 0.32)' : 'rgba(0, 0, 0, 0.65)';
+      ctx.fillStyle =
+        idx === lastIdx ? '#34D399' : idx % 2 === 0 ? '#F8FAFC' : '#FDE68A';
+      ctx.shadowColor = idx === lastIdx ? 'rgba(16, 185, 129, 0.30)' : 'rgba(0, 0, 0, 0.65)';
       ctx.shadowBlur = 8;
       ctx.fillText(item, cx, ry);
     });
@@ -2457,18 +3216,20 @@ function drawSaveCardOverlay(
   }
 
   // Title
+  const isLtrDefault = !/[\u0600-\u06FF]/.test(card.title + (card.items[0] ?? ''));
+  const defaultFont = isLtrDefault ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
   ctx.shadowBlur = 0;
-  ctx.direction = 'rtl';
+  ctx.direction = isLtrDefault ? 'ltr' : 'rtl';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 ${Math.round(36 * Math.max(0.7, fit))}px "Cairo", "Tajawal", sans-serif`;
+  ctx.font = `900 ${Math.round((isLtrDefault ? 30 : 36) * Math.max(0.7, fit))}px ${defaultFont}`;
   ctx.fillStyle = '#F5B700';
   ctx.fillText(card.title, cx, y0 + cardH * 0.42);
 
-  // 3 Bold Arabic Bullets
+  // 3 Bold Bullets
   const rowStartY = y0 + cardH * 0.58;
   const rowStep = cardH * 0.14;
-  ctx.font = `800 ${Math.round(34 * Math.max(0.7, fit))}px "Cairo", "Tajawal", sans-serif`;
+  ctx.font = `800 ${Math.round((isLtrDefault ? 27 : 34) * Math.max(0.7, fit))}px ${defaultFont}`;
   card.items.forEach((item, idx) => {
     const ry = rowStartY + idx * rowStep;
     ctx.fillStyle = '#F8FAFC';
@@ -2483,9 +3244,11 @@ function drawTopMinimalCallout(
   frame: MaydanFrameState,
   vp: ViewportDimensions
 ): void {
-  const y = Math.round(vp.height * 0.088);
+  const y = Math.round(vp.height * 0.082);
   const fit = Math.min(vp.width / 1080, vp.height / 1920);
-  const text = frame.topCallout.trim();
+  const scale = Math.max(0.68, fit);
+  const rawText = frame.topCallout.trim();
+  const text = frame.textDirection === 'ltr' ? rawText : ensureArabicCanvasLabel(rawText);
   if (!text) return;
 
   ctx.save();
@@ -2494,22 +3257,45 @@ function drawTopMinimalCallout(
   ctx.direction = isLtr ? 'ltr' : 'rtl';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-  const isMultiLine = lines.length > 1;
-  let sz = Math.round((isLatinOnly ? 68 : isMultiLine ? 44 : isLtr ? 50 : 58) * Math.max(0.68, fit));
-  const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
-  ctx.font = `${isLtr ? 800 : 900} ${sz}px ${fontStack}`;
 
-  // Auto-fit single/multi-line English headlines strictly inside Instagram Reels safe margins (86% width)
-  const maxCalloutW = Math.round(vp.width * 0.86);
-  if (isLtr) {
-    const widest = () => Math.max(...lines.map((l) => ctx.measureText(l).width));
-    while (widest() > maxCalloutW && sz > 24) {
-      sz -= 2;
-      ctx.font = `800 ${sz}px ${fontStack}`;
+  // Strict side padding (8% left + 8% right = 84% max text width) so no character ever clips in 9:16
+  const maxCalloutW = Math.round(vp.width * 0.84);
+  const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
+  const weight = isLtr ? 800 : 900;
+
+  let lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  let sz = Math.round((isLatinOnly ? 68 : lines.length > 1 ? 44 : isLtr ? 48 : 54) * scale);
+  ctx.font = `${weight} ${sz}px ${fontStack}`;
+
+  // Automatic balanced word-wrap into 2 lines when a single line overflows safe horizontal padding
+  if (lines.length === 1 && ctx.measureText(lines[0]!).width > maxCalloutW) {
+    const words = lines[0]!.split(/\s+/).filter(Boolean);
+    if (words.length >= 3) {
+      let bestSplit = Math.ceil(words.length / 2);
+      let bestDiff = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const w1 = ctx.measureText(words.slice(0, i).join(' ')).width;
+        const w2 = ctx.measureText(words.slice(i).join(' ')).width;
+        const diff = Math.abs(w1 - w2);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestSplit = i;
+        }
+      }
+      lines = [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+      sz = Math.round((isLtr ? 42 : 44) * scale);
+      ctx.font = `${weight} ${sz}px ${fontStack}`;
     }
   }
 
+  // Final responsive font-size clamp so EVERY wrapped line strictly stays inside horizontal margins
+  const widestLine = () => Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
+  while (widestLine() > maxCalloutW && sz > Math.round(24 * scale)) {
+    sz -= 2;
+    ctx.font = `${weight} ${sz}px ${fontStack}`;
+  }
+
+  const isMultiLine = lines.length > 1;
   const color =
     frame.topCalloutTone === 'gold'
       ? '#F5B700'
@@ -2530,14 +3316,14 @@ function drawTopMinimalCallout(
   ctx.shadowBlur = 22;
   ctx.fillStyle = color;
   if (isMultiLine) {
-    const lineGap = Math.round(sz * 1.32);
+    const lineGap = Math.round(sz * 1.28);
     const startY = y - ((lines.length - 1) * lineGap) / 2;
     lines.forEach((line, idx) => {
       ctx.fillStyle = idx === 0 ? '#F8FAFC' : color;
       ctx.fillText(line, vp.width / 2, startY + idx * lineGap);
     });
   } else {
-    ctx.fillText(text, vp.width / 2, y);
+    ctx.fillText(lines[0]!, vp.width / 2, y);
   }
   ctx.restore();
 }
@@ -2546,13 +3332,31 @@ function drawKineticSubtitle(
   ctx: CanvasRenderingContext2D,
   frame: MaydanFrameState,
   vp: ViewportDimensions,
-  baseY: number
+  baseY: number,
+  studioBroadcastMode = false
 ): void {
-  const chunk = frame.activeCaptionChunk;
-  if (!chunk || chunk.words.length === 0) return;
+  const rawChunk = frame.activeCaptionChunk;
+  if (!rawChunk || rawChunk.words.length === 0) return;
+
+  const isLtr = frame.textDirection === 'ltr';
+  const displayWords = isLtr
+    ? rawChunk.words
+    : naturalizeArabicTacticalText(rawChunk.words.join(' '))
+        .split(/\s+/)
+        .filter(Boolean);
+  if (displayWords.length === 0) return;
+  const chunk = {
+    ...rawChunk,
+    words: displayWords,
+    highlightWordIndex: Math.min(
+      displayWords.length - 1,
+      Math.max(0, rawChunk.highlightWordIndex)
+    ),
+  };
 
   const fit = Math.min(vp.width / 1080, vp.height / 1920);
-  const maxW = Math.round(vp.width * 0.86);
+  const scale = Math.max(0.72, fit);
+  const maxW = Math.round(vp.width * 0.84);
 
   const ms = chunk.popProgressMs;
   let popScale = 1;
@@ -2569,11 +3373,10 @@ function drawKineticSubtitle(
   ctx.scale(popScale, popScale);
   ctx.translate(-vp.width / 2, -baseY);
 
-  const isLtr = frame.textDirection === 'ltr';
   const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
-  let fontSize = Math.round((isLtr ? 36 : 40) * Math.max(0.72, fit));
-  ctx.font = `800 ${fontSize}px ${fontStack}`;
-  const spaceW = () => ctx.measureText(' ').width * (isLtr ? 1.05 : 1.12);
+  let fontSize = Math.round((studioBroadcastMode ? (isLtr ? 38 : 44) : isLtr ? 36 : 40) * scale);
+  ctx.font = `900 ${fontSize}px ${fontStack}`;
+  const spaceW = () => ctx.measureText(' ').width * (isLtr ? 1.05 : 1.14);
 
   const measureWords = () => {
     const widths = chunk.words.map((w) => ctx.measureText(w).width);
@@ -2583,29 +3386,32 @@ function drawKineticSubtitle(
   };
 
   let measured = measureWords();
-  while (measured.total > maxW && fontSize > 20) {
+  while (measured.total > maxW && fontSize > 22) {
     fontSize -= 2;
-    ctx.font = `800 ${fontSize}px ${fontStack}`;
+    ctx.font = `900 ${fontSize}px ${fontStack}`;
     measured = measureWords();
   }
 
-  const highlightHex =
-    chunk.tone === 'red'
+  // Zero tiny/dim red text on captions: broadcast mode uses pure high-contrast White + Gold highlight
+  const highlightHex = studioBroadcastMode
+    ? '#F5C518'
+    : chunk.tone === 'red'
       ? '#EF4444'
       : frame.topCalloutTone === 'emerald'
         ? '#10B981'
         : '#D4AF37';
-  const highlightGlow =
-    chunk.tone === 'red'
+  const highlightGlow = studioBroadcastMode
+    ? 'rgba(245, 197, 24, 0.42)'
+    : chunk.tone === 'red'
       ? 'rgba(239, 68, 68, 0.48)'
       : frame.topCalloutTone === 'emerald'
         ? 'rgba(16, 185, 129, 0.45)'
         : 'rgba(212, 175, 55, 0.45)';
 
-  // Broadcast Obsidian translucent pill backdrop when cinematicBroadcastPolish is active
-  if (frame.cinematicBroadcastPolish) {
-    const padX = Math.round(28 * Math.max(0.72, fit));
-    const padY = Math.round(14 * Math.max(0.72, fit));
+  // Broadcast Obsidian-Gold sleek pill container (always enabled in studioBroadcastMode)
+  if (studioBroadcastMode || frame.cinematicBroadcastPolish) {
+    const padX = Math.round((studioBroadcastMode ? 36 : 28) * scale);
+    const padY = Math.round((studioBroadcastMode ? 18 : 14) * scale);
     const pillW = Math.min(vp.width * 0.92, measured.total + padX * 2);
     const pillH = fontSize + padY * 2;
     const px = vp.width / 2 - pillW / 2;
@@ -2613,15 +3419,16 @@ function drawKineticSubtitle(
 
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(px, py, pillW, pillH, Math.round(18 * Math.max(0.72, fit)));
-    ctx.fillStyle = 'rgba(7, 10, 16, 0.80)';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-    ctx.shadowBlur = 16;
+    ctx.roundRect(px, py, pillW, pillH, Math.round(22 * scale));
+    ctx.fillStyle = studioBroadcastMode ? 'rgba(7, 10, 16, 0.90)' : 'rgba(7, 10, 16, 0.80)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 20;
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.3;
-    ctx.strokeStyle =
-      chunk.tone === 'red'
+    ctx.lineWidth = studioBroadcastMode ? 2.0 : 1.3;
+    ctx.strokeStyle = studioBroadcastMode
+      ? 'rgba(212, 175, 55, 0.72)'
+      : chunk.tone === 'red'
         ? 'rgba(239, 68, 68, 0.38)'
         : frame.topCalloutTone === 'emerald'
           ? 'rgba(16, 185, 129, 0.38)'
@@ -2643,8 +3450,8 @@ function drawKineticSubtitle(
       const wWidth = measured.widths[i]!;
       const isHit = i === chunk.highlightWordIndex;
 
-      ctx.fillStyle = isHit ? highlightHex : '#F8FAFC';
-      ctx.shadowColor = isHit ? highlightGlow : 'rgba(0, 0, 0, 0.88)';
+      ctx.fillStyle = isHit ? highlightHex : '#FFFFFF';
+      ctx.shadowColor = isHit ? highlightGlow : 'rgba(0, 0, 0, 0.9)';
       ctx.shadowBlur = isHit ? 10 : 8;
 
       ctx.fillText(word, cursorLeft, baseY);
@@ -2660,8 +3467,8 @@ function drawKineticSubtitle(
       const wWidth = measured.widths[i]!;
       const isHit = i === chunk.highlightWordIndex;
 
-      ctx.fillStyle = isHit ? highlightHex : '#F8FAFC';
-      ctx.shadowColor = isHit ? highlightGlow : 'rgba(0, 0, 0, 0.88)';
+      ctx.fillStyle = isHit ? highlightHex : '#FFFFFF';
+      ctx.shadowColor = isHit ? highlightGlow : 'rgba(0, 0, 0, 0.9)';
       ctx.shadowBlur = isHit ? 10 : 8;
 
       ctx.fillText(word, cursorRight, baseY);
@@ -2774,8 +3581,14 @@ function drawPlayerPortraitOrJersey(
   isCutout: boolean,
   jerseyNumber: number,
   positionCode: string,
-  accentHex: string
+  accentHex: string,
+  isLtr = false
 ): void {
+  const stdNumber = resolveStandardPositionNumber({
+    label: String(jerseyNumber),
+    role: positionCode.split(' ')[0],
+    id: positionCode.split(' ')[0],
+  });
   ctx.save();
   if (img && img.complete && img.naturalWidth > 0) {
     if (isCutout) {
@@ -2845,11 +3658,17 @@ function drawPlayerPortraitOrJersey(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = accentHex;
     ctx.font = `900 ${Math.round(radius * 0.78)}px "Montserrat", sans-serif`;
-    ctx.fillText(String(jerseyNumber), cx, cy - radius * 0.08);
+    ctx.fillText(stdNumber, cx, cy - radius * 0.08);
 
+    const roleCaption = isLtr
+      ? positionCode.split(' ')[0] ?? positionCode
+      : getArabicRoleTitleFromCode(positionCode);
+    ctx.direction = isLtr ? 'ltr' : 'rtl';
     ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
-    ctx.font = `800 ${Math.max(10, Math.round(radius * 0.28))}px "Montserrat", sans-serif`;
-    ctx.fillText(positionCode.split(' ')[0] ?? positionCode, cx, cy + radius * 0.50);
+    ctx.font = isLtr
+      ? `800 ${Math.max(10, Math.round(radius * 0.28))}px "Montserrat", sans-serif`
+      : `800 ${Math.max(10, Math.round(radius * 0.26))}px "Cairo", "Tajawal", sans-serif`;
+    ctx.fillText(roleCaption, cx, cy + radius * 0.50);
   }
   ctx.restore();
 }
@@ -2875,6 +3694,61 @@ function drawPlayerCardOverlay(
   const isCutoutB = Boolean(
     overlay.comparePlayerId && playerAssetsMeta?.[overlay.comparePlayerId]?.isCutout
   );
+
+  const fontStack = isLtr ? '"Plus Jakarta Sans", "Montserrat", sans-serif' : '"Cairo", "Tajawal", sans-serif';
+
+  // Sleek 1.8s Minimal Hairline Broadcast Intro (no oversized card blocking tokens)
+  if (overlay.minimalBroadcastIntro) {
+    const barW = Math.round((isVs ? 420 : 380) * scale);
+    const barH = Math.round(76 * scale);
+    const barX = Math.round(vp.width * 0.052);
+    const barY = stageTop + Math.round(16 * scale);
+    ctx.save();
+    ctx.globalAlpha = clamp01(overlay.opacity);
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, Math.round(12 * scale));
+    ctx.fillStyle = 'rgba(11, 15, 22, 0.90)';
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(245, 197, 24, 0.65)';
+    ctx.stroke();
+
+    const avR = Math.round(25 * scale);
+    const avY = barY + barH * 0.5;
+    drawPlayerPortraitOrJersey(
+      ctx,
+      barX + avR + 12 * scale,
+      avY,
+      avR,
+      imgA,
+      isCutoutA,
+      overlay.jerseyNumber,
+      overlay.positionCode,
+      '#F5C518',
+      isLtr
+    );
+    const textX = barX + avR * 2 + 24 * scale;
+    const maxTextW = barW - (avR * 2 + 34 * scale);
+    ctx.direction = isLtr ? 'ltr' : 'rtl';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let nameSz = Math.round(21 * scale);
+    ctx.font = `800 ${nameSz}px ${fontStack}`;
+    while (ctx.measureText(overlay.playerName).width > maxTextW && nameSz > 13) {
+      nameSz -= 1;
+      ctx.font = `800 ${nameSz}px ${fontStack}`;
+    }
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(overlay.playerName, textX, barY + barH * 0.34);
+    ctx.font = `700 ${Math.round(14 * scale)}px ${fontStack}`;
+    ctx.fillStyle = '#F5C518';
+    const microSub = isLtr
+      ? `${overlay.positionCode} · #${overlay.jerseyNumber} — ${overlay.subtitle}`
+      : `${getArabicRoleTitleFromCode(overlay.positionCode)} — ${naturalizeArabicTacticalText(overlay.subtitle)}`;
+    ctx.fillText(microSub, textX, barY + barH * 0.68, maxTextW);
+    ctx.restore();
+    return;
+  }
 
   // Morph smoothly from centered intro card (m=0) to sleek top-corner badge (m=1)
   const introW = Math.round((isVs ? 820 : 660) * scale);
@@ -2923,8 +3797,6 @@ function drawPlayerCardOverlay(
   ctx.strokeStyle = borderGrad;
   ctx.stroke();
 
-  const fontStack = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
-
   if (m < 0.52) {
     // Centered Cinematic Intro Card Layout
     const contentAlpha = 1 - m / 0.52;
@@ -2947,7 +3819,8 @@ function drawPlayerCardOverlay(
         isCutoutA,
         overlay.jerseyNumber,
         overlay.positionCode,
-        '#D4AF37'
+        '#D4AF37',
+        isLtr
       );
       drawPlayerPortraitOrJersey(
         ctx,
@@ -2958,7 +3831,8 @@ function drawPlayerCardOverlay(
         isCutoutB,
         overlay.compareJerseyNumber ?? 10,
         overlay.positionCode,
-        '#10B981'
+        '#10B981',
+        isLtr
       );
 
       // Center VS Medallion
@@ -2969,12 +3843,12 @@ function drawPlayerCardOverlay(
       ctx.lineWidth = 2.2;
       ctx.strokeStyle = '#D4AF37';
       ctx.stroke();
-      ctx.direction = 'ltr';
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#D4AF37';
-      ctx.font = `900 ${Math.round(24 * scale)}px "Montserrat", sans-serif`;
-      ctx.fillText('VS', x0 + curW * 0.5, pCy + 1);
+      ctx.font = `900 ${Math.round(24 * scale)}px ${isLtr ? '"Montserrat", sans-serif' : '"Cairo", "Tajawal", sans-serif'}`;
+      ctx.fillText(isLtr ? 'VS' : 'ضد', x0 + curW * 0.5, pCy + 1);
 
       // Names & Subtitles
       ctx.direction = isLtr ? 'ltr' : 'rtl';
@@ -2985,22 +3859,34 @@ function drawPlayerCardOverlay(
 
       ctx.font = `700 ${Math.round(19 * scale)}px ${fontStack}`;
       ctx.fillStyle = '#D4AF37';
-      ctx.fillText(overlay.subtitle, leftCx, y0 + curH * 0.88);
+      ctx.fillText(isLtr ? overlay.subtitle : naturalizeArabicTacticalText(overlay.subtitle), leftCx, y0 + curH * 0.88);
       ctx.fillStyle = '#34D399';
-      ctx.fillText(overlay.compareSubtitle ?? '', rightCx, y0 + curH * 0.88);
+      ctx.fillText(
+        isLtr ? overlay.compareSubtitle ?? '' : naturalizeArabicTacticalText(overlay.compareSubtitle ?? ''),
+        rightCx,
+        y0 + curH * 0.88
+      );
     } else {
       // Single World-Class Star Card
       const centerX = x0 + curW * 0.5;
       const pCy = y0 + curH * 0.39;
       const pRad = Math.round(112 * scale);
 
-      // Top position & jersey tag
-      ctx.direction = 'ltr';
+      // Top position tag (strictly Arabic role title in AR mode, EN code+# in EN mode)
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${Math.round(20 * scale)}px "Montserrat", sans-serif`;
+      ctx.font = isLtr
+        ? `800 ${Math.round(20 * scale)}px "Montserrat", sans-serif`
+        : `800 ${Math.round(22 * scale)}px "Cairo", "Tajawal", sans-serif`;
       ctx.fillStyle = '#D4AF37';
-      ctx.fillText(`${overlay.positionCode}  ·  #${overlay.jerseyNumber}`, centerX, y0 + curH * 0.11);
+      ctx.fillText(
+        isLtr
+          ? `${overlay.positionCode}  ·  #${overlay.jerseyNumber}`
+          : getArabicRoleTitleFromCode(overlay.positionCode),
+        centerX,
+        y0 + curH * 0.11
+      );
 
       drawPlayerPortraitOrJersey(
         ctx,
@@ -3011,7 +3897,8 @@ function drawPlayerCardOverlay(
         isCutoutA,
         overlay.jerseyNumber,
         overlay.positionCode,
-        '#D4AF37'
+        '#D4AF37',
+        isLtr
       );
 
       // Player Name
@@ -3028,7 +3915,11 @@ function drawPlayerCardOverlay(
       // Blueprint Subtitle
       ctx.font = `800 ${Math.round(23 * scale)}px ${fontStack}`;
       ctx.fillStyle = '#D4AF37';
-      ctx.fillText(overlay.subtitle, centerX, y0 + curH * 0.87);
+      ctx.fillText(
+        isLtr ? overlay.subtitle : naturalizeArabicTacticalText(overlay.subtitle),
+        centerX,
+        y0 + curH * 0.87
+      );
     }
     ctx.restore();
   } else {
@@ -3049,7 +3940,8 @@ function drawPlayerCardOverlay(
         isCutoutA,
         overlay.jerseyNumber,
         overlay.positionCode,
-        '#D4AF37'
+        '#D4AF37',
+        isLtr
       );
       drawPlayerPortraitOrJersey(
         ctx,
@@ -3060,18 +3952,23 @@ function drawPlayerCardOverlay(
         isCutoutB,
         overlay.compareJerseyNumber ?? 10,
         overlay.positionCode,
-        '#10B981'
+        '#10B981',
+        isLtr
       );
-      ctx.direction = 'ltr';
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#D4AF37';
-      ctx.font = `900 ${Math.round(20 * scale)}px "Montserrat", sans-serif`;
-      ctx.fillText('VS', x0 + curW * 0.5, y0 + curH * 0.36);
+      ctx.font = `900 ${Math.round(20 * scale)}px ${isLtr ? '"Montserrat", sans-serif' : '"Cairo", "Tajawal", sans-serif'}`;
+      ctx.fillText(isLtr ? 'VS' : 'ضد', x0 + curW * 0.5, y0 + curH * 0.36);
 
       ctx.fillStyle = '#E2E8F0';
-      ctx.font = `800 ${Math.round(14 * scale)}px "Montserrat", sans-serif`;
-      ctx.fillText(overlay.positionCode, x0 + curW * 0.5, y0 + curH * 0.68);
+      ctx.font = `800 ${Math.round(14 * scale)}px ${isLtr ? '"Montserrat", sans-serif' : '"Cairo", "Tajawal", sans-serif'}`;
+      ctx.fillText(
+        isLtr ? overlay.positionCode : getArabicRoleTitleFromCode(overlay.positionCode),
+        x0 + curW * 0.5,
+        y0 + curH * 0.68
+      );
     } else {
       drawPlayerPortraitOrJersey(
         ctx,
@@ -3082,7 +3979,8 @@ function drawPlayerCardOverlay(
         isCutoutA,
         overlay.jerseyNumber,
         overlay.positionCode,
-        '#D4AF37'
+        '#D4AF37',
+        isLtr
       );
 
       const textX = x0 + avR * 2 + 28 * scale;
@@ -3100,15 +3998,471 @@ function drawPlayerCardOverlay(
       ctx.fillStyle = '#F8FAFC';
       ctx.fillText(overlay.playerName, textX, y0 + curH * 0.36);
 
-      ctx.direction = 'ltr';
-      ctx.font = `800 ${Math.round(15 * scale)}px "Montserrat", sans-serif`;
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
+      ctx.font = isLtr
+        ? `800 ${Math.round(15 * scale)}px "Montserrat", sans-serif`
+        : `800 ${Math.round(16 * scale)}px "Cairo", "Tajawal", sans-serif`;
       ctx.fillStyle = '#D4AF37';
-      ctx.fillText(`${overlay.positionCode} · #${overlay.jerseyNumber}`, textX, y0 + curH * 0.68);
+      ctx.fillText(
+        isLtr
+          ? `${overlay.positionCode} · #${overlay.jerseyNumber}`
+          : getArabicRoleTitleFromCode(overlay.positionCode),
+        textX,
+        y0 + curH * 0.68
+      );
     }
     ctx.restore();
   }
 
   ctx.restore();
+}
+
+function drawBroadcastHudOverlay(
+  ctx: CanvasRenderingContext2D,
+  frame: MaydanFrameState,
+  vp: ViewportDimensions,
+  options: MaydanRenderOptions
+): void {
+  const fit = Math.min(vp.width / 1080, vp.height / 1920);
+  const scale = Math.max(0.68, fit);
+  const isLtr = frame.textDirection === 'ltr';
+
+  // Derive BroadcastHudState automatically in studioBroadcastMode if preset didn't specify it explicitly
+  const derivedHeadline = (frame.topCallout || '')
+    .replace(/[❌⚠️✓💎🎯🛡️📌⚽🤯🔥⚡]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanSceneTitle = (options.sceneTitle || '')
+    .replace(/^\d+\.\s*/, '')
+    .replace(/[❌⚠️✓💎🎯🛡️📌⚽🤯🔥⚡]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rawSubtitle = (frame.subtitleText || '').trim();
+  const resolvedDerivedHeadline =
+    cleanSceneTitle.length > 0 && (derivedHeadline === rawSubtitle || !derivedHeadline)
+      ? cleanSceneTitle
+      : derivedHeadline;
+  const hud = frame.broadcastHud ?? {
+    sceneTag: options.sceneTag || `${isLtr ? 'Scene' : 'السيناريو'} ${frame.sceneIndex + 1}`,
+    headline: resolvedDerivedHeadline,
+    badgeType: frame.topCalloutTone === 'red' ? ('x' as const) : ('check' as const),
+    slideProgress: clamp01(frame.localProgress * 5.5 + 0.15),
+    topLeftBrand: 'MAYDAN',
+  };
+
+  // 1. Top Broadcast Bar (Safe Area: ~4.4% from top)
+  const topBarY = Math.round(vp.height * 0.044);
+  const sidePad = Math.round(vp.width * 0.055);
+  const pillH = Math.round(48 * scale);
+
+  // Top-Left Clean MAYDAN Logo Badge
+  const brandLabel = hud.topLeftBrand || 'MAYDAN';
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.font = `900 ${Math.round(25 * scale)}px "Montserrat", sans-serif`;
+  const logoTextW = ctx.measureText(brandLabel).width;
+  const logoBadgeW = logoTextW + Math.round(44 * scale);
+  ctx.beginPath();
+  ctx.roundRect(sidePad, topBarY, logoBadgeW, pillH, Math.round(14 * scale));
+  ctx.fillStyle = 'rgba(8, 12, 18, 0.78)';
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(212, 175, 55, 0.65)';
+  ctx.stroke();
+
+  // Small gold emblem dot/bar inside logo
+  ctx.fillStyle = '#F5C518';
+  ctx.beginPath();
+  ctx.roundRect(sidePad + 12 * scale, topBarY + pillH * 0.28, 5 * scale, pillH * 0.44, 3);
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(brandLabel, sidePad + 24 * scale, topBarY + pillH * 0.52);
+  ctx.restore();
+
+  // Top-Right Bold White Scene Tag Pill
+  const cleanSceneTag = hud.sceneTag.trim();
+  if (cleanSceneTag) {
+    ctx.save();
+    const isTagLtr = !/[\u0600-\u06FF]/.test(cleanSceneTag);
+    ctx.direction = isTagLtr ? 'ltr' : 'rtl';
+    ctx.font = isTagLtr
+      ? `800 ${Math.round(21 * scale)}px "Montserrat", sans-serif`
+      : `800 ${Math.round(22 * scale)}px "Cairo", "Tajawal", sans-serif`;
+    const tw = ctx.measureText(cleanSceneTag).width;
+    const tagW = Math.min(vp.width * 0.42, tw + Math.round(38 * scale));
+    const tagX = vp.width - sidePad - tagW;
+    ctx.beginPath();
+    ctx.roundRect(tagX, topBarY, tagW, pillH, Math.round(14 * scale));
+    ctx.fillStyle = 'rgba(8, 12, 18, 0.80)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.34)';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(cleanSceneTag, tagX + tagW * 0.5, topBarY + pillH * 0.52, tagW - 18 * scale);
+    ctx.restore();
+  }
+
+  // Suppress Glassmorphism alert card if a center saveCard or viral excuseLines / explicit kineticHeadline (without custom broadcastHud) is occupying the upper-middle zone
+  const hasCenterCard =
+    frame.saveCard &&
+    (frame.saveCard.placement === 'center' || frame.saveCard.placement === 'center-minimal');
+  const hasViralHeadlineCollision =
+    !frame.broadcastHud && Boolean(frame.viralOverlay?.kineticHeadline || frame.viralOverlay?.excuseLines);
+  if (hasCenterCard || hasViralHeadlineCollision || !hud.headline) {
+    return;
+  }
+
+  // 2. Upper-Middle Frosted Glassmorphism Alert Card
+  const slideEase = easeOutExpo(clamp01(hud.slideProgress));
+  const slideOffsetX = (1 - slideEase) * Math.round(70 * scale);
+  const cardAlpha = clamp01(hud.slideProgress * 2.2);
+
+  ctx.save();
+  ctx.globalAlpha = cardAlpha;
+  const isHeadlineLtr = !/[\u0600-\u06FF]/.test(hud.headline);
+  const fontStack = isHeadlineLtr
+    ? '"Montserrat", "Inter", sans-serif'
+    : '"Cairo", "Tajawal", sans-serif';
+  let fontSize = Math.round((isHeadlineLtr ? 33 : 38) * scale);
+  ctx.font = `900 ${fontSize}px ${fontStack}`;
+
+  const maxCardW = Math.round(vp.width * 0.89);
+  const badgeRadius = Math.round(28 * scale);
+  const textReserve = badgeRadius * 2 + Math.round(64 * scale);
+  let headlineLines = hud.headline
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (headlineLines.length === 1 && ctx.measureText(headlineLines[0]!).width > maxCardW - textReserve) {
+    const words = headlineLines[0]!.split(/\s+/).filter(Boolean);
+    if (words.length >= 3) {
+      let bestSplit = Math.ceil(words.length / 2);
+      let bestDiff = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const w1 = ctx.measureText(words.slice(0, i).join(' ')).width;
+        const w2 = ctx.measureText(words.slice(i).join(' ')).width;
+        if (Math.abs(w1 - w2) < bestDiff) {
+          bestDiff = Math.abs(w1 - w2);
+          bestSplit = i;
+        }
+      }
+      headlineLines = [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+      fontSize = Math.round((isHeadlineLtr ? 28 : 32) * scale);
+      ctx.font = `900 ${fontSize}px ${fontStack}`;
+    }
+  }
+  while (
+    Math.max(...headlineLines.map((l) => ctx.measureText(l).width), 0) > maxCardW - textReserve &&
+    fontSize > Math.round(20 * scale)
+  ) {
+    fontSize -= 2;
+    ctx.font = `900 ${fontSize}px ${fontStack}`;
+  }
+
+  const widestLine = Math.max(...headlineLines.map((l) => ctx.measureText(l).width), 160 * scale);
+  const cardW = Math.min(maxCardW, Math.max(Math.round(440 * scale), widestLine + textReserve + 28 * scale));
+  const lineGap = Math.round(fontSize * 1.32);
+  const cardH = Math.max(Math.round(86 * scale), headlineLines.length * lineGap + Math.round(32 * scale));
+  const cardX = vp.width * 0.5 - cardW * 0.5 + slideOffsetX;
+  const cardY = Math.round(vp.height * 0.098);
+
+  // Frosted dark-glass card shell
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 24;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, Math.round(22 * scale));
+  const glassGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
+  glassGrad.addColorStop(0, 'rgba(20, 26, 36, 0.84)');
+  glassGrad.addColorStop(1, 'rgba(9, 13, 20, 0.88)');
+  ctx.fillStyle = glassGrad;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Rim border tinted by badge type
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle =
+    hud.badgeType === 'x'
+      ? 'rgba(239, 68, 68, 0.75)'
+      : 'rgba(212, 175, 55, 0.78)';
+  ctx.stroke();
+
+  // Top frosted specular highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 20 * scale, cardY + 2);
+  ctx.lineTo(cardX + cardW - 20 * scale, cardY + 2);
+  ctx.stroke();
+
+  // Glowing circular badge on the RIGHT side of the card
+  const badgeCx = cardX + cardW - Math.round(24 * scale) - badgeRadius;
+  const badgeCy = cardY + cardH * 0.5;
+  ctx.save();
+  ctx.shadowColor =
+    hud.badgeType === 'x' ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 197, 24, 0.85)';
+  ctx.shadowBlur = 18 * scale;
+  ctx.beginPath();
+  ctx.arc(badgeCx, badgeCy, badgeRadius, 0, Math.PI * 2);
+  const badgeGrad = ctx.createRadialGradient(
+    badgeCx - badgeRadius * 0.25,
+    badgeCy - badgeRadius * 0.25,
+    badgeRadius * 0.1,
+    badgeCx,
+    badgeCy,
+    badgeRadius
+  );
+  if (hud.badgeType === 'x') {
+    badgeGrad.addColorStop(0, '#FF6B6B');
+    badgeGrad.addColorStop(1, '#DC2626');
+  } else {
+    badgeGrad.addColorStop(0, '#FFE47A');
+    badgeGrad.addColorStop(1, '#D4AF37');
+  }
+  ctx.fillStyle = badgeGrad;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = hud.badgeType === 'x' ? '#FECACA' : '#FFFBEB';
+  ctx.stroke();
+
+  // Badge symbol ('✕' / '✓' / 'VS')
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = hud.badgeType === 'x' ? '#FFFFFF' : '#090B0E';
+  if (hud.badgeType === 'vs') {
+    ctx.font = `900 ${Math.round(22 * scale)}px "Montserrat", sans-serif`;
+    ctx.fillText('VS', badgeCx, badgeCy + 1);
+  } else if (hud.badgeType === 'x') {
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(3, 4.2 * scale);
+    ctx.lineCap = 'round';
+    const d = badgeRadius * 0.38;
+    ctx.beginPath();
+    ctx.moveTo(badgeCx - d, badgeCy - d);
+    ctx.lineTo(badgeCx + d, badgeCy + d);
+    ctx.moveTo(badgeCx + d, badgeCy - d);
+    ctx.lineTo(badgeCx - d, badgeCy + d);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#090B0E';
+    ctx.lineWidth = Math.max(3, 4.4 * scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(badgeCx - badgeRadius * 0.36, badgeCy + 2 * scale);
+    ctx.lineTo(badgeCx - badgeRadius * 0.08, badgeCy + badgeRadius * 0.30);
+    ctx.lineTo(badgeCx + badgeRadius * 0.38, badgeCy - badgeRadius * 0.28);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Bold white Arabic headline text beside badge
+  const textAreaLeft = cardX + Math.round(22 * scale);
+  const textAreaRight = badgeCx - badgeRadius - Math.round(18 * scale);
+  const textMidX = (textAreaLeft + textAreaRight) * 0.5;
+  ctx.direction = isHeadlineLtr ? 'ltr' : 'rtl';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${fontSize}px ${fontStack}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 8;
+
+  const firstY = cardY + cardH * 0.5 - ((headlineLines.length - 1) * lineGap) * 0.5;
+  headlineLines.forEach((line, idx) => {
+    ctx.fillText(line, textMidX, firstY + idx * lineGap, textAreaRight - textAreaLeft);
+  });
+
+  ctx.restore();
+}
+
+function drawDualCutoutPngOverlay(
+  ctx: CanvasRenderingContext2D,
+  frame: MaydanFrameState,
+  vp: ViewportDimensions,
+  playerImages?: Record<string, HTMLImageElement | null>
+): void {
+  const rightImg = playerImages?.['cutout-right'] ?? null;
+  const leftImg = playerImages?.['cutout-left'] ?? null;
+  const hasRight = Boolean(rightImg && rightImg.complete && rightImg.naturalWidth > 0);
+  const hasLeft = Boolean(leftImg && leftImg.complete && leftImg.naturalWidth > 0);
+
+  // STRICT ZERO PLACEHOLDER RULE: when no PNG cutouts are uploaded, draw nothing!
+  if (!hasRight && !hasLeft) return;
+
+  // Determine cutout choreography state: explicit dualCutoutOverlay OR clean Scene 1 entrance fallback
+  const explicit = frame.dualCutoutOverlay;
+  const fallbackActive =
+    !explicit && frame.sceneIndex === 0 && frame.timeSec < 2.6 && frame.progress01 > 0;
+  const state: DualCutoutOverlayState | null = explicit
+    ? explicit
+    : fallbackActive
+      ? {
+          active: true,
+          rightProgress: clamp01((frame.timeSec - 0.0) / 0.45),
+          leftProgress: clamp01((frame.timeSec - (hasRight ? 0.85 : 0.0)) / 0.45),
+          vsSnapProgress: clamp01((frame.timeSec - 1.65) / 0.35),
+          exitProgress: clamp01((frame.timeSec - 2.2) / 0.4),
+        }
+      : null;
+
+  if (!state || !state.active) return;
+  const exit = clamp01(state.exitProgress ?? 0);
+  if (exit >= 0.99) return;
+
+  const fit = Math.min(vp.width / 1080, vp.height / 1920);
+  const scale = Math.max(0.68, fit);
+  const overallAlpha = 1 - easeOutExpo(exit);
+  const cy = Math.round(vp.height * 0.43);
+
+  const drawCutoutFigure = (
+    img: HTMLImageElement,
+    targetCx: number,
+    progress: number,
+    slideDir: 1 | -1,
+    rimColor: string,
+    title?: string
+  ) => {
+    const p = clamp01(progress);
+    if (p <= 0.01) return;
+    const ep = easeOutExpo(p);
+    const popS = lerp(0.84, 1.0, ep);
+    const slideX = (1 - ep) * slideDir * 220 * scale + exit * slideDir * 280 * scale;
+    const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const maxH = Math.round(375 * scale);
+    const maxW = Math.round(300 * scale);
+    let drawH = maxH;
+    let drawW = drawH * aspect;
+    if (drawW > maxW) {
+      drawW = maxW;
+      drawH = drawW / Math.max(0.2, aspect);
+    }
+
+    const cx = targetCx + slideX;
+    ctx.save();
+    ctx.globalAlpha = overallAlpha * clamp01(p * 1.8);
+    ctx.translate(cx, cy);
+    ctx.scale(popS, popS);
+
+    // Warm champagne-gold rim glow behind transparent PNG cutout
+    const glowR = Math.max(drawW, drawH) * 0.62;
+    const rimGrad = ctx.createRadialGradient(0, -drawH * 0.08, glowR * 0.14, 0, 0, glowR);
+    rimGrad.addColorStop(0, rimColor);
+    rimGrad.addColorStop(0.58, 'rgba(212, 175, 55, 0.12)');
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rimGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowColor = 'rgba(245, 197, 24, 0.55)';
+    ctx.shadowBlur = 22 * scale;
+    ctx.drawImage(img, -drawW * 0.5, -drawH * 0.52, drawW, drawH);
+
+    if (title) {
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      const badgeW = Math.round(160 * scale);
+      const badgeH = Math.round(40 * scale);
+      const by = drawH * 0.39;
+      ctx.beginPath();
+      ctx.roundRect(-badgeW * 0.5, by, badgeW, badgeH, Math.round(12 * scale));
+      ctx.fillStyle = 'rgba(8, 12, 18, 0.90)';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#D4AF37';
+      ctx.stroke();
+
+      ctx.direction = /[\u0600-\u06FF]/.test(title) ? 'rtl' : 'ltr';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.round(21 * scale)}px "Cairo", "Tajawal", sans-serif`;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(title, 0, by + badgeH * 0.52);
+    }
+    ctx.restore();
+  };
+
+  if (hasRight && hasLeft) {
+    // Dual VS Mode (Staggered in Scene 1, Simultaneous in Scene 6)
+    drawCutoutFigure(
+      rightImg!,
+      vp.width * 0.75,
+      state.rightProgress,
+      1,
+      'rgba(245, 197, 24, 0.44)',
+      state.rightLabel
+    );
+    drawCutoutFigure(
+      leftImg!,
+      vp.width * 0.25,
+      state.leftProgress,
+      -1,
+      'rgba(245, 197, 24, 0.44)',
+      state.leftLabel
+    );
+
+    const vsP = clamp01(state.vsSnapProgress);
+    if (vsP > 0.02) {
+      const vsEase = easeOutExpo(vsP);
+      const vsScale = lerp(0.35, 1.0, vsEase);
+      const vsR = Math.round(44 * scale);
+      ctx.save();
+      ctx.globalAlpha = overallAlpha * clamp01(vsP * 2);
+      ctx.translate(vp.width * 0.5, cy - Math.round(10 * scale));
+      ctx.scale(vsScale, vsScale);
+
+      ctx.shadowColor = 'rgba(245, 197, 24, 0.9)';
+      ctx.shadowBlur = 28 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, vsR, 0, Math.PI * 2);
+      const vsGrad = ctx.createRadialGradient(-vsR * 0.25, -vsR * 0.25, vsR * 0.1, 0, 0, vsR);
+      vsGrad.addColorStop(0, '#FFF1A8');
+      vsGrad.addColorStop(0.55, '#F5C518');
+      vsGrad.addColorStop(1, '#B88400');
+      ctx.fillStyle = vsGrad;
+      ctx.fill();
+
+      ctx.lineWidth = 3 * scale;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.direction = 'ltr';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.round(34 * scale)}px "Montserrat", sans-serif`;
+      ctx.fillStyle = '#090B0E';
+      ctx.fillText('VS', 0, 2);
+      ctx.restore();
+    }
+  } else if (hasRight) {
+    drawCutoutFigure(
+      rightImg!,
+      vp.width * 0.5,
+      state.rightProgress,
+      1,
+      'rgba(245, 197, 24, 0.48)',
+      state.rightLabel
+    );
+  } else if (hasLeft) {
+    drawCutoutFigure(
+      leftImg!,
+      vp.width * 0.5,
+      state.leftProgress,
+      -1,
+      'rgba(245, 197, 24, 0.48)',
+      state.leftLabel
+    );
+  }
 }
 
 interface Renderable3DItem {
@@ -3125,32 +4479,57 @@ export function renderMaydanFrame(
     width: options.width ?? CANVAS_W,
     height: options.height ?? CANVAS_H,
   };
+  const isFullBleed = Boolean(options.studioBroadcastMode || frame.stadiumFullBleed);
   const is5v5 = frame.presetPitchType === '5v5';
   const useRaisedBottom = is5v5 || Boolean(frame.reelsSafeBottom);
   const showingSub = options.showSubtitles && frame.activeCaptionChunk !== null;
-  const safeZones = computeReelsSafeZones(vp.height, useRaisedBottom, showingSub);
-  const { stageTop, stageBottom } = safeZones;
+  const safeZones = computeReelsSafeZones(
+    vp.height,
+    useRaisedBottom,
+    showingSub,
+    Boolean(frame.viralOverlay)
+  );
+  const stageTop = isFullBleed ? 0 : safeZones.stageTop;
+  const stageBottom = isFullBleed ? vp.height : safeZones.stageBottom;
+  const effectiveSubtitleY = isFullBleed ? Math.round(vp.height * 0.80) : safeZones.subtitleY;
+  const effectiveWatermarkY = isFullBleed ? Math.round(vp.height * 0.878) : safeZones.watermarkY;
   const useCrimson = Boolean(frame.opponentColorHex);
+
+  // Angled close broadcast 3D camera in full-bleed mode so pitch fills 9:16 edge-to-edge (zero black bars)
+  const camera: Camera3D = isFullBleed
+    ? {
+        ...frame.camera,
+        pitchDeg: Math.min(54, Math.max(32, frame.camera.pitchDeg)),
+        zoom: Math.max(1.16, frame.camera.zoom * 1.16),
+      }
+    : frame.camera;
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-  // 1. Matte Obsidian Stadium Backdrop (+ subtle spotlight when broadcast polish enabled)
-  drawStadiumBackdrop(ctx, vp, Boolean(frame.cinematicBroadcastPolish));
+  // 1. 3D Stadium Backdrop (Atmospheric stands + floodlights + full-bleed turf ambiance OR matte obsidian)
+  if (isFullBleed) {
+    drawFullBleedStadiumBackdrop(ctx, vp, camera, frame.brandPalette?.studioBg);
+  } else {
+    drawStadiumBackdrop(
+      ctx,
+      vp,
+      Boolean(frame.cinematicBroadcastPolish),
+      frame.brandPalette?.studioBg
+    );
+  }
 
-  // 2. Clipped 3D Broadcast Stage inside Instagram-safe margins
+  // 2. Clipped 3D Broadcast Stage
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, stageTop, vp.width, stageBottom - stageTop);
   ctx.clip();
 
-  const { camera } = frame;
-
-  // 2a. 3D Pitch Slab, Mowing Stripes, Grass Watermark, & Pitch Lines
-  draw3DPitchSurface(ctx, frame, vp);
+  // 2a. 3D Pitch Slab, Mowing Stripes, Grass Watermark, LED Perimeter Boards & Pitch Lines
+  draw3DPitchSurface(ctx, { ...frame, camera }, vp, isFullBleed);
 
   // 2b. Flat Turf Tactical Overlays (Zone Boxes, Vision Cones, Corridor, Triangles, Sprint Trails, Lines, Arrows)
-  draw3DTacticalOverlays(ctx, frame, vp);
+  draw3DTacticalOverlays(ctx, { ...frame, camera }, vp);
 
   // 2c. Depth-Sorted 3D Entities (Painter's Algorithm: far -> near)
   const items: Renderable3DItem[] = [];
@@ -3166,9 +4545,11 @@ export function renderMaydanFrame(
       draw3DGoal(ctx, 'bottom', camera, frame.netRippleBottomStrength ?? 0, frame.timeSec, vp),
   });
 
-  // Glowing 3D Vertical Energy Wall Segments
-  if (frame.energyWallStrength > 0.02 && frame.energyWallPoints.length === 4) {
-    for (let i = 0; i < 3; i++) {
+  // Glowing 3D Vertical Energy Wall Segments (supports 4-man or 5-man defensive walls)
+  if (frame.energyWallStrength > 0.02 && frame.energyWallPoints.length >= 2) {
+    const segCount = frame.energyWallPoints.length - 1;
+    const midSeg = Math.floor(segCount / 2);
+    for (let i = 0; i < segCount; i++) {
       const pA = frame.energyWallPoints[i]!;
       const pB = frame.energyWallPoints[i + 1]!;
       const midDepth = project3D((pA.x + pB.x) / 2, (pA.y + pB.y) / 2, 0.04, camera, vp).depth;
@@ -3182,7 +4563,7 @@ export function renderMaydanFrame(
             frame.energyWallStrength,
             camera,
             frame.timeSec,
-            i === 1,
+            i === midSeg,
             frame.energyWallColor ?? 'emerald-gold',
             vp
           ),
@@ -3191,11 +4572,29 @@ export function renderMaydanFrame(
   }
 
   // Elevated 3D Player Discs (Opponents & Glowing Gold Team)
+  const isArRender = frame.textDirection !== 'ltr';
+  const goldRenderTokens = frame.tokens.filter((t) => t.team === 'gold');
+  const oppRenderTokens = frame.tokens.filter((t) => t.team === 'opponent');
+  const is6v6RenderFrame = goldRenderTokens.length === 6 && oppRenderTokens.length === 6;
+  const enforced6v6Labels = new Map<TokenVisual, string>();
+  if (is6v6RenderFrame) {
+    const goldNums = enforce6v6TeamNumbers(
+      goldRenderTokens.map((t) => ({ id: t.id, label: t.label, x: t.x, y: t.y })),
+      'gold'
+    );
+    goldRenderTokens.forEach((t, idx) => enforced6v6Labels.set(t, goldNums[idx]!));
+    const oppNums = enforce6v6TeamNumbers(
+      oppRenderTokens.map((t) => ({ id: t.id, label: t.label, x: t.x, y: t.y })),
+      'opponent'
+    );
+    oppRenderTokens.forEach((t, idx) => enforced6v6Labels.set(t, oppNums[idx]!));
+  }
   for (const tok of frame.tokens) {
-    const d = project3D(tok.x, tok.y, 0.01, camera, vp).depth;
+    const drawTok = is6v6RenderFrame ? { ...tok, label: enforced6v6Labels.get(tok) ?? tok.label } : tok;
+    const d = project3D(drawTok.x, drawTok.y, 0.01, camera, vp).depth;
     items.push({
       depth: d,
-      draw: () => draw3DToken(ctx, tok, camera, vp, useCrimson),
+      draw: () => draw3DToken(ctx, drawTok, camera, vp, useCrimson, isArRender, isFullBleed),
     });
   }
 
@@ -3212,16 +4611,26 @@ export function renderMaydanFrame(
   }
 
   // Pulsing 3D turf alert badges
+  const isArMode = frame.textDirection !== 'ltr';
   for (const badge of frame.turfBadges) {
-    draw3DTurfBadge(ctx, badge, camera, vp);
+    draw3DTurfBadge(ctx, badge, camera, vp, isArMode);
   }
 
-  // Glowing Vertical 3D Spotlight Cones rising from LW & RW
+  // Glowing Vertical 3D Spotlight Cones rising from spotlighted tokens (or classic LW & RW)
   if (frame.spotlightConeStrength > 0.02) {
-    const lw = frame.tokens.find((t) => t.label === 'LW');
-    const rw = frame.tokens.find((t) => t.label === 'RW');
-    if (lw) draw3DSpotlightCone(ctx, lw, frame.spotlightConeStrength, camera, vp);
-    if (rw) draw3DSpotlightCone(ctx, rw, frame.spotlightConeStrength, camera, vp);
+    const spotlightTokens = frame.tokens.filter(
+      (t) => t.team === 'gold' && t.goldHalo >= 0.88 && t.opacity >= 0.9
+    );
+    if (spotlightTokens.length > 0) {
+      for (const st of spotlightTokens.slice(0, 2)) {
+        draw3DSpotlightCone(ctx, st, frame.spotlightConeStrength, camera, vp);
+      }
+    } else {
+      const lw = frame.tokens.find((t) => t.label === 'LW');
+      const rw = frame.tokens.find((t) => t.label === 'RW');
+      if (lw) draw3DSpotlightCone(ctx, lw, frame.spotlightConeStrength, camera, vp);
+      if (rw) draw3DSpotlightCone(ctx, rw, frame.spotlightConeStrength, camera, vp);
+    }
   }
 
   // Subtle crimson vignette during Freeze-Frames
@@ -3248,61 +4657,268 @@ export function renderMaydanFrame(
     }
   }
 
-  // 3-Second Save-Card overlay (Scene 8 / Star Blueprint Scene 5)
+  // Outro Flex-Column Stack (Save Card -> Gap -> Question Box -> Gap -> Animated Follow Card)
+  // Guaranteed zero overlap regardless of 3-step vs 4-step checklist or 1-line vs 2-line question
+  const cardStageTop = isFullBleed ? safeZones.stageTop : stageTop;
+  const cardStageBottom = isFullBleed ? safeZones.stageBottom : stageBottom;
   if (frame.saveCard) {
-    drawSaveCardOverlay(ctx, frame.saveCard, vp, stageTop, stageBottom);
+    drawSaveCardOverlay(ctx, frame.saveCard, vp, cardStageTop, cardStageBottom, isArMode);
   }
 
-  // Debate Pill overlay (classic Scene 7 at top; below Save Card when paired with center-minimal)
-  if (frame.debatePillText) {
-    if (frame.saveCard?.placement === 'center-minimal') {
-      const fit = Math.min(vp.width / 1080, vp.height / 1920);
-      const scale = Math.max(0.68, fit);
-      const belowCardCy = Math.round(stageTop + 26 * scale + 360 * scale + 74 * scale);
-      drawDebatePill(ctx, frame.debatePillText, vp, belowCardCy);
-    } else {
-      drawDebatePill(ctx, frame.debatePillText, vp);
+  const outroFit = Math.min(vp.width / 1080, vp.height / 1920);
+  const outroScale = Math.max(0.68, outroFit);
+  const stackGap = Math.round(28 * outroScale);
+
+  if (frame.saveCard?.placement === 'center-minimal') {
+    const { cardH } = computeCenterMinimalCardMetrics(
+      frame.saveCard.items.length,
+      vp,
+      outroScale
+    );
+    let stackCursorY = Math.round(cardStageTop + 24 * outroScale) + cardH + stackGap;
+
+    if (frame.debatePillText) {
+      const debateH = drawDebatePill(ctx, frame.debatePillText, vp, stackCursorY, isArMode);
+      stackCursorY += debateH + stackGap;
+    }
+
+    if (frame.followCard && frame.followCard.opacity > 0.02) {
+      const maxFollowTop = cardStageBottom - Math.round(142 * outroScale);
+      drawAnimatedFollowCard(ctx, frame.followCard, vp, Math.min(stackCursorY, maxFollowTop));
+    }
+  } else {
+    if (frame.debatePillText) {
+      drawDebatePill(ctx, frame.debatePillText, vp, undefined, isArMode);
+    }
+    if (frame.followCard && frame.followCard.opacity > 0.02) {
+      const followH = Math.round(132 * outroScale);
+      const hasLowerRule = frame.saveCard?.placement === 'lower-rule-banner';
+      const followTopY = hasLowerRule
+        ? Math.round(cardStageBottom - Math.round(156 * outroScale) - 18 * outroScale - followH - stackGap)
+        : Math.round(cardStageBottom - followH - 28 * outroScale);
+      drawAnimatedFollowCard(ctx, frame.followCard, vp, followTopY);
+    }
+  }
+
+  if (frame.viralOverlay) {
+    const vo = frame.viralOverlay;
+
+    // 1. Empty-goal pointing curved red 3D arrow (drawn over pitch coordinates inside stage band)
+    if (vo.emptyGoalArrow && vo.emptyGoalArrow.opacity > 0.01) {
+      const a = vo.emptyGoalArrow;
+      const p0 = project3D(a.from.x, a.from.y, 0.04, camera, vp);
+      const p2 = project3D(a.to.x, a.to.y, 0.04, camera, vp);
+      const ctrlX = (p0.sx + p2.sx) * 0.5 + (p2.sx >= p0.sx ? -46 : 46);
+      const ctrlY = Math.min(p0.sy, p2.sy) - 42;
+      ctx.save();
+      ctx.globalAlpha = clamp01(a.opacity);
+      ctx.strokeStyle = '#EF4444';
+      ctx.fillStyle = '#EF4444';
+      ctx.lineWidth = Math.max(4, 6.5 * p0.scale);
+      ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(239, 68, 68, 0.78)';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(p0.sx, p0.sy);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, p2.sx, p2.sy);
+      ctx.stroke();
+      const ang = Math.atan2(p2.sy - ctrlY, p2.sx - ctrlX);
+      const head = Math.max(14, 20 * p2.scale);
+      ctx.beginPath();
+      ctx.moveTo(p2.sx + Math.cos(ang) * 4, p2.sy + Math.sin(ang) * 4);
+      ctx.lineTo(p2.sx - head * Math.cos(ang - Math.PI / 6), p2.sy - head * Math.sin(ang - Math.PI / 6));
+      ctx.lineTo(p2.sx - head * Math.cos(ang + Math.PI / 6), p2.sy - head * Math.sin(ang + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 1b. Glowing red X (#FF3B30) warnings projected over forbidden passing lanes (progressive stroke)
+    const redXs = [
+      ...(vo.forbiddenPassX ? [vo.forbiddenPassX] : []),
+      ...(vo.forbiddenPassXs ?? []),
+    ];
+    for (const fx of redXs) {
+      if (fx.opacity <= 0.01) continue;
+      const fxProg = clamp01(fx.progress ?? 1);
+      if (fxProg <= 0.02) continue;
+      const p = project3D(fx.x, fx.y, 0.035, camera, vp);
+      const half = (fx.size ?? 34) * Math.max(0.7, p.scale);
+      const arm1 = clamp01(fxProg / 0.5);
+      const arm2 = clamp01((fxProg - 0.5) / 0.5);
+      ctx.save();
+      ctx.globalAlpha = clamp01(fx.opacity);
+      ctx.strokeStyle = '#FF3B30';
+      ctx.shadowColor = 'rgba(255, 59, 48, 0.95)';
+      ctx.shadowBlur = 22;
+      ctx.lineWidth = Math.max(6, 10 * p.scale);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (arm1 > 0) {
+        ctx.moveTo(p.sx - half, p.sy - half);
+        ctx.lineTo(lerp(p.sx - half, p.sx + half, arm1), lerp(p.sy - half, p.sy + half, arm1));
+      }
+      if (arm2 > 0) {
+        ctx.moveTo(p.sx + half, p.sy - half);
+        ctx.lineTo(lerp(p.sx + half, p.sx - half, arm2), lerp(p.sy - half, p.sy + half, arm2));
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 235, 235, 0.72)';
+      ctx.lineWidth = Math.max(2, 3 * p.scale);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Cool blue-shift desaturation rewind grading
+    if ((vo.desaturateBlueShift ?? 0) > 0.01) {
+      const ds = clamp01(vo.desaturateBlueShift ?? 0);
+      ctx.save();
+      ctx.fillStyle = `rgba(14, 34, 68, ${0.42 * ds})`;
+      ctx.fillRect(0, stageTop, vp.width, stageBottom - stageTop);
+      ctx.fillStyle = `rgba(148, 185, 232, ${0.14 * ds})`;
+      for (let sy = stageTop; sy < stageBottom; sy += 18) {
+        ctx.fillRect(0, sy, vp.width, 3);
+      }
+      ctx.restore();
+    }
+
+    // 3. Speed-ramp diagonal directional motion blur streaks
+    if ((vo.motionBlurStrength ?? 0) > 0.01) {
+      const mb = clamp01(vo.motionBlurStrength ?? 0);
+      ctx.save();
+      ctx.strokeStyle = `rgba(248, 250, 252, ${0.22 * mb})`;
+      ctx.lineWidth = 2.5;
+      for (let k = 0; k < 14; k++) {
+        const yPos = stageTop + ((k + 0.5) / 14) * (stageBottom - stageTop);
+        const xOff = ((k * 173 + Math.round(frame.timeSec * 900)) % vp.width);
+        ctx.beginPath();
+        ctx.moveTo(xOff - 70, yPos - 18);
+        ctx.lineTo(xOff + 70, yPos + 18);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. 1-frame chromatic RGB horizontal glitch slice cut
+    if ((vo.rgbGlitchStrength ?? 0) > 0.01) {
+      const gStr = clamp01(vo.rgbGlitchStrength ?? 0);
+      ctx.save();
+      const slices = [0.24, 0.39, 0.54, 0.67, 0.76];
+      slices.forEach((yr, idx) => {
+        const sy = Math.round(vp.height * yr);
+        const sh = Math.round(14 + (idx % 3) * 10);
+        ctx.fillStyle = idx % 2 === 0
+          ? `rgba(239, 68, 68, ${0.32 * gStr})`
+          : `rgba(56, 189, 248, ${0.32 * gStr})`;
+        ctx.fillRect(idx % 2 === 0 ? 18 : 0, sy, vp.width - 18, sh);
+      });
+      ctx.restore();
+    }
+  }
+
+  // Optional Match-Cut real photo cross-dissolving smoothly into the 3D tactical board
+  if (frame.matchCutOverlay && frame.matchCutOverlay.opacity > 0.01) {
+    const mc = frame.matchCutOverlay;
+    const mcImg = resolveMatchCutImage(mc.imageDataUrl, options.matchCutImage);
+    if (mcImg) {
+      ctx.save();
+      ctx.globalAlpha = clamp01(mc.opacity);
+      const stageW = vp.width;
+      const stageH = stageBottom - stageTop;
+      const imgAspect = mcImg.naturalWidth / Math.max(1, mcImg.naturalHeight);
+      const boxAspect = stageW / Math.max(1, stageH);
+      let drawW = stageW;
+      let drawH = stageH;
+      let drawX = 0;
+      let drawY = stageTop;
+      if (imgAspect > boxAspect) {
+        drawH = stageH;
+        drawW = stageH * imgAspect;
+        drawX = (stageW - drawW) * 0.5;
+      } else {
+        drawW = stageW;
+        drawH = stageW / Math.max(0.01, imgAspect);
+        drawY = stageTop + (stageH - drawH) * 0.5;
+      }
+      ctx.drawImage(mcImg, drawX, drawY, drawW, drawH);
+      const scrim = ctx.createLinearGradient(0, stageTop, 0, stageBottom);
+      scrim.addColorStop(0, 'rgba(9, 11, 14, 0.55)');
+      scrim.addColorStop(0.5, 'rgba(9, 11, 14, 0.16)');
+      scrim.addColorStop(1, 'rgba(9, 11, 14, 0.65)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, stageTop, stageW, stageH);
+      if (mc.badgeText) {
+        const cleanMcBadge = isArMode ? ensureArabicCanvasLabel(mc.badgeText) : mc.badgeText;
+        if (cleanMcBadge) {
+          ctx.fillStyle = 'rgba(11, 15, 22, 0.88)';
+          ctx.strokeStyle = frame.brandPalette?.accentGold || '#F5C518';
+          ctx.lineWidth = 1.6;
+          const bx = Math.round(vp.width * 0.06);
+          const by = stageTop + 18;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, 260, 42, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = frame.brandPalette?.accentGold || '#F5C518';
+          ctx.font = '800 18px "Cairo", "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(cleanMcBadge, bx + 130, by + 22);
+        }
+      }
+      ctx.restore();
     }
   }
 
   ctx.restore(); // End stage clip
 
-  const bgHex = PITCH_SURFACE_PALETTE.studioBg;
-  const fadeRgba = 'rgba(5, 6, 8, 0)';
-  const topFade = ctx.createLinearGradient(0, stageTop, 0, stageTop + 54);
-  topFade.addColorStop(0, bgHex);
-  topFade.addColorStop(1, fadeRgba);
-  ctx.fillStyle = topFade;
-  ctx.fillRect(0, stageTop, vp.width, 54);
+  if (!isFullBleed) {
+    const bgHex = frame.brandPalette?.studioBg || PITCH_SURFACE_PALETTE.studioBg;
+    const fadeRgba = 'rgba(5, 6, 8, 0)';
+    const topFade = ctx.createLinearGradient(0, stageTop, 0, stageTop + 54);
+    topFade.addColorStop(0, bgHex);
+    topFade.addColorStop(1, fadeRgba);
+    ctx.fillStyle = topFade;
+    ctx.fillRect(0, stageTop, vp.width, 54);
 
-  const botFade = ctx.createLinearGradient(0, stageBottom - 54, 0, stageBottom);
-  botFade.addColorStop(0, fadeRgba);
-  botFade.addColorStop(1, bgHex);
-  ctx.fillStyle = botFade;
-  ctx.fillRect(0, stageBottom - 54, vp.width, 54);
+    const botFade = ctx.createLinearGradient(0, stageBottom - 54, 0, stageBottom);
+    botFade.addColorStop(0, fadeRgba);
+    botFade.addColorStop(1, bgHex);
+    ctx.fillStyle = botFade;
+    ctx.fillRect(0, stageBottom - 54, vp.width, 54);
+  }
 
   drawTopFloodlightVignettes(ctx, vp);
 
   // Subtle outer obsidian framing vignette for cinematic broadcast depth
-  if (frame.cinematicBroadcastPolish) {
+  if (frame.cinematicBroadcastPolish || isFullBleed) {
     const outerVig = ctx.createRadialGradient(
       vp.width * 0.5,
       vp.height * 0.48,
-      Math.min(vp.width, vp.height) * 0.34,
+      Math.min(vp.width, vp.height) * 0.36,
       vp.width * 0.5,
       vp.height * 0.48,
-      Math.max(vp.width, vp.height) * 0.68
+      Math.max(vp.width, vp.height) * 0.72
     );
     outerVig.addColorStop(0, 'rgba(5, 6, 8, 0)');
-    outerVig.addColorStop(1, 'rgba(3, 4, 7, 0.42)');
+    outerVig.addColorStop(1, isFullBleed ? 'rgba(3, 5, 8, 0.32)' : 'rgba(3, 4, 7, 0.42)');
     ctx.fillStyle = outerVig;
     ctx.fillRect(0, 0, vp.width, vp.height);
   }
 
-  drawTopMinimalCallout(ctx, frame, vp);
+  if (isFullBleed || frame.broadcastHud) {
+    drawBroadcastHudOverlay(ctx, frame, vp, options);
+  } else {
+    drawTopMinimalCallout(ctx, frame, vp);
+  }
 
-  if (frame.seriesBadgeText) {
+  if (frame.seriesBadgeText && !isFullBleed) {
     drawSeriesCornerBadge(ctx, frame.seriesBadgeText, vp);
+  }
+
+  if (isFullBleed || frame.dualCutoutOverlay) {
+    drawDualCutoutPngOverlay(ctx, frame, vp, options.playerImages);
   }
 
   if (frame.playerCardOverlay) {
@@ -3317,16 +4933,311 @@ export function renderMaydanFrame(
     );
   }
 
+  if (frame.viralOverlay) {
+    const vo = frame.viralOverlay;
+    const fit = Math.min(vp.width / 1080, vp.height / 1920);
+    const scale = Math.max(0.68, fit);
+    const isLtr = frame.textDirection === 'ltr';
+    const arFont = isLtr ? '"Montserrat", "Inter", sans-serif' : '"Cairo", "Tajawal", sans-serif';
+
+    // 5. Screen flash (red mistake / green interception-goal)
+    if ((vo.flashOpacity ?? 0) > 0.01) {
+      const fCol = vo.flashColor === 'green' ? '16, 185, 129' : '239, 68, 68';
+      ctx.save();
+      ctx.fillStyle = `rgba(${fCol}, ${clamp01(vo.flashOpacity ?? 0)})`;
+      ctx.fillRect(0, 0, vp.width, vp.height);
+      ctx.restore();
+    }
+
+    // 7. Persistent dual top badges strictly below top_reserved_px = 120
+    if (vo.persistentBadges) {
+      const badgeY = Math.round(134 * (vp.height / 1920));
+      const badgeH = Math.round(44 * scale);
+      const sidePad = Math.round(32 * (vp.width / 1080));
+      ctx.save();
+      ctx.font = `800 ${Math.round(21 * scale)}px ${arFont}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+
+      const drawBadgeBox = (rawBadge: string | undefined, align: 'left' | 'right', accentHex: string) => {
+        if (!rawBadge) return;
+        const text = isLtr ? rawBadge : ensureArabicCanvasLabel(rawBadge);
+        if (!text) return;
+        const tw = ctx.measureText(text).width;
+        const bw = Math.min(vp.width * 0.44, tw + Math.round(28 * scale));
+        const bx = align === 'left' ? sidePad : vp.width - sidePad - bw;
+        ctx.beginPath();
+        ctx.roundRect(bx, badgeY, bw, badgeH, Math.round(10 * scale));
+        ctx.fillStyle = 'rgba(10, 14, 20, 0.84)';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = accentHex;
+        ctx.stroke();
+        ctx.direction = isLtr ? 'ltr' : 'rtl';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(text, bx + bw / 2, badgeY + badgeH / 2 + 1, bw - 14 * scale);
+      };
+
+      drawBadgeBox(vo.persistentBadges.topLeft, 'left', 'rgba(245, 183, 0, 0.55)');
+      drawBadgeBox(vo.persistentBadges.topRight, 'right', 'rgba(248, 250, 252, 0.25)');
+      ctx.restore();
+    }
+
+    // 8. Rewind monospace timecode badge (strictly Arabic/numeric in AR mode)
+    if (vo.rewindTimecode) {
+      const cleanRewind = isLtr ? vo.rewindTimecode : ensureArabicCanvasLabel(vo.rewindTimecode);
+      if (cleanRewind) {
+        const rY = Math.round(202 * (vp.height / 1920));
+        const rW = Math.round(174 * scale);
+        const rH = Math.round(42 * scale);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(vp.width / 2 - rW / 2, rY, rW, rH, Math.round(8 * scale));
+        ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#60A5FA';
+        ctx.stroke();
+        ctx.direction = isLtr || !/[\u0600-\u06FF]/.test(cleanRewind) ? 'ltr' : 'rtl';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `900 ${Math.round(22 * scale)}px ${
+          /[\u0600-\u06FF]/.test(cleanRewind) ? '"Cairo", "Tajawal", sans-serif' : '"Montserrat", monospace'
+        }`;
+        ctx.fillStyle = '#93C5FD';
+        ctx.fillText(cleanRewind, vp.width / 2, rY + rH / 2 + 1);
+        ctx.restore();
+      }
+    }
+
+    // 9. Kinetic headline strictly inside safe band (>= 195px below top safe margin)
+    if (vo.kineticHeadline && vo.kineticHeadline.text.trim()) {
+      const hl = vo.kineticHeadline;
+      const animP = clamp01(hl.animProgress);
+      const hlY = Math.max(
+        Math.round(212 * (vp.height / 1920)),
+        Math.round(vp.height * (hl.yRatio ?? 0.16))
+      );
+      const fullText = isLtr ? hl.text.trim() : naturalizeArabicTacticalText(hl.text.trim());
+      const visibleText =
+        hl.animation === 'typewriter'
+          ? fullText.slice(0, Math.max(1, Math.ceil(fullText.length * animP)))
+          : fullText;
+      const slideOffset =
+        hl.animation === 'slide_up' ? Math.round((1 - easeOutExpo(animP)) * 42 * scale) : 0;
+      const popScale =
+        hl.animation === 'pop' ? lerp(0.84, 1.0, easeOutExpo(animP)) : 1.0;
+      const shakeAmp = (hl.microShake ?? 0) * 6 * scale;
+      const shakeX = shakeAmp > 0 ? Math.sin(frame.timeSec * 42) * shakeAmp : 0;
+
+      ctx.save();
+      ctx.globalAlpha = clamp01(animP * 2.2);
+      ctx.translate(vp.width / 2 + shakeX, hlY + slideOffset);
+      ctx.scale(popScale, popScale);
+      ctx.translate(-(vp.width / 2 + shakeX), -(hlY + slideOffset));
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const lines = visibleText.split('\n').map((l) => l.trim()).filter(Boolean);
+      let sz = Math.round((lines.length > 1 ? 42 : 48) * scale);
+      ctx.font = `900 ${sz}px ${arFont}`;
+      const maxW = Math.round(vp.width * 0.88);
+      while (Math.max(...lines.map((l) => ctx.measureText(l).width), 0) > maxW && sz > 24) {
+        sz -= 2;
+        ctx.font = `900 ${sz}px ${arFont}`;
+      }
+
+      const mainColor =
+        hl.tone === 'gold'
+          ? '#F5B700'
+          : hl.tone === 'red'
+            ? '#F87171'
+            : hl.tone === 'emerald'
+              ? '#34D399'
+              : '#FFFFFF';
+      const shadowCol =
+        hl.tone === 'white-red-shadow' ? 'rgba(220, 38, 38, 0.92)' : 'rgba(0, 0, 0, 0.88)';
+      ctx.shadowColor = shadowCol;
+      ctx.shadowBlur = hl.tone === 'white-red-shadow' ? 20 : 16;
+
+      // Crisp obsidian backing ribbon behind headline for readability on vibrant green pitch
+      const lineGap = Math.round(sz * 1.32);
+      const boxH = lines.length * lineGap + Math.round(24 * scale);
+      const boxW = Math.min(
+        vp.width * 0.92,
+        Math.max(...lines.map((l) => ctx.measureText(l).width), 120) + Math.round(54 * scale)
+      );
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.roundRect(vp.width / 2 - boxW / 2, hlY + slideOffset - boxH / 2, boxW, boxH, Math.round(14 * scale));
+      ctx.fillStyle = 'rgba(7, 10, 16, 0.78)';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle =
+        hl.tone === 'white-red-shadow' || hl.tone === 'red'
+          ? 'rgba(239, 68, 68, 0.58)'
+          : hl.tone === 'emerald'
+            ? 'rgba(16, 185, 129, 0.58)'
+            : 'rgba(245, 183, 0, 0.52)';
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+      ctx.lineWidth = Math.max(4, Math.round(5 * scale));
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = mainColor;
+
+      const startY = hlY + slideOffset - ((lines.length - 1) * lineGap) / 2;
+      lines.forEach((line, idx) => {
+        const ly = startY + idx * lineGap;
+        ctx.strokeText(line, vp.width / 2 + shakeX, ly);
+        ctx.fillText(line, vp.width / 2 + shakeX, ly);
+      });
+      ctx.restore();
+    }
+
+    // 9b. Optional compact sub-banner badge cleanly under the main kinetic headline
+    if (vo.subBanner && vo.subBanner.opacity > 0.01 && vo.subBanner.text.trim()) {
+      const sb = vo.subBanner;
+      const sbText = isLtr ? sb.text : ensureArabicCanvasLabel(sb.text);
+      if (sbText) {
+        const sbY = Math.round(vp.height * 0.215);
+        const sbH = Math.round(52 * scale);
+        ctx.save();
+        ctx.globalAlpha = clamp01(sb.opacity);
+        ctx.font = `800 ${Math.round(25 * scale)}px ${arFont}`;
+        ctx.direction = isLtr ? 'ltr' : 'rtl';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(sbText).width;
+        const sbW = Math.min(vp.width * 0.82, tw + Math.round(48 * scale));
+        const borderCol =
+          sb.tone === 'red'
+            ? '#FF3B30'
+            : sb.tone === 'gold'
+              ? '#FFD60A'
+              : '#34C759';
+        ctx.beginPath();
+        ctx.roundRect(vp.width / 2 - sbW / 2, sbY - sbH / 2, sbW, sbH, Math.round(12 * scale));
+        ctx.fillStyle = 'rgba(7, 11, 16, 0.88)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = borderCol;
+        ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(sbText, vp.width / 2, sbY + 1, sbW - 24 * scale);
+        ctx.restore();
+      }
+    }
+
+    // 9c. Optional sleek subtle golden loop frame (#FFD60A)
+    if ((vo.goldFrameOpacity ?? 0) > 0.01) {
+      const inset = Math.round(18 * scale);
+      ctx.save();
+      ctx.globalAlpha = clamp01(vo.goldFrameOpacity ?? 0);
+      ctx.strokeStyle = '#FFD60A';
+      ctx.lineWidth = Math.max(2.5, 4 * scale);
+      ctx.shadowColor = 'rgba(255, 214, 10, 0.72)';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.roundRect(inset, inset, vp.width - inset * 2, vp.height - inset * 2, Math.round(22 * scale));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 10. Scene 2 sequential Excuses Stack with animated red strikethrough bars
+    if (vo.excuseLines && vo.excuseLines.length > 0) {
+      const boxW = Math.round(vp.width * 0.76);
+      const rowH = Math.round(84 * scale);
+      const rowGap = Math.round(22 * scale);
+      const totalH = vo.excuseLines.length * rowH + (vo.excuseLines.length - 1) * rowGap;
+      const topY = Math.round(vp.height * 0.44 - totalH / 2);
+      const leftX = Math.round(vp.width / 2 - boxW / 2);
+
+      vo.excuseLines.forEach((line, idx) => {
+        if (line.appearProgress <= 0.01) return;
+        const ap = easeOutExpo(line.appearProgress);
+        const y = topY + idx * (rowH + rowGap) + Math.round((1 - ap) * 20 * scale);
+        ctx.save();
+        ctx.globalAlpha = clamp01(line.appearProgress * 1.6);
+        ctx.beginPath();
+        ctx.roundRect(leftX, y, boxW, rowH, Math.round(14 * scale));
+        ctx.fillStyle = 'rgba(10, 14, 22, 0.90)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = line.strikeProgress > 0.1 ? 'rgba(239, 68, 68, 0.82)' : 'rgba(248, 250, 252, 0.25)';
+        ctx.stroke();
+
+        ctx.direction = isLtr ? 'ltr' : 'rtl';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `900 ${Math.round(36 * scale)}px ${arFont}`;
+        ctx.fillStyle = line.strikeProgress > 0.4 ? 'rgba(226, 232, 240, 0.56)' : '#F8FAFC';
+        const lineText = isLtr ? line.text : naturalizeArabicTacticalText(line.text);
+        ctx.fillText(lineText, vp.width / 2, y + rowH / 2 + 1, boxW - 36 * scale);
+
+        if (line.strikeProgress > 0.02) {
+          const sp = clamp01(line.strikeProgress);
+          const padIn = Math.round(42 * scale);
+          const barW = (boxW - padIn * 2) * sp;
+          const barX = isLtr ? leftX + padIn : leftX + boxW - padIn - barW;
+          const barY = y + rowH / 2;
+          ctx.fillStyle = '#EF4444';
+          ctx.shadowColor = 'rgba(239, 68, 68, 0.9)';
+          ctx.shadowBlur = 10;
+          ctx.fillRect(barX, barY - Math.round(4 * scale), barW, Math.round(8 * scale));
+        }
+        ctx.restore();
+      });
+    }
+
+    // 11. Scene 6 CTA Stack positioned cleanly above bottom_reserved_px = 250 (safe clearance)
+    if (vo.ctaStack && vo.ctaStack.opacity > 0.01) {
+      const ctaW = Math.round(vp.width * 0.80);
+      const ctaH = Math.round(138 * scale);
+      const ctaX = Math.round(vp.width / 2 - ctaW / 2);
+      const ctaY = Math.round(vp.height * 0.72 - ctaH); // ~1244px top -> ends ~1382px (far above 1670px limit!)
+      ctx.save();
+      ctx.globalAlpha = clamp01(vo.ctaStack.opacity);
+      ctx.beginPath();
+      ctx.roundRect(ctaX, ctaY, ctaW, ctaH, Math.round(16 * scale));
+      ctx.fillStyle = 'rgba(8, 13, 20, 0.92)';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = 22;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#10B981';
+      ctx.stroke();
+
+      ctx.direction = isLtr ? 'ltr' : 'rtl';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${Math.round(36 * scale)}px ${arFont}`;
+      ctx.fillStyle = '#F5B700';
+      const mainCta = isLtr ? vo.ctaStack.mainText : naturalizeArabicTacticalText(vo.ctaStack.mainText);
+      const subCta = isLtr ? vo.ctaStack.subText : naturalizeArabicTacticalText(vo.ctaStack.subText);
+      ctx.fillText(mainCta, vp.width / 2, ctaY + ctaH * 0.36, ctaW - 32 * scale);
+
+      ctx.font = `800 ${Math.round(28 * scale)}px ${arFont}`;
+      ctx.fillStyle = '#34D399';
+      ctx.fillText(subCta, vp.width / 2, ctaY + ctaH * 0.74, ctaW - 32 * scale);
+      ctx.restore();
+    }
+  }
+
   if (showingSub) {
-    drawKineticSubtitle(ctx, frame, vp, safeZones.subtitleY);
+    drawKineticSubtitle(ctx, frame, vp, effectiveSubtitleY, isFullBleed);
   }
 
   drawBottomWatermark(
     ctx,
-    safeZones.watermarkY,
+    effectiveWatermarkY,
     vp,
-    frame.watermarkText ?? WATERMARK_HANDLE,
-    frame.watermarkOpacity ?? 1
+    frame.brandPalette?.watermarkHandle || frame.watermarkText || WATERMARK_HANDLE,
+    frame.brandPalette?.watermarkOpacity ?? frame.watermarkOpacity ?? 1
   );
 
   drawTopProgressBar(ctx, frame.progress01, vp);

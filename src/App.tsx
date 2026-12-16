@@ -4,3 +4,5 @@ import { MaydanFactoryShell } from './factory/components/MaydanFactoryShell';
 export default function App(): React.ReactElement {
   return <MaydanFactoryShell />;
 }
+
+

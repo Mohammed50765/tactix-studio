@@ -9,6 +9,8 @@ export interface Camera3D {
   panX: number;
   /** Normalized turf focus Y (0..1, 0.5 = pitch center) */
   panY: number;
+  /** Optional cinematic camera bank/roll tilt around screen center in degrees (-8..+8) */
+  rollDeg?: number;
   /** Optional transient micro screen-shake offsets in canvas pixels */
   shakeX?: number;
   shakeY?: number;
@@ -92,10 +94,77 @@ export function project3D(
   const perspectiveFactor = (CAMERA_DIST / depth) * camera.zoom * fitScale;
   const pxPerWorld = BASE_WORLD_TO_PX * perspectiveFactor;
 
+  let dx = rx * pxPerWorld;
+  let dy = cy * pxPerWorld;
+  if (camera.rollDeg && Math.abs(camera.rollDeg) > 1e-4) {
+    const rollRad = (camera.rollDeg * Math.PI) / 180;
+    const cosR = Math.cos(rollRad);
+    const sinR = Math.sin(rollRad);
+    const rdx = dx * cosR - dy * sinR;
+    const rdy = dx * sinR + dy * cosR;
+    dx = rdx;
+    dy = rdy;
+  }
+
   return {
-    sx: stageCx + rx * pxPerWorld + (camera.shakeX ?? 0) * fitScale,
-    sy: stageCy + cy * pxPerWorld + (camera.shakeY ?? 0) * fitScale,
+    sx: stageCx + dx + (camera.shakeX ?? 0) * fitScale,
+    sy: stageCy + dy + (camera.shakeY ?? 0) * fitScale,
     depth,
     scale: perspectiveFactor,
   };
 }
+
+/**
+ * Exact closed-form inverse projection from 2D canvas coordinates back onto
+ * the normalized 3D turf plane (x, y in 0..1) at height z (default 0).
+ */
+export function unprojectToTurf(
+  sx: number,
+  sy: number,
+  camera: Camera3D,
+  viewport?: ViewportDimensions,
+  z = 0
+): { x: number; y: number } {
+  const vw = viewport?.width ?? 1080;
+  const vh = viewport?.height ?? 1920;
+  const fitScale = Math.min(vw / 1080, vh / 1920);
+  const stageCx = vw * 0.5;
+  const stageCy = vh * (STAGE_CY / 1920);
+
+  let dx = sx - stageCx - (camera.shakeX ?? 0) * fitScale;
+  let dy = sy - stageCy - (camera.shakeY ?? 0) * fitScale;
+  if (camera.rollDeg && Math.abs(camera.rollDeg) > 1e-4) {
+    const rollRad = -(camera.rollDeg * Math.PI) / 180;
+    const cosR = Math.cos(rollRad);
+    const sinR = Math.sin(rollRad);
+    const rdx = dx * cosR - dy * sinR;
+    const rdy = dx * sinR + dy * cosR;
+    dx = rdx;
+    dy = rdy;
+  }
+
+  const clampedPitch = Math.max(22, Math.min(90, camera.pitchDeg));
+  const pitchRad = (clampedPitch * Math.PI) / 180;
+  const sinP = Math.sin(pitchRad);
+  const cosP = Math.cos(pitchRad);
+
+  const K = CAMERA_DIST * camera.zoom * fitScale * BASE_WORLD_TO_PX;
+  const denom = K * sinP + dy * cosP;
+  const safeDenom = Math.abs(denom) < 1e-4 ? (denom >= 0 ? 1e-4 : -1e-4) : denom;
+
+  const ry = (dy * (CAMERA_DIST - z * sinP) + z * K * cosP) / safeDenom;
+  const depth = Math.max(0.45, CAMERA_DIST - ry * cosP - z * sinP);
+  const rx = (dx * depth) / Math.max(1e-4, K);
+
+  const yawRad = (camera.yawDeg * Math.PI) / 180;
+  const cosY = Math.cos(yawRad);
+  const sinY = Math.sin(yawRad);
+
+  const wx = rx * cosY + ry * sinY;
+  const wy = -rx * sinY + ry * cosY;
+
+  const x = Math.max(0.04, Math.min(0.96, camera.panX + wx / WORLD_W));
+  const y = Math.max(0.04, Math.min(0.96, camera.panY + wy / WORLD_H));
+  return { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
+}
+

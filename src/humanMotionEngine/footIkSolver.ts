@@ -1,0 +1,769 @@
+import { Skeleton } from '@babylonjs/core/Bones/skeleton';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import {
+  computePelvisDropOffset,
+  createInitialFootLockState,
+  FootLockState,
+  solveTwoBoneLegIK,
+  updateFootContactLockState,
+} from './footIkMath';
+import { canonicalizeHumanoidBoneName } from './retargetingMath';
+import { FootIKDiagnostics } from './types';
+
+interface LegChainNodes {
+  hip: TransformNode;
+  knee: TransformNode;
+  ankle: TransformNode;
+  toe: TransformNode | null;
+}
+
+export type GroundHeightSampler = (x: number, z: number) => number;
+
+/**
+ * Runtime post-animation Two-Bone Foot IK & biomechanical posture solver.
+ * Executes strictly AFTER Babylon skeletal animation evaluation (`scene.onBeforeRenderObservable`),
+ * solving Left and Right Hip->Knee->Ankle chains independently with stance-foot locking and
+ * zero per-frame scratch allocations.
+ */
+export class RuntimeFootIKSolver {
+  private enabled = true;
+  private hipsNode: TransformNode | null = null;
+  private spineNode: TransformNode | null = null;
+  private neckNode: TransformNode | null = null;
+  private headNode: TransformNode | null = null;
+  private leftLeg: LegChainNodes | null = null;
+  private rightLeg: LegChainNodes | null = null;
+  private soleOffsetM = 0.088;
+  private groundSampler: GroundHeightSampler = () => 0;
+
+  private leftLock: FootLockState = createInitialFootLockState();
+  private rightLock: FootLockState = createInitialFootLockState();
+  private smoothedPelvisOffsetM = 0;
+
+  // Pre-IK baseline pose snapshot so spine/pelvis/head/leg corrections NEVER accumulate across frames or pause
+  private hasCapturedPreIkPose = false;
+  private preIkHipsPosY = 0;
+  private preIkSpineHadQuat = false;
+  private preIkNeckHadQuat = false;
+  private preIkHeadHadQuat = false;
+  private readonly preIkSpineQuat = new Quaternion();
+  private readonly preIkNeckQuat = new Quaternion();
+  private readonly preIkHeadQuat = new Quaternion();
+  private readonly preIkLeftHipQuat = new Quaternion();
+  private readonly preIkLeftKneeQuat = new Quaternion();
+  private readonly preIkRightHipQuat = new Quaternion();
+  private readonly preIkRightKneeQuat = new Quaternion();
+
+  // Pre-allocated scratch buffers (zero GC pressure on Android)
+  private readonly tmpVecA = new Vector3();
+  private readonly tmpVecB = new Vector3();
+  private readonly tmpQuatA = new Quaternion();
+  private readonly tmpQuatB = new Quaternion();
+  private readonly tmpScale = new Vector3();
+  private readonly tmpPos = new Vector3();
+  private readonly tmpParentRot = new Quaternion();
+  private readonly tmpMat = new Matrix();
+
+  private diagnostics: FootIKDiagnostics = {
+    enabled: true,
+    solverStatus: 'no-leg-chains',
+    leftFootContact: false,
+    rightFootContact: false,
+    leftFootLocked: false,
+    rightFootLocked: false,
+    leftFootHeightM: 0,
+    rightFootHeightM: 0,
+    pelvisOffsetM: 0,
+    groundHeightM: 0,
+    solverIterations: 0,
+    solverErrorCount: 0,
+    lastError: null,
+  };
+
+  private hasValidChains(): boolean {
+    return Boolean(this.leftLeg && this.rightLeg && this.hipsNode);
+  }
+
+  private ensureNodeQuaternion(node: TransformNode): Quaternion {
+    if (!node.rotationQuaternion) {
+      node.rotationQuaternion = Quaternion.FromEulerVector(node.rotation);
+    }
+    return node.rotationQuaternion;
+  }
+
+  /**
+   * Captures the clean post-animation (pre-IK) bone transforms once per animated frame
+   * so all IK/pelvis/spine modifications are computed relative to a stable baseline.
+   */
+  private capturePreIKPose(): void {
+    if (!this.leftLeg || !this.rightLeg || !this.hipsNode) return;
+    this.preIkHipsPosY = this.hipsNode.position.y;
+    if (this.spineNode) {
+      this.preIkSpineQuat.copyFrom(this.ensureNodeQuaternion(this.spineNode));
+      this.preIkSpineHadQuat = true;
+    } else {
+      this.preIkSpineHadQuat = false;
+    }
+    if (this.neckNode) {
+      this.preIkNeckQuat.copyFrom(this.ensureNodeQuaternion(this.neckNode));
+      this.preIkNeckHadQuat = true;
+    } else {
+      this.preIkNeckHadQuat = false;
+    }
+    if (this.headNode) {
+      this.preIkHeadQuat.copyFrom(this.ensureNodeQuaternion(this.headNode));
+      this.preIkHeadHadQuat = true;
+    } else {
+      this.preIkHeadHadQuat = false;
+    }
+    this.preIkLeftHipQuat.copyFrom(this.ensureNodeQuaternion(this.leftLeg.hip));
+    this.preIkLeftKneeQuat.copyFrom(this.ensureNodeQuaternion(this.leftLeg.knee));
+    this.preIkRightHipQuat.copyFrom(this.ensureNodeQuaternion(this.rightLeg.hip));
+    this.preIkRightKneeQuat.copyFrom(this.ensureNodeQuaternion(this.rightLeg.knee));
+    this.hasCapturedPreIkPose = true;
+  }
+
+  /**
+   * Applies the captured pre-IK baseline transforms back onto hips, spine, neck, head, and leg bones.
+   * When `clearSnapshot` is true (default), marks the solver ready to capture the next animated frame.
+   */
+  public restorePreIKPose(skeleton?: Skeleton | null, clearSnapshot = true): void {
+    if (!this.hasCapturedPreIkPose) return;
+
+    if (this.hipsNode && !this.hipsNode.isDisposed()) {
+      this.hipsNode.position.y = this.preIkHipsPosY;
+      this.hipsNode.computeWorldMatrix(true);
+    }
+    if (this.spineNode && !this.spineNode.isDisposed() && this.preIkSpineHadQuat) {
+      this.ensureNodeQuaternion(this.spineNode).copyFrom(this.preIkSpineQuat);
+      this.spineNode.computeWorldMatrix(true);
+    }
+    if (this.neckNode && !this.neckNode.isDisposed() && this.preIkNeckHadQuat) {
+      this.ensureNodeQuaternion(this.neckNode).copyFrom(this.preIkNeckQuat);
+      this.neckNode.computeWorldMatrix(true);
+    }
+    if (this.headNode && !this.headNode.isDisposed() && this.preIkHeadHadQuat) {
+      this.ensureNodeQuaternion(this.headNode).copyFrom(this.preIkHeadQuat);
+      this.headNode.computeWorldMatrix(true);
+    }
+    if (this.leftLeg && !this.leftLeg.hip.isDisposed() && !this.leftLeg.knee.isDisposed()) {
+      this.ensureNodeQuaternion(this.leftLeg.hip).copyFrom(this.preIkLeftHipQuat);
+      this.ensureNodeQuaternion(this.leftLeg.knee).copyFrom(this.preIkLeftKneeQuat);
+      this.leftLeg.hip.computeWorldMatrix(true);
+      this.leftLeg.knee.computeWorldMatrix(true);
+      this.leftLeg.ankle.computeWorldMatrix(true);
+    }
+    if (this.rightLeg && !this.rightLeg.hip.isDisposed() && !this.rightLeg.knee.isDisposed()) {
+      this.ensureNodeQuaternion(this.rightLeg.hip).copyFrom(this.preIkRightHipQuat);
+      this.ensureNodeQuaternion(this.rightLeg.knee).copyFrom(this.preIkRightKneeQuat);
+      this.rightLeg.hip.computeWorldMatrix(true);
+      this.rightLeg.knee.computeWorldMatrix(true);
+      this.rightLeg.ankle.computeWorldMatrix(true);
+    }
+
+    if (skeleton) {
+      skeleton.prepare();
+    }
+    if (clearSnapshot) {
+      this.hasCapturedPreIkPose = false;
+    }
+  }
+
+  public resetState(skeleton?: Skeleton | null): void {
+    this.restorePreIKPose(skeleton, true);
+    this.leftLock = createInitialFootLockState();
+    this.rightLock = createInitialFootLockState();
+    this.smoothedPelvisOffsetM = 0;
+  }
+
+  public setEnabled(enabled: boolean, skeleton?: Skeleton | null): void {
+    const changed = this.enabled !== enabled;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.restorePreIKPose(skeleton, true);
+      this.leftLock = createInitialFootLockState();
+      this.rightLock = createInitialFootLockState();
+      this.smoothedPelvisOffsetM = 0;
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: false,
+        solverStatus: 'disabled',
+        leftFootContact: false,
+        rightFootContact: false,
+        leftFootLocked: false,
+        rightFootLocked: false,
+        pelvisOffsetM: 0,
+      };
+    } else if (changed || this.diagnostics.solverStatus === 'disabled' || !this.diagnostics.enabled) {
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: true,
+        solverStatus: this.hasValidChains() ? 'active' : 'no-leg-chains',
+        lastError: null,
+      };
+    }
+  }
+
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  public setGroundHeightSampler(sampler: GroundHeightSampler): void {
+    this.groundSampler = sampler;
+  }
+
+  /**
+   * Resolves humanoid leg chains dynamically on any skeleton (Mixamo, Quaternius, VRM, Procedural).
+   */
+  public bindSkeleton(skeleton: Skeleton | null): void {
+    this.hasCapturedPreIkPose = false;
+    this.preIkSpineHadQuat = false;
+    this.preIkNeckHadQuat = false;
+    this.preIkHeadHadQuat = false;
+    this.hipsNode = null;
+    this.spineNode = null;
+    this.neckNode = null;
+    this.headNode = null;
+    this.leftLeg = null;
+    this.rightLeg = null;
+    this.leftLock = createInitialFootLockState();
+    this.rightLock = createInitialFootLockState();
+    this.smoothedPelvisOffsetM = 0;
+
+    if (!skeleton) {
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: this.enabled,
+        solverStatus: this.enabled ? 'no-leg-chains' : 'disabled',
+      };
+      return;
+    }
+
+    const byCanonical = new Map<string, TransformNode>();
+    for (const bone of skeleton.bones) {
+      const tn = bone._linkedTransformNode;
+      if (!tn) continue;
+      const canonical = canonicalizeHumanoidBoneName(tn.name) ?? canonicalizeHumanoidBoneName(bone.name);
+      if (canonical && !byCanonical.has(canonical)) {
+        byCanonical.set(canonical, tn);
+      }
+    }
+
+    this.hipsNode = byCanonical.get('Hips') ?? null;
+    this.spineNode = byCanonical.get('Spine1') ?? byCanonical.get('Spine') ?? null;
+    this.neckNode = byCanonical.get('Neck') ?? null;
+    this.headNode = byCanonical.get('Head') ?? null;
+
+    const lHip = byCanonical.get('LeftUpLeg');
+    const lKnee = byCanonical.get('LeftLeg');
+    const lAnkle = byCanonical.get('LeftFoot');
+    const lToe = byCanonical.get('LeftToeBase') ?? null;
+
+    const rHip = byCanonical.get('RightUpLeg');
+    const rKnee = byCanonical.get('RightLeg');
+    const rAnkle = byCanonical.get('RightFoot');
+    const rToe = byCanonical.get('RightToeBase') ?? null;
+
+    if (lHip && lKnee && lAnkle && rHip && rKnee && rAnkle) {
+      this.leftLeg = { hip: lHip, knee: lKnee, ankle: lAnkle, toe: lToe };
+      this.rightLeg = { hip: rHip, knee: rKnee, ankle: rAnkle, toe: rToe };
+
+      // Measure actual ankle height in rest pose to calibrate soleOffsetM accurately
+      lAnkle.computeWorldMatrix(true);
+      rAnkle.computeWorldMatrix(true);
+      const restAnkleY = Math.min(lAnkle.getAbsolutePosition().y, rAnkle.getAbsolutePosition().y);
+      if (Number.isFinite(restAnkleY) && restAnkleY > 0.03 && restAnkleY < 0.22) {
+        this.soleOffsetM = Number(restAnkleY.toFixed(3));
+      } else {
+        this.soleOffsetM = 0.088;
+      }
+
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: this.enabled,
+        solverStatus: this.enabled ? 'active' : 'disabled',
+        lastError: null,
+      };
+    } else {
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: this.enabled,
+        solverStatus: this.enabled ? 'no-leg-chains' : 'disabled',
+      };
+    }
+  }
+
+  /**
+   * Rotates a bone node in-place so the vector from `boneNode -> childNode` aligns
+   * onto `desiredChildWorldPos`, blended by `blendWeight`.
+   *
+   * Transforms both vectors into `boneNode`'s own local space via `worldMatrix.invertToRef`
+   * instead of `Matrix.decompose()`, ensuring exact 0.00° alignment even under glTF negative-scale
+   * root reflection matrices (`__root__` scaling `(1, 1, -1)`).
+   */
+  private aimBoneTowardWorldTarget(
+    boneNode: TransformNode,
+    childNode: TransformNode,
+    desiredChildWorldPos: { x: number; y: number; z: number },
+    blendWeight: number
+  ): void {
+    if (blendWeight <= 0.001) return;
+
+    boneNode.computeWorldMatrix(true);
+    childNode.computeWorldMatrix(true);
+
+    boneNode.getWorldMatrix().invertToRef(this.tmpMat);
+
+    const childWorld = childNode.getAbsolutePosition();
+    Vector3.TransformCoordinatesToRef(childWorld, this.tmpMat, this.tmpVecA);
+    this.tmpPos.set(desiredChildWorldPos.x, desiredChildWorldPos.y, desiredChildWorldPos.z);
+    Vector3.TransformCoordinatesToRef(this.tmpPos, this.tmpMat, this.tmpVecB);
+
+    const lenA = this.tmpVecA.length();
+    const lenB = this.tmpVecB.length();
+    if (lenA < 1e-4 || lenB < 1e-4) return;
+
+    this.tmpVecA.scaleInPlace(1 / lenA);
+    this.tmpVecB.scaleInPlace(1 / lenB);
+
+    const dotVal = Math.max(-1, Math.min(1, Vector3.Dot(this.tmpVecA, this.tmpVecB)));
+    if (dotVal > 0.99995) return; // Already aligned within ~0.5°
+
+    Quaternion.FromUnitVectorsToRef(this.tmpVecA, this.tmpVecB, this.tmpQuatA);
+    if (blendWeight < 0.999) {
+      Quaternion.SlerpToRef(Quaternion.Identity(), this.tmpQuatA, blendWeight, this.tmpQuatA);
+    }
+
+    const currentLocal = this.ensureNodeQuaternion(boneNode);
+    currentLocal.multiplyToRef(this.tmpQuatA, this.tmpQuatB);
+    this.tmpQuatB.normalize();
+    if (
+      Number.isFinite(this.tmpQuatB.x) &&
+      Number.isFinite(this.tmpQuatB.y) &&
+      Number.isFinite(this.tmpQuatB.z) &&
+      Number.isFinite(this.tmpQuatB.w)
+    ) {
+      currentLocal.copyFrom(this.tmpQuatB);
+      boneNode.computeWorldMatrix(true);
+    }
+  }
+
+  /**
+   * Solves both legs after skeletal animation evaluation, applies stance-foot locking,
+   * ground-plane contact alignment, pelvis height adaptation, and athletic upper-body lean.
+   *
+   * Strictly idempotent: if invoked multiple times against the same animation frame
+   * (e.g. while paused or on held keyframes), restores the captured pre-IK baseline first
+   * so pelvis, leg, and spine rotations never accumulate.
+   */
+  public solvePostAnimation(params: {
+    dtSec: number;
+    headingDeg: number;
+    speedMps: number;
+    accelMps2?: number;
+    turnRateDegPerSec: number;
+    isBraking: boolean;
+    skeleton: Skeleton | null;
+    actionContext?: {
+      activeAction: 'kick' | 'pass' | 'receive' | null;
+      strikeFoot?: 'left' | 'right';
+      actionNormalizedTime: number;
+      ballPos: { x: number; y: number; z: number } | null;
+      receiveCushionWeight: number;
+      isShielding?: boolean;
+      stepoverCue?: { foot: 'left' | 'right'; liftProgress: number } | null;
+      awareness?: {
+        headYawDeg: number;
+        headPitchDeg: number;
+        neckYawDeg: number;
+        neckPitchDeg: number;
+        torsoLeanOffsetRad: number;
+        torsoBankOffsetRad: number;
+        torsoTwistOffsetRad: number;
+        anticipationCrouchM: number;
+      };
+    };
+  }): FootIKDiagnostics {
+    if (!this.enabled) {
+      this.diagnostics = {
+        ...this.diagnostics,
+        enabled: false,
+        solverStatus: 'disabled',
+        leftFootContact: false,
+        rightFootContact: false,
+        leftFootLocked: false,
+        rightFootLocked: false,
+        pelvisOffsetM: 0,
+      };
+      return this.diagnostics;
+    }
+
+    if (!this.leftLeg || !this.rightLeg || !this.hipsNode) {
+      this.diagnostics = { ...this.diagnostics, enabled: true, solverStatus: 'no-leg-chains' };
+      return this.diagnostics;
+    }
+
+    try {
+      // Ensure we always solve relative to the clean pre-IK animation pose
+      if (this.hasCapturedPreIkPose) {
+        this.restorePreIKPose(null, false);
+      } else {
+        this.capturePreIKPose();
+      }
+
+      const safeDt = Math.max(0, Math.min(0.05, params.dtSec));
+      const headingRad = (params.headingDeg * Math.PI) / 180;
+      const forwardPole = {
+        x: Math.sin(headingRad),
+        y: 0.08,
+        z: Math.cos(headingRad),
+      };
+
+      // Refresh world matrices post-animation (baseline pose)
+      this.hipsNode.computeWorldMatrix(true);
+      this.leftLeg.hip.computeWorldMatrix(true);
+      this.leftLeg.knee.computeWorldMatrix(true);
+      this.leftLeg.ankle.computeWorldMatrix(true);
+      this.rightLeg.hip.computeWorldMatrix(true);
+      this.rightLeg.knee.computeWorldMatrix(true);
+      this.rightLeg.ankle.computeWorldMatrix(true);
+
+      const lHipPos = this.leftLeg.hip.getAbsolutePosition().clone();
+      const lKneePos = this.leftLeg.knee.getAbsolutePosition().clone();
+      const lAnklePos = this.leftLeg.ankle.getAbsolutePosition().clone();
+
+      const rHipPos = this.rightLeg.hip.getAbsolutePosition().clone();
+      const rKneePos = this.rightLeg.knee.getAbsolutePosition().clone();
+      const rAnklePos = this.rightLeg.ankle.getAbsolutePosition().clone();
+
+      const leftMaxReach =
+        Vector3.Distance(lHipPos, lKneePos) + Vector3.Distance(lKneePos, lAnklePos);
+      const rightMaxReach =
+        Vector3.Distance(rHipPos, rKneePos) + Vector3.Distance(rKneePos, rAnklePos);
+
+      const leftGroundY = this.groundSampler(lAnklePos.x, lAnklePos.z);
+      const rightGroundY = this.groundSampler(rAnklePos.x, rAnklePos.z);
+
+      const leftStep = updateFootContactLockState({
+        prev: this.leftLock,
+        currentAnklePos: lAnklePos,
+        hipPos: lHipPos,
+        groundY: leftGroundY,
+        soleOffsetM: this.soleOffsetM,
+        maxLegReachM: leftMaxReach,
+        dtSec: safeDt,
+        actorSpeedMps: params.speedMps,
+      });
+      this.leftLock = leftStep.next;
+
+      const rightStep = updateFootContactLockState({
+        prev: this.rightLock,
+        currentAnklePos: rAnklePos,
+        hipPos: rHipPos,
+        groundY: rightGroundY,
+        soleOffsetM: this.soleOffsetM,
+        maxLegReachM: rightMaxReach,
+        dtSec: safeDt,
+        actorSpeedMps: params.speedMps,
+      });
+      this.rightLock = rightStep.next;
+
+      const actionCtx = params.actionContext;
+      const strikeFoot: 'left' | 'right' = actionCtx?.strikeFoot ?? 'right';
+      const isLeftStrike = strikeFoot === 'left';
+      const isStrikeSwing =
+        (actionCtx?.activeAction === 'kick' || actionCtx?.activeAction === 'pass') &&
+        actionCtx.actionNormalizedTime >= 0.1 &&
+        actionCtx.actionNormalizedTime <= 0.86;
+      const isStrikePlantWindow =
+        (actionCtx?.activeAction === 'kick' || actionCtx?.activeAction === 'pass') &&
+        actionCtx.actionNormalizedTime >= 0.1 &&
+        actionCtx.actionNormalizedTime <= 0.78;
+      const receiveWeight = Math.max(
+        0,
+        Math.min(1, actionCtx?.receiveCushionWeight ?? 0)
+      );
+
+      // Conservative pelvis drop relative to pre-IK baseline hips height (never cumulative)
+      const awarenessCrouchM = Math.max(
+        0,
+        Math.min(0.065, actionCtx?.awareness?.anticipationCrouchM ?? 0)
+      );
+      const desiredPelvisDropM =
+        computePelvisDropOffset(
+          isStrikeSwing && isLeftStrike ? lAnklePos.y : leftStep.blendedTargetAnkle.y,
+          lAnklePos.y,
+          isStrikeSwing && !isLeftStrike ? rAnklePos.y : rightStep.blendedTargetAnkle.y,
+          rAnklePos.y,
+          0.14
+        ) - awarenessCrouchM;
+      if (safeDt > 1e-6) {
+        this.smoothedPelvisOffsetM +=
+          (desiredPelvisDropM - this.smoothedPelvisOffsetM) * Math.min(1, safeDt * 12);
+      }
+
+      if (Math.abs(this.smoothedPelvisOffsetM) > 0.001 && this.hipsNode.parent) {
+        this.hipsNode.parent.computeWorldMatrix(true);
+        this.hipsNode.parent.getWorldMatrix().decompose(this.tmpScale, this.tmpParentRot, this.tmpPos);
+        const parentScaleY = Math.abs(this.tmpScale.y) > 0.0001 ? Math.abs(this.tmpScale.y) : 1;
+        this.hipsNode.position.y = this.preIkHipsPosY + this.smoothedPelvisOffsetM / parentScaleY;
+        this.hipsNode.computeWorldMatrix(true);
+      }
+
+      // Helper to cushion an ankle cleanly onto the incoming ball plane during procedural first-touch
+      const computeReceiveCushionTarget = (
+        hipPos: Vector3,
+        anklePos: Vector3,
+        groundY: number,
+        maxReach: number
+      ): { x: number; y: number; z: number } | null => {
+        if (!actionCtx?.ballPos) return null;
+        const bp = actionCtx.ballPos;
+        const hipToBallX = bp.x - hipPos.x;
+        const hipToBallZ = bp.z - hipPos.z;
+        const horizDist = Math.hypot(hipToBallX, hipToBallZ);
+        if (horizDist <= 0.08 || horizDist >= 1.55) return null;
+        const contactScale = Math.max(0, (horizDist - 0.12) / horizDist);
+        const rawTargetX = hipPos.x + hipToBallX * contactScale;
+        const rawTargetZ = hipPos.z + hipToBallZ * contactScale;
+        const rawTargetY = Math.max(
+          groundY + this.soleOffsetM + 0.045,
+          Math.min(groundY + 0.42, bp.y + 0.035)
+        );
+        const dx = rawTargetX - hipPos.x;
+        const dy = rawTargetY - hipPos.y;
+        const dz = rawTargetZ - hipPos.z;
+        const dist3d = Math.hypot(dx, dy, dz);
+        const maxCushionReach = maxReach * 0.92;
+        const reachRatio = dist3d > maxCushionReach && dist3d > 1e-4 ? maxCushionReach / dist3d : 1;
+        const clampedTarget = {
+          x: hipPos.x + dx * reachRatio,
+          y: Math.max(groundY + this.soleOffsetM + 0.03, hipPos.y + dy * reachRatio),
+          z: hipPos.z + dz * reachRatio,
+        };
+        const w = receiveWeight * 0.78;
+        return {
+          x: anklePos.x + (clampedTarget.x - anklePos.x) * w,
+          y: anklePos.y + (clampedTarget.y - anklePos.y) * w,
+          z: anklePos.z + (clampedTarget.z - anklePos.z) * w,
+        };
+      };
+
+      // Stepover dribble foot hover helper: raises the faking boot smoothly around the ball
+      const computeStepoverTarget = (
+        foot: 'left' | 'right',
+        hipPos: Vector3,
+        anklePos: Vector3,
+        groundY: number
+      ): { x: number; y: number; z: number } | null => {
+        const cue = actionCtx?.stepoverCue;
+        if (!cue || cue.foot !== foot || cue.liftProgress <= 0.02 || cue.liftProgress >= 0.98) {
+          return null;
+        }
+        const arc = Math.sin(cue.liftProgress * Math.PI);
+        const sideSign = foot === 'left' ? -1 : 1;
+        const rightX = Math.cos(headingRad);
+        const rightZ = -Math.sin(headingRad);
+        const fwdX = Math.sin(headingRad);
+        const fwdZ = Math.cos(headingRad);
+        const swingLat = Math.cos(cue.liftProgress * Math.PI) * 0.14 * sideSign;
+        return {
+          x: anklePos.x + fwdX * 0.12 * arc + rightX * swingLat,
+          y: Math.max(anklePos.y, groundY + this.soleOffsetM + arc * 0.17),
+          z: anklePos.z + fwdZ * 0.12 * arc + rightZ * swingLat,
+        };
+      };
+
+      // Solve Left Leg Two-Bone IK (Hip -> Knee -> Ankle)
+      // - During right-foot strike: anchor left supporting plant foot firmly
+      // - During left-foot strike: leave left striking leg 100% free so CMU mirrored whip is uncompromised
+      let leftBlend = isStrikeSwing && isLeftStrike ? 0 : leftStep.groundBlend;
+      let leftTargetAnkle = { ...leftStep.blendedTargetAnkle };
+      const leftStepover = computeStepoverTarget('left', lHipPos, lAnklePos, leftGroundY);
+      if (isStrikeSwing && isLeftStrike) {
+        this.leftLock = { ...this.leftLock, locked: false, lockWeight: 0 };
+      } else if (leftStepover) {
+        leftTargetAnkle = leftStepover;
+        leftBlend = 0.82;
+      } else if (
+        ((isStrikePlantWindow && !isLeftStrike) || (receiveWeight > 0.05 && !isLeftStrike)) &&
+        leftStep.ankleHeightAboveGroundM < 0.16
+      ) {
+        leftBlend = Math.max(leftBlend, isStrikePlantWindow ? 0.92 : 0.86 * receiveWeight);
+        leftTargetAnkle.y = leftGroundY + this.soleOffsetM;
+      } else if (receiveWeight > 0.03 && isLeftStrike) {
+        const cushioned = computeReceiveCushionTarget(lHipPos, lAnklePos, leftGroundY, leftMaxReach);
+        if (cushioned) {
+          leftTargetAnkle = cushioned;
+          leftBlend = Math.max(leftBlend, receiveWeight * 0.78);
+        }
+      }
+
+      if (leftBlend > 0.01) {
+        this.leftLeg.hip.computeWorldMatrix(true);
+        this.leftLeg.knee.computeWorldMatrix(true);
+        this.leftLeg.ankle.computeWorldMatrix(true);
+        const solvedL = solveTwoBoneLegIK(
+          this.leftLeg.hip.getAbsolutePosition(),
+          this.leftLeg.knee.getAbsolutePosition(),
+          this.leftLeg.ankle.getAbsolutePosition(),
+          leftTargetAnkle,
+          forwardPole
+        );
+        this.aimBoneTowardWorldTarget(this.leftLeg.hip, this.leftLeg.knee, solvedL.solvedKneePos, leftBlend);
+        this.aimBoneTowardWorldTarget(this.leftLeg.knee, this.leftLeg.ankle, solvedL.solvedAnklePos, leftBlend);
+      }
+
+      // Solve Right Leg Two-Bone IK (Hip -> Knee -> Ankle)
+      // - During right-foot strike: leave right striking leg 100% free
+      // - During left-foot strike: anchor right supporting plant foot firmly
+      let rightBlend = isStrikeSwing && !isLeftStrike ? 0 : rightStep.groundBlend;
+      let rightTargetAnkle = { ...rightStep.blendedTargetAnkle };
+      const rightStepover = computeStepoverTarget('right', rHipPos, rAnklePos, rightGroundY);
+
+      if (isStrikeSwing && !isLeftStrike) {
+        this.rightLock = { ...this.rightLock, locked: false, lockWeight: 0 };
+      } else if (rightStepover) {
+        rightTargetAnkle = rightStepover;
+        rightBlend = 0.82;
+      } else if (
+        ((isStrikePlantWindow && isLeftStrike) || (receiveWeight > 0.05 && isLeftStrike)) &&
+        rightStep.ankleHeightAboveGroundM < 0.16
+      ) {
+        rightBlend = Math.max(rightBlend, isStrikePlantWindow ? 0.92 : 0.86 * receiveWeight);
+        rightTargetAnkle.y = rightGroundY + this.soleOffsetM;
+      } else if (receiveWeight > 0.03 && !isLeftStrike) {
+        const cushioned = computeReceiveCushionTarget(rHipPos, rAnklePos, rightGroundY, rightMaxReach);
+        if (cushioned) {
+          rightTargetAnkle = cushioned;
+          rightBlend = Math.max(rightBlend, receiveWeight * 0.78);
+        }
+      }
+
+      if (rightBlend > 0.01) {
+        this.rightLeg.hip.computeWorldMatrix(true);
+        this.rightLeg.knee.computeWorldMatrix(true);
+        this.rightLeg.ankle.computeWorldMatrix(true);
+        const solvedR = solveTwoBoneLegIK(
+          this.rightLeg.hip.getAbsolutePosition(),
+          this.rightLeg.knee.getAbsolutePosition(),
+          this.rightLeg.ankle.getAbsolutePosition(),
+          rightTargetAnkle,
+          forwardPole
+        );
+        this.aimBoneTowardWorldTarget(this.rightLeg.hip, this.rightLeg.knee, solvedR.solvedKneePos, rightBlend);
+        this.aimBoneTowardWorldTarget(this.rightLeg.knee, this.rightLeg.ankle, solvedR.solvedAnklePos, rightBlend);
+      }
+
+      // Biomechanical upper-body balance + event-driven athletic posture
+      // Applied strictly relative to pre-IK spine/neck/head poses so repeated/paused frames remain 100% idempotent.
+      const awareness = actionCtx?.awareness;
+      if (this.spineNode && this.preIkSpineHadQuat) {
+        const speedFrac = Math.max(0, Math.min(1, params.speedMps / 8.4));
+        const turnRadPerSec = (-params.turnRateDegPerSec * Math.PI) / 180;
+        const bankGain = 0.035 + 0.045 * speedFrac;
+        const baseBank = Math.max(-0.22, Math.min(0.22, turnRadPerSec * bankGain));
+        const bankRad = Math.max(
+          -0.28,
+          Math.min(0.28, baseBank + (awareness?.torsoBankOffsetRad ?? 0))
+        );
+
+        const accelPitch =
+          params.accelMps2 !== undefined
+            ? Math.max(-0.06, Math.min(0.08, params.accelMps2 * 0.0085))
+            : 0;
+        const receivePitch = receiveWeight * 0.075;
+        const shieldPitch = actionCtx?.isShielding ? 0.095 : 0;
+        const shieldYaw = (actionCtx?.isShielding ? 0.14 : 0) + (awareness?.torsoTwistOffsetRad ?? 0);
+        const basePitch = params.isBraking ? -0.11 : speedFrac * 0.095;
+        const pitchRad = Math.max(
+          -0.16,
+          Math.min(0.24, basePitch + accelPitch + receivePitch + shieldPitch + (awareness?.torsoLeanOffsetRad ?? 0))
+        );
+
+        if (Math.abs(bankRad) > 0.004 || Math.abs(pitchRad) > 0.004 || Math.abs(shieldYaw) > 0.004) {
+          Quaternion.RotationYawPitchRollToRef(shieldYaw, pitchRad, bankRad, this.tmpQuatA);
+          const targetQuat = this.ensureNodeQuaternion(this.spineNode);
+          this.preIkSpineQuat.multiplyToRef(this.tmpQuatA, targetQuat);
+          targetQuat.normalize();
+          this.spineNode.computeWorldMatrix(true);
+        }
+      }
+
+      // Natural Neck & Head scanning (ball tracking, shoulder checks, incoming pass anticipation)
+      if (this.neckNode && this.preIkNeckHadQuat) {
+        const neckYaw = Math.max(-0.28, Math.min(0.28, ((awareness?.neckYawDeg ?? 0) * Math.PI) / 180));
+        const neckPitch = Math.max(-0.18, Math.min(0.22, ((awareness?.neckPitchDeg ?? 0) * Math.PI) / 180));
+        if (Math.abs(neckYaw) > 0.005 || Math.abs(neckPitch) > 0.005) {
+          Quaternion.RotationYawPitchRollToRef(neckYaw, neckPitch, 0, this.tmpQuatA);
+          const neckQ = this.ensureNodeQuaternion(this.neckNode);
+          this.preIkNeckQuat.multiplyToRef(this.tmpQuatA, neckQ);
+          neckQ.normalize();
+          this.neckNode.computeWorldMatrix(true);
+        }
+      }
+
+      if (this.headNode && this.preIkHeadHadQuat) {
+        const awareHeadYaw = ((awareness?.headYawDeg ?? 0) * Math.PI) / 180;
+        const awareHeadPitch = ((awareness?.headPitchDeg ?? 0) * Math.PI) / 180;
+        const fallbackTurnYaw = awareness
+          ? 0
+          : (params.turnRateDegPerSec / 180) * 0.12 + (actionCtx?.isShielding ? -0.1 : 0);
+        const scanYaw = Math.max(-0.42, Math.min(0.42, awareHeadYaw + fallbackTurnYaw));
+        const scanPitch = Math.max(-0.24, Math.min(0.28, awareHeadPitch + receiveWeight * 0.08));
+        if (Math.abs(scanYaw) > 0.005 || Math.abs(scanPitch) > 0.005) {
+          Quaternion.RotationYawPitchRollToRef(scanYaw, scanPitch, 0, this.tmpQuatA);
+          const headQ = this.ensureNodeQuaternion(this.headNode);
+          this.preIkHeadQuat.multiplyToRef(this.tmpQuatA, headQ);
+          headQ.normalize();
+          this.headNode.computeWorldMatrix(true);
+        }
+      }
+
+      if (params.skeleton) {
+        params.skeleton.prepare();
+      }
+
+      // Measure actual post-IK world foot clearance above ground + sole offset for truthful diagnostics
+      this.leftLeg.ankle.computeWorldMatrix(true);
+      this.rightLeg.ankle.computeWorldMatrix(true);
+      const postLeftHeightM = Number(
+        Math.max(0, this.leftLeg.ankle.getAbsolutePosition().y - (leftGroundY + this.soleOffsetM)).toFixed(3)
+      );
+      const postRightHeightM = Number(
+        Math.max(0, this.rightLeg.ankle.getAbsolutePosition().y - (rightGroundY + this.soleOffsetM)).toFixed(3)
+      );
+
+      this.diagnostics = {
+        enabled: true,
+        solverStatus: 'active',
+        leftFootContact: this.leftLock.inContact,
+        rightFootContact: this.rightLock.inContact,
+        leftFootLocked: this.leftLock.locked,
+        rightFootLocked: this.rightLock.locked,
+        leftFootHeightM: postLeftHeightM,
+        rightFootHeightM: postRightHeightM,
+        pelvisOffsetM: Number(this.smoothedPelvisOffsetM.toFixed(3)),
+        groundHeightM: Number(((leftGroundY + rightGroundY) * 0.5).toFixed(3)),
+        solverIterations: this.diagnostics.solverIterations + 1,
+        solverErrorCount: this.diagnostics.solverErrorCount,
+        lastError: null,
+      };
+      return this.diagnostics;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.diagnostics = {
+        ...this.diagnostics,
+        solverStatus: 'error',
+        solverErrorCount: this.diagnostics.solverErrorCount + 1,
+        lastError: msg,
+      };
+      return this.diagnostics;
+    }
+  }
+
+  public getDiagnostics(): FootIKDiagnostics {
+    return this.diagnostics;
+  }
+}

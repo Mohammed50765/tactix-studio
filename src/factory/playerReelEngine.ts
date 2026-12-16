@@ -3,6 +3,8 @@ import { checkIdeaDuplication } from './antiRepetition';
 import { WorldClassPlayerDNA } from './playersDb';
 import { buildHookLaboratory, evaluateIdeaScore } from './scoringAndGates';
 import {
+  ActorTrackSpec,
+  BallTrajectorySpec,
   CognitiveFormat,
   EnglishProductionPack,
   FactorySettings,
@@ -14,6 +16,355 @@ import {
   ProductionPackage18,
   SceneKeyframePlan,
 } from './types';
+import {
+  ensureArabicCanvasLabel,
+  naturalizeArabicTacticalText,
+  resolve6v6PositionNumber,
+  resolveStandardPositionNumber,
+} from './tacticalTextRules';
+
+function clamp01(v: number): number {
+  return Math.max(0.06, Math.min(0.94, Number(v.toFixed(3))));
+}
+
+function shortStarSurnameAr(nameAr: string): string {
+  const parts = nameAr.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return nameAr;
+  const last = parts[parts.length - 1]!;
+  // Keep compound surnames readable ("دي بروين", "فان دايك", "دي يونغ", "تير شتيغن", "لاوتارو")
+  const prev = parts[parts.length - 2]!;
+  if (['دي', 'فان', 'بن', 'آل', 'أبو', 'عبد'].includes(prev)) {
+    return `${prev} ${last}`;
+  }
+  return last;
+}
+
+type StarBeatPhase = 'intro' | 'mistake' | 'setup' | 'weapon' | 'save';
+
+interface StarBeatChoreography {
+  actorTracks: ActorTrackSpec[];
+  spotlightIds: string[];
+  ballTrajectory: BallTrajectorySpec | null;
+  cameraZoom: number;
+  cameraFocus: { x: number; y: number };
+  showCoverShadow?: boolean;
+  showHalfSpace?: boolean;
+}
+
+/**
+ * Generates strict position-locked 3D choreography directly from a star's real trackProfile.
+ * Guarantees Messi ALWAYS plays RW (#10) on the right wing/half-space and NEVER inherits RB,
+ * Hakimi plays RB (#2) overlapping the right touchline, Courtois plays GK (#1) in goal, etc.
+ */
+function mapRoleTo6v6TokenId(role: string): string {
+  const r = role.trim().toUpperCase();
+  if (r === 'GK') return 'GK';
+  if (r === 'RB' || r === 'RCB') return 'RCB';
+  if (r === 'LB' || r === 'LCB' || r === 'CB') return 'LCB';
+  if (r === 'CDM' || r === 'CM' || r === 'CAM') return 'CM';
+  if (r === 'LW' || r === 'RW') return 'LW';
+  if (r === 'ST' || r === 'CF') return 'ST';
+  return 'CM';
+}
+
+function buildPositionLockedStarChoreography(
+  player: WorldClassPlayerDNA,
+  phase: StarBeatPhase,
+  accentColor: 'gold' | 'emerald' = 'gold',
+  pitchFormat: PitchFormat = '7v7'
+): StarBeatChoreography {
+  const tp = player.trackProfile;
+  const is6v6 = pitchFormat === '6v6';
+  const starTokenId = is6v6 ? mapRoleTo6v6TokenId(player.positionCode) : player.positionCode;
+  const starAbove = shortStarSurnameAr(player.nameAr);
+  const starJersey = is6v6
+    ? resolve6v6PositionNumber({
+        label: String(player.jerseyNumber),
+        role: player.positionCode,
+        id: starTokenId,
+        x: tp.home.x,
+        y: tp.home.y,
+        team: 'gold',
+      })
+    : resolveStandardPositionNumber({
+        label: String(player.jerseyNumber),
+        role: player.positionCode,
+        id: player.positionCode,
+        x: tp.home.x,
+        y: tp.home.y,
+        team: 'gold',
+      });
+  const rawMateId = is6v6 ? mapRoleTo6v6TokenId(tp.teammateRoleId) : tp.teammateRoleId;
+  const mateTokenId =
+    rawMateId === starTokenId
+      ? is6v6 && starTokenId === 'CM'
+        ? 'RCB'
+        : 'CM'
+      : rawMateId;
+  const mateJersey = is6v6
+    ? resolve6v6PositionNumber({
+        id: mateTokenId,
+        role: mateTokenId,
+        x: tp.teammateFrom.x,
+        y: tp.teammateFrom.y,
+        team: 'gold',
+      })
+    : resolveStandardPositionNumber({
+        id: mateTokenId,
+        role: mateTokenId,
+        x: tp.teammateFrom.x,
+        y: tp.teammateFrom.y,
+        team: 'gold',
+      });
+  const oppJersey = is6v6
+    ? resolve6v6PositionNumber({
+        id: 'OPP-1',
+        x: tp.markerFrom.x,
+        y: tp.markerFrom.y,
+        team: 'opponent',
+      })
+    : resolveStandardPositionNumber({
+        id: 'OPP-1',
+        x: tp.markerFrom.x,
+        y: tp.markerFrom.y,
+        team: 'opponent',
+      });
+
+  const midAction = {
+    x: clamp01((tp.home.x + (tp.actionControl?.x ?? tp.actionEnd.x)) * 0.5),
+    y: clamp01((tp.home.y + (tp.actionControl?.y ?? tp.actionEnd.y)) * 0.5),
+  };
+
+  if (phase === 'intro') {
+    const preScanTo = {
+      x: clamp01(tp.home.x + (midAction.x - tp.home.x) * 0.45),
+      y: clamp01(tp.home.y + (midAction.y - tp.home.y) * 0.45),
+    };
+    return {
+      actorTracks: [
+        {
+          tokenId: starTokenId,
+          team: 'gold',
+          label: starJersey,
+          aboveLabel: starAbove,
+          from: tp.home,
+          to: preScanTo,
+          arrowColor: 'gold',
+          spotlight: true,
+        },
+        {
+          tokenId: mateTokenId,
+          team: 'gold',
+          label: mateJersey,
+          from: tp.teammateFrom,
+          to: tp.teammateFrom,
+        },
+        {
+          tokenId: 'OPP-1',
+          team: 'opponent',
+          label: oppJersey,
+          from: tp.markerFrom,
+          to: tp.markerFrom,
+        },
+      ],
+      spotlightIds: [starTokenId],
+      ballTrajectory: {
+        from: tp.teammateFrom,
+        to: tp.ballFrom,
+        color: 'gold',
+        loftZ: 0.008,
+      },
+      cameraZoom: 1.08,
+      cameraFocus: { x: tp.home.x, y: tp.home.y },
+    };
+  }
+
+  if (phase === 'mistake') {
+    // Amateur trap: moves linearly straight toward the marker instead of creating separation
+    const trappedTo = {
+      x: clamp01(tp.home.x + (tp.markerFrom.x - tp.home.x) * 0.55),
+      y: clamp01(tp.home.y + (tp.markerFrom.y - tp.home.y) * 0.55),
+    };
+    return {
+      actorTracks: [
+        {
+          tokenId: starTokenId,
+          team: 'gold',
+          label: starJersey,
+          aboveLabel: starAbove,
+          from: tp.home,
+          to: trappedTo,
+          arrowColor: 'red',
+          dashed: true,
+          spotlight: true,
+          danger: true,
+        },
+        {
+          tokenId: 'OPP-1',
+          team: 'opponent',
+          label: oppJersey,
+          from: tp.markerFrom,
+          to: {
+            x: clamp01((tp.markerFrom.x + trappedTo.x) * 0.5 + 0.02),
+            y: clamp01((tp.markerFrom.y + trappedTo.y) * 0.5),
+          },
+          arrowColor: 'red',
+          danger: true,
+        },
+        {
+          tokenId: mateTokenId,
+          team: 'gold',
+          label: mateJersey,
+          from: tp.teammateFrom,
+          to: tp.teammateFrom,
+        },
+      ],
+      spotlightIds: [starTokenId, 'OPP-1'],
+      ballTrajectory: {
+        from: tp.teammateFrom,
+        to: trappedTo,
+        color: 'white',
+        loftZ: 0.006,
+      },
+      cameraZoom: 1.14,
+      cameraFocus: { x: (tp.home.x + tp.markerFrom.x) * 0.5, y: (tp.home.y + tp.markerFrom.y) * 0.5 },
+      showCoverShadow: true,
+    };
+  }
+
+  if (phase === 'setup') {
+    return {
+      actorTracks: [
+        {
+          tokenId: starTokenId,
+          team: 'gold',
+          label: starJersey,
+          aboveLabel: starAbove,
+          from: tp.home,
+          to: midAction,
+          control: tp.actionControl,
+          arrowColor: accentColor,
+          spotlight: true,
+        },
+        {
+          tokenId: mateTokenId,
+          team: 'gold',
+          label: mateJersey,
+          from: tp.teammateFrom,
+          to: tp.teammateTo,
+          arrowColor: 'white',
+          dashed: true,
+          spotlight: true,
+        },
+        {
+          tokenId: 'OPP-1',
+          team: 'opponent',
+          label: oppJersey,
+          from: tp.markerFrom,
+          to: {
+            x: clamp01((tp.markerFrom.x + tp.markerTo.x) * 0.5),
+            y: clamp01((tp.markerFrom.y + tp.markerTo.y) * 0.5),
+          },
+        },
+      ],
+      spotlightIds: [starTokenId, mateTokenId],
+      ballTrajectory: {
+        from: tp.teammateFrom,
+        to: midAction,
+        color: accentColor,
+        loftZ: 0.01,
+      },
+      cameraZoom: 1.15,
+      cameraFocus: { x: midAction.x, y: midAction.y },
+      showHalfSpace: true,
+    };
+  }
+
+  if (phase === 'weapon') {
+    return {
+      actorTracks: [
+        {
+          tokenId: starTokenId,
+          team: 'gold',
+          label: starJersey,
+          aboveLabel: starAbove,
+          from: midAction,
+          to: tp.actionEnd,
+          control: tp.actionControl,
+          arrowColor: accentColor === 'gold' ? 'emerald' : 'gold',
+          spotlight: true,
+        },
+        {
+          tokenId: mateTokenId,
+          team: 'gold',
+          label: mateJersey,
+          from: tp.teammateFrom,
+          to: tp.teammateTo,
+          arrowColor: 'gold',
+          dashed: true,
+        },
+        {
+          tokenId: 'OPP-1',
+          team: 'opponent',
+          label: oppJersey,
+          from: tp.markerFrom,
+          to: tp.markerTo,
+        },
+      ],
+      spotlightIds: [starTokenId],
+      ballTrajectory: {
+        from: tp.ballFrom,
+        to: tp.ballTo,
+        control: tp.ballControl,
+        loftZ: tp.ballLoftZ ?? 0.014,
+        color: tp.isShot ? 'gold' : 'emerald',
+        triggerNetRipple: Boolean(tp.isShot),
+      },
+      cameraZoom: 1.18,
+      cameraFocus: { x: tp.actionEnd.x, y: tp.actionEnd.y },
+      showHalfSpace: true,
+    };
+  }
+
+  // 'save' freeze frame
+  return {
+    actorTracks: [
+      {
+        tokenId: starTokenId,
+        team: 'gold',
+        label: starJersey,
+        aboveLabel: starAbove,
+        from: tp.actionEnd,
+        to: tp.actionEnd,
+        spotlight: true,
+      },
+      {
+        tokenId: mateTokenId,
+        team: 'gold',
+        label: mateJersey,
+        from: tp.teammateTo,
+        to: tp.teammateTo,
+      },
+      {
+        tokenId: 'OPP-1',
+        team: 'opponent',
+        label: oppJersey,
+        from: tp.markerTo,
+        to: tp.markerTo,
+      },
+    ],
+    spotlightIds: [starTokenId],
+    ballTrajectory: {
+      from: tp.ballFrom,
+      to: tp.ballTo,
+      control: tp.ballControl,
+      loftZ: 0.008,
+      color: 'gold',
+    },
+    cameraZoom: 1.0,
+    cameraFocus: { x: 0.5, y: 0.45 },
+  };
+}
 
 function positionToArabicTitle(pos: WorldClassPlayerDNA['positionCode']): string {
   switch (pos) {
@@ -69,7 +420,7 @@ function pitchToArabicLabel(format: PitchFormat): string {
   if (format === '5v5') return 'الخماسي';
   if (format === '6v6') return 'السداسي';
   if (format === '7v7') return 'السباعي';
-  return 'ملعب 11';
+  return 'الملعب الكبير';
 }
 
 function pitchToEnglishLabel(format: PitchFormat): string {
@@ -189,13 +540,15 @@ export interface BuildPlayerBlueprintParams {
 }
 
 /**
- * Deterministic Offline Builder for all 3 Star Reel Modes:
+ * Deterministic Offline Builder for all 4 Star Reel Modes:
  * 1) 'play_like'       — "العب مثل [النجم] / Play Like [Star]"
  * 2) 'style_vs_style'  — "مقارنة أسلوبين / Style vs Style"
  * 3) 'small_sided'     — "طبّقها بالحجز / Small-Sided (5v5/6v6/7v7)"
+ * 4) 'micro_weapon'    — "سلاح تكتيكي سريع / 1-Weapon Micro-Breakdown (minimalBroadcastIntro)"
  *
  * Produces a complete, bilingual (AR + EN) 18-point ProductionPackage18 + IdeaRecord
- * ready for immediate 3D preview & 1.0x MP4 export without touching any 3D coordinates when toggling AR/EN.
+ * with strict position-locked 3D choreography (`actorTracks`, `spotlightIds`, `ballTrajectory`)
+ * and AI-voice-safe spoken Arabic scripts.
  */
 export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): IdeaRecord {
   const { mode, player, comparePlayer, existingIdeas, settings } = params;
@@ -219,6 +572,12 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
   const m1 = player.microSkills[1];
   const m2 = player.microSkills[2];
 
+  const introCh = buildPositionLockedStarChoreography(player, 'intro', 'gold', pitchFormat);
+  const mistakeCh = buildPositionLockedStarChoreography(player, 'mistake', 'gold', pitchFormat);
+  const setupCh = buildPositionLockedStarChoreography(player, 'setup', 'gold', pitchFormat);
+  const weaponCh = buildPositionLockedStarChoreography(player, 'weapon', 'emerald', pitchFormat);
+  const saveCh = buildPositionLockedStarChoreography(player, 'save', 'gold', pitchFormat);
+
   let titleAr = '';
   let titleEn = '';
   let hookAr = '';
@@ -240,16 +599,18 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
   if (mode === 'style_vs_style' && comparePlayer) {
     const c0 = comparePlayer.microSkills[0];
     const c1 = comparePlayer.microSkills[1];
+    const compareWeaponCh = buildPositionLockedStarChoreography(comparePlayer, 'weapon', 'emerald', pitchFormat);
+
     cognitiveFormat = 'مقارنة بين قرارين أو خطتين';
-    titleAr = `مقارنة أسلوبين: ${player.nameAr} ضد ${comparePlayer.nameAr} (${player.positionCode})`;
+    titleAr = `مقارنة أسلوبين: ${player.nameAr} ضد ${comparePlayer.nameAr} (${posAr})`;
     titleEn = `Style vs Style: ${player.nameEn} vs ${comparePlayer.nameEn} (${player.positionCode})`;
-    hookAr = `${player.nameAr} أم ${comparePlayer.nameAr}؟ فرق حركة واحدة يصنع الأفضل في ${posAr}!`;
+    hookAr = `${player.nameAr} أم ${comparePlayer.nameAr}؟ فرق حركة واحدة يصنع الأفضل في مركز ${posAr}!`;
     hookEn = `${player.nameEn} or ${comparePlayer.nameEn}? One tactical habit separates them at ${player.positionCode}.`;
-    problemAr = `أغلب الهواة يقلدون المهارات الشكلية ويتجاهلون الفارق الحقيقي بين أسلوب ${player.nameAr} وأسلوب ${comparePlayer.nameAr}.`;
+    problemAr = `أغلب الهواة يقلدون اللقطات الاستعراضية ويتجاهلون الفارق التكتيكي الحقيقي بين ${player.nameAr} و${comparePlayer.nameAr}.`;
     problemEn = `Most amateurs copy flashy highlights and miss the exact tactical contrast between ${player.nameEn} and ${comparePlayer.nameEn}.`;
-    solutionAr = `${player.nameAr} يحسمها عبر: ${m0.ar}. بينما ${comparePlayer.nameAr} يفتح الملعب عبر: ${c0.ar}.`;
+    solutionAr = `${player.nameAr} يحسمها عبر ${m0.ar}. بينما ${comparePlayer.nameAr} يفتح الملعب عبر ${c0.ar}.`;
     solutionEn = `${player.nameEn} dominates through ${m0.en}, while ${comparePlayer.nameEn} breaks lines with ${c0.en}.`;
-    debateAr = `لو تبني فريقك اليوم في مركز ${posAr}… تختار أسلوب ${player.nameAr} أم ${comparePlayer.nameAr}؟`;
+    debateAr = `لو تبني فريقك اليوم في مركز ${posAr}، تختار أسلوب ${player.nameAr} أم ${comparePlayer.nameAr}؟`;
     debateEn = `Building your team today at ${player.positionCode} — do you pick ${player.nameEn}'s blueprint or ${comparePlayer.nameEn}'s?`;
 
     ruleLine1Ar = `${player.nameAr}: ${m0.shortAr}`;
@@ -270,7 +631,7 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
       ruleBulletsAr: [
         `${player.nameAr}: ${m0.shortAr}`,
         `${comparePlayer.nameAr}: ${c0.shortAr}`,
-        `التوازن: اختر الأسلوب حسب مساحة خصمك`,
+        `اختر الأسلوب حسب المساحة المتاحة أمامك`,
       ],
       ruleBulletsEn: [
         `${player.nameEn}: ${m0.shortEn}`,
@@ -296,16 +657,17 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         endSec: 3.0,
         voiceLine: hookAr,
         voiceLineEn: hookEn,
-        onScreenText: `${player.nameAr} ⚔️ ${comparePlayer.nameAr}`,
+        onScreenText: `${player.nameAr} ضد ${comparePlayer.nameAr}`,
         onScreenTextEn: `${player.nameEn} VS ${comparePlayer.nameEn}`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة مزدوجة منقسمة باللون الأسود والذهبي تظهر النجمين معاً ثم تنتقل لشارة زاوية VS.',
-        ballAndSpaceNotes: 'تجهيز التشكيل التكتيكي الأساسي في الوسط استعداداً لمقارنة التحركين.',
-        cameraNote: 'زاوية علوية مائلة 57° ثابتة.',
-        transitionNote: 'انكماش سلس للبطاقة المزدوجة إلى الزاوية العلوية عند 0:03.',
+        visualDirection: 'بطاقة مقارنة سوداء وذهبية مع إضاءة سبوت لايت على مركز اللاعب الحقيقي.',
+        ballAndSpaceNotes: 'تجهيز التشكيل التكتيكي الأساسي في المركز الحقيقي للنجمين.',
+        cameraNote: 'زاوية 57° مع تقريب خفيف على النجم.',
+        transitionNote: 'انكماش البطاقة لشارة الزاوية عند 0:03.',
         moveId: player.moveSequence[0],
-        visualShiftTrigger: 'تحوّل البطاقة إلى شارة VS عند الثانية 3.',
+        visualShiftTrigger: 'تحوّل البطاقة إلى شارة المقارنة عند الثانية 3.',
         sfxCue: 'whoosh',
+        ...introCh,
       },
       {
         id: 'scene-2',
@@ -315,18 +677,19 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         retentionBeat: 'Open Loop',
         startSec: 3.0,
         endSec: 8.5,
-        voiceLine: `قبل ما تقارن بينهما، شوف غلطة الهاوي الأولى: ${player.amateurMistake.ar}.`,
+        voiceLine: `قبل ما تقارن بينهما، شوف غلطة الهاوي الأولى في هذا المركز: ${player.amateurMistake.ar}.`,
         voiceLineEn: `Before comparing them, spot the amateur trap: ${player.amateurMistake.en}.`,
         onScreenText: player.amateurMistake.shortCalloutAr,
         onScreenTextEn: player.amateurMistake.shortCalloutEn,
         onScreenTone: 'red',
-        visualDirection: 'تلوين منطقة الخطر بالأحمر مع إبراز غلق زاوية التمرير على اللاعب المقيّد.',
-        ballAndSpaceNotes: 'الكرة عالقة في مسار مغلق تحت ضغط الخصم.',
-        cameraNote: 'ثبات كامل لإظهار الفرق بين الكتلتين.',
+        visualDirection: 'تلوين المسار الخاطئ بالأحمر وظل التغطية فوق المدافع.',
+        ballAndSpaceNotes: 'الكرة محاصرة في ممر مسدود أمام ضغط الخصم.',
+        cameraNote: 'تقريب سينمائي لإظهار انغلاق زاوية التمرير.',
         transitionNote: 'مسح أحمر وفتح المسار الذهبي لأسلوب النجم الأول.',
         moveId: player.moveSequence[0],
         visualShiftTrigger: 'إبراز منطقة الخطر بالأحمر عند الثانية 3.2.',
         sfxCue: 'pass',
+        ...mistakeCh,
       },
       {
         id: 'scene-3',
@@ -335,19 +698,20 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabelEn: `${player.nameEn} Blueprint`,
         retentionBeat: 'كشف تدريجي',
         startSec: 8.5,
-        endSec: 15.0,
-        voiceLine: `أسلوب ${player.nameAr} يعتمد على ${m0.ar}، ثم ${m1.ar}.`,
+        endSec: 15.5,
+        voiceLine: `أسلوب ${player.nameAr} يبدأ بـ ${m0.ar}، ثم ${m1.ar}.`,
         voiceLineEn: `${player.nameEn}'s blueprint starts with ${m0.en}, then ${m1.en}.`,
         onScreenText: `${player.nameAr}: ${m0.shortAr}`,
         onScreenTextEn: `${player.nameEn}: ${m0.shortEn}`,
         onScreenTone: 'gold',
-        visualDirection: 'أسهم ذهبية متدرجة ومسار مقوس يكشف حركة النجم الأول.',
-        ballAndSpaceNotes: 'تمريرة كاسرة للخط مع تحرك بدون كرة نحو نصف المساحة.',
-        cameraNote: 'حركة بانوراما خفيفة سلسة.',
+        visualDirection: 'أسهم ذهبية مقوسة وإضاءة سبوت لايت تعزل النجم في مركزه الحقيقي.',
+        ballAndSpaceNotes: 'تحرك بدون كرة وكسر لخط الضغط نحو نصف المساحة.',
+        cameraNote: 'تتبع سلس مع تقريب 1.15x.',
         transitionNote: 'انتقال مباشر لأسلوب النجم الثاني.',
         moveId: player.moveSequence[1],
         visualShiftTrigger: 'سهم ذهبي متوهج يوضح السلاح الأول عند الثانية 8.5.',
         sfxCue: 'pass',
+        ...setupCh,
       },
       {
         id: 'scene-4',
@@ -355,54 +719,56 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabel: `أسلوب ${comparePlayer.nameAr}`,
         phaseLabelEn: `${comparePlayer.nameEn} Blueprint`,
         retentionBeat: 'تصعيد بصري',
-        startSec: 15.0,
-        endSec: 22.0,
+        startSec: 15.5,
+        endSec: 23.0,
         voiceLine: `في المقابل، ${comparePlayer.nameAr} يحسم الموقف بطريقة مختلفة: ${c0.ar}، متبوعة بـ ${c1.ar}.`,
         voiceLineEn: `By contrast, ${comparePlayer.nameEn} solves the same picture differently: ${c0.en}, followed by ${c1.en}.`,
         onScreenText: `${comparePlayer.nameAr}: ${c0.shortAr}`,
         onScreenTextEn: `${comparePlayer.nameEn}: ${c0.shortEn}`,
         onScreenTone: 'emerald',
-        visualDirection: 'أسهم زمردية مضيئة ومنطقة حسم مفتوحة تبرز بصمة النجم الثاني.',
-        ballAndSpaceNotes: 'إنهاء مباشر في المساحة المفتوحة مع مسار كرة متوهج.',
-        cameraNote: 'متابعة ثابتة حتى إنهاء اللقطة.',
-        transitionNote: 'إظهار بطاقة المقارنة والجدل 50/50.',
+        visualDirection: 'مسار زمردي مقوس يبرز بصمة النجم الثاني في مركزه الدقيق.',
+        ballAndSpaceNotes: 'تنفيذ القرار الحاسم بمسار كرة مقوس متوهج.',
+        cameraNote: 'تقريب سينمائي 1.18x على نقطة الحسم.',
+        transitionNote: 'إظهار بطاقة المقارنة والجدل.',
         moveId: comparePlayer.moveSequence[2],
-        visualShiftTrigger: 'تحوّل المسار إلى الزمردي لكشف الفارق الحاسم عند الثانية 15.',
+        visualShiftTrigger: 'تحوّل المسار إلى الزمردي لكشف الفارق الحاسم عند الثانية 15.5.',
         sfxCue: 'impact',
+        ...compareWeaponCh,
       },
       {
         id: 'scene-5',
         index: 4,
-        phaseLabel: 'الخلاصة وسؤال 50/50',
-        phaseLabelEn: 'Verdict & 50/50 Debate',
+        phaseLabel: 'الخلاصة وسؤال الجدل',
+        phaseLabelEn: 'Verdict & Debate',
         retentionBeat: 'Final Payoff + جدل 50/50',
-        startSec: 22.0,
-        endSec: 28.0,
-        voiceLine: `احفظ الفارق بينهما… وقولي بالتعليقات: ${debateAr}`,
-        voiceLineEn: `Save the contrast — and settle it in the comments: ${debateEn}`,
+        startSec: 23.0,
+        endSec: 29.5,
+        voiceLine: `احفظ الفارق بينهما، وتابع الحساب لمقارنات المراكز القادمة. قولي بالتعليقات: ${debateAr}`,
+        voiceLineEn: `Save the contrast and follow for the next position battle — tell me: ${debateEn}`,
         onScreenText: `أيهما تختار لفريقك؟`,
         onScreenTextEn: `WHOSE STYLE WINS?`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة حفظ عالية التباين بـ 3 نقاط واضحة داخل المنطقة الآمنة مع شعار MAYDAN.',
+        visualDirection: 'بطاقة حفظ عالية التباين بثلاث نقاط واضحة داخل المنطقة الآمنة.',
         ballAndSpaceNotes: 'تجميد تكتيكي أنيق للملعب خلف بطاقة الحفظ.',
         cameraNote: 'إطار واسع متزن 1.0x.',
         transitionNote: 'نهاية نظيفة بلا ذيل صامت.',
         moveId: player.moveSequence[3],
-        visualShiftTrigger: 'ظهور بطاقة النقاط الثلاث وسؤال الجدل عند الثانية 22.',
+        visualShiftTrigger: 'ظهور بطاقة النقاط الثلاث وسؤال الجدل عند الثانية 23.',
         sfxCue: 'none',
+        ...saveCh,
       },
     ];
   } else if (mode === 'small_sided') {
     cognitiveFormat = 'صدمة خطأ وحل';
     titleAr = `طبّق سلاح ${player.nameAr} في ملعب ${pitchAr} (${pitchFormat})`;
     titleEn = `Use ${player.nameEn}'s Weapon in ${pitchEn} (${pitchFormat})`;
-    hookAr = `سلاح ${player.nameAr} الفتّاك… كيف تطبّقه الليلة في حجز ${pitchAr}؟`;
+    hookAr = `سلاح ${player.nameAr} الفتّاك، كيف تطبّقه الليلة في حجز ${pitchAr}؟`;
     hookEn = `How to use ${player.nameEn}'s deadliest habit in ${pitchEn} tonight.`;
-    problemAr = `في ملاعب ${pitchAr} الضيقة، ${player.amateurMistake.ar} — والخصم يقطعها فوراً.`;
+    problemAr = `في ملاعب ${pitchAr} الضيقة، ${player.amateurMistake.ar} والخصم يقطعها فوراً.`;
     problemEn = `On a tight ${pitchEn} pitch, ${player.amateurMistake.en} — and you get dispossessed instantly.`;
-    solutionAr = `تطبيق الحجز: ${player.smallSidedTip.ar}. اربطها بـ ${m0.ar} و ${m2.ar}.`;
+    solutionAr = `تطبيق الحجز: ${player.smallSidedTip.ar}. اربطها بـ ${m0.ar} و${m2.ar}.`;
     solutionEn = `${pitchEn} hack: ${player.smallSidedTip.en}. Combine it with ${m0.en} and ${m2.en}.`;
-    debateAr = `في حجز ${pitchAr} مع أصحابك… ${player.debateQuestion5050.ar}`;
+    debateAr = `في حجز ${pitchAr} مع أصحابك، ${player.debateQuestion5050.ar}`;
     debateEn = `In your ${pitchEn} Sunday League game: ${player.debateQuestion5050.en}`;
 
     ruleLine1Ar = `في ${pitchAr}: ${m0.shortAr}`;
@@ -446,13 +812,14 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         onScreenText: `سلاح ${player.nameAr} في ${pitchAr}`,
         onScreenTextEn: `${player.nameEn} IN ${pitchFormat.toUpperCase()}`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة نجم سوداء وذهبية فاخرة في منتصف الشاشة مع وسم الملعب المصغّر.',
+        visualDirection: 'بطاقة نجم سوداء وذهبية فاخرة في منتصف الشاشة مع سبوت لايت على مركزه الحقيقي.',
         ballAndSpaceNotes: 'ملعب مصغّر مضاء بإضاءة استوديو وبداية تمرير سريعة.',
         cameraNote: 'زاوية تكتيكية واضحة 57°.',
         transitionNote: 'تحوّل البطاقة إلى شارة الزاوية العلوية عند 0:03.',
         moveId: player.moveSequence[0],
         visualShiftTrigger: 'تقلّص البطاقة لشارة الزاوية عند الثانية 3.',
         sfxCue: 'whoosh',
+        ...introCh,
       },
       {
         id: 'scene-2',
@@ -461,19 +828,20 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabelEn: 'Sunday League Mistake',
         retentionBeat: 'Open Loop',
         startSec: 3.0,
-        endSec: 8.5,
+        endSec: 9.0,
         voiceLine: `في المساحات الضيقة للحجز، أغلب اللاعبين يقعون في هذا الخطأ: ${player.amateurMistake.ar}.`,
         voiceLineEn: `In tight ${pitchEn} spaces, amateurs repeat this exact mistake: ${player.amateurMistake.en}.`,
         onScreenText: player.amateurMistake.shortCalloutAr,
         onScreenTextEn: player.amateurMistake.shortCalloutEn,
         onScreenTone: 'red',
-        visualDirection: 'توهج أحمر تحذيري فوق المسار المغلق وحلقة ضغط حول القرص المحاصر.',
+        visualDirection: 'توهج أحمر تحذيري فوق المسار المغلق وظل تغطية حول القرص المحاصر.',
         ballAndSpaceNotes: 'المسافة قصيرة جداً فأي تأخير يقتل الهجمة.',
-        cameraNote: 'ثبات تام لإبراز التكدس.',
+        cameraNote: 'تقريب سينمائي لإبراز التكدس.',
         transitionNote: 'فتح الزاوية الذهبية لحل الحجز.',
         moveId: player.moveSequence[0],
         visualShiftTrigger: 'تنبيه أحمر عند الثانية 3.2.',
         sfxCue: 'pass',
+        ...mistakeCh,
       },
       {
         id: 'scene-3',
@@ -481,20 +849,21 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabel: 'تطبيق الحجز العملي',
         phaseLabelEn: 'Small-Sided Translation',
         retentionBeat: 'كشف تدريجي',
-        startSec: 8.5,
-        endSec: 15.5,
-        voiceLine: `الحل اللي تطبّقه الليلة: ${player.smallSidedTip.ar}.`,
+        startSec: 9.0,
+        endSec: 16.0,
+        voiceLine: `الحل الذي تطبّقه الليلة: ${player.smallSidedTip.ar}.`,
         voiceLineEn: `Here is how you translate it tonight: ${player.smallSidedTip.en}.`,
         onScreenText: m0.shortAr,
         onScreenTextEn: m0.shortEn,
         onScreenTone: 'emerald',
         visualDirection: 'رسم مسار زمردي متدرج ومثلث تمرير سريع يناسب أبعاد الملعب المصغّر.',
         ballAndSpaceNotes: 'تمريرة من لمسة واحدة مع انفصال بزاوية مفتوحة.',
-        cameraNote: 'تتبع سلس للثلث الأخير.',
+        cameraNote: 'تتبع سلس مع تقريب 1.15x.',
         transitionNote: 'الانتقال للحركة الحاسمة.',
         moveId: player.moveSequence[1],
-        visualShiftTrigger: 'فتح منطقة الحل الزمردية عند الثانية 8.5.',
+        visualShiftTrigger: 'فتح منطقة الحل الزمردية عند الثانية 9.',
         sfxCue: 'pass',
+        ...setupCh,
       },
       {
         id: 'scene-4',
@@ -502,20 +871,21 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabel: 'اللمسة الحاسمة',
         phaseLabelEn: 'Killer Execution',
         retentionBeat: 'تصعيد بصري',
-        startSec: 15.5,
-        endSec: 21.5,
+        startSec: 16.0,
+        endSec: 23.0,
         voiceLine: `ومباشرة بعدها نفّذ بصمة ${player.nameAr}: ${m2.ar}.`,
         voiceLineEn: `Then finish with ${player.nameEn}'s trademark detail: ${m2.en}.`,
         onScreenText: m2.shortAr,
         onScreenTextEn: m2.shortEn,
         onScreenTone: 'gold',
-        visualDirection: 'مسار كرة مقوس/حاسم متوهج بالذهبي مع إبراز زاوية التنفيذ.',
+        visualDirection: 'مسار كرة مقوس وحاسم متوهج بالذهبي مع إبراز زاوية التنفيذ.',
         ballAndSpaceNotes: 'إنهاء نظيف في الزاوية المفتوحة قبل ارتداد الخصم.',
-        cameraNote: 'إطار ثابت ناعم.',
+        cameraNote: 'تقريب سينمائي 1.18x.',
         transitionNote: 'بطاقة الحفظ النهائية.',
         moveId: player.moveSequence[2],
-        visualShiftTrigger: 'مسار الإنهاء الذهبي عند الثانية 15.5.',
+        visualShiftTrigger: 'مسار الإنهاء الذهبي عند الثانية 16.',
         sfxCue: 'impact',
+        ...weaponCh,
       },
       {
         id: 'scene-5',
@@ -523,26 +893,146 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabel: 'بطاقة الحفظ للحجز',
         phaseLabelEn: 'Save Card for Match Night',
         retentionBeat: 'Final Payoff + جدل 50/50',
-        startSec: 21.5,
-        endSec: 27.5,
-        voiceLine: `احفظ هذه النقاط الثلاث لحجزك القادم وأرسلها لفريقك! ${debateAr}`,
-        voiceLineEn: `Save these 3 cues for match night and send it to your squad! ${debateEn}`,
+        startSec: 23.0,
+        endSec: 29.0,
+        voiceLine: `احفظ هذه النقاط الثلاث لحجزك القادم وأرسلها لفريقك، وتابع الحساب لحلقات الحجز القادمة. ${debateAr}`,
+        voiceLineEn: `Save these 3 cues for match night, send to your squad, and follow for the next episode! ${debateEn}`,
         onScreenText: `احفظها لحجز الليلة`,
         onScreenTextEn: `SAVE FOR TONIGHT'S GAME`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة حفظ بـ 3 نقاط عالية التباين داخل المنطقة الآمنة.',
+        visualDirection: 'بطاقة حفظ بثلاث نقاط عالية التباين داخل المنطقة الآمنة.',
         ballAndSpaceNotes: 'تثبيت اللقطة التكتيكية خلف بطاقة الحفظ.',
         cameraNote: 'إطار واسع واضح.',
         transitionNote: 'نهاية حاسمة نظيفة.',
         moveId: player.moveSequence[3],
-        visualShiftTrigger: 'ظهور بطاقة الـ 3 نقاط عند الثانية 21.5.',
+        visualShiftTrigger: 'ظهور بطاقة النقاط الثلاث عند الثانية 23.',
         sfxCue: 'none',
+        ...saveCh,
+      },
+    ];
+  } else if (mode === 'micro_weapon') {
+    cognitiveFormat = 'صدمة خطأ وحل';
+    titleAr = `سلاح ${player.nameAr} السريع: ${m2.shortAr}`;
+    titleEn = `${player.nameEn}'s Micro-Weapon: ${m2.shortEn}`;
+    hookAr = `غلطة واحدة أمام ${player.nameAr}؟ سر ${m2.shortAr} في أقل من ثلاثين ثانية!`;
+    hookEn = `Why defenders freeze against ${player.nameEn}: ${m2.shortEn} in 26 seconds.`;
+
+    ruleLine1Ar = `احذر الفخ: ${player.amateurMistake.shortCalloutAr.replace(/❌/g, '').trim()}`;
+    ruleLine2Ar = `سلاح ${player.nameAr}: ${m2.shortAr}`;
+    ruleLine1En = `Avoid trap: ${player.amateurMistake.shortCalloutEn.replace(/❌/g, '').trim()}`;
+    ruleLine2En = `Weapon: ${m2.shortEn}`;
+
+    playerOverlay = {
+      mode: 'micro_weapon',
+      playerId: player.id,
+      playerNameAr: player.nameAr,
+      playerNameEn: player.nameEn,
+      positionCode: `${player.positionCode} · MICRO`,
+      jerseyNumber: player.jerseyNumber,
+      subtitleAr: m2.shortAr,
+      subtitleEn: m2.shortEn,
+      signatureVisual: player.signatureVisual,
+      minimalBroadcastIntro: true,
+      ruleBulletsAr: [m0.shortAr, m2.shortAr, player.smallSidedTip.ar.slice(0, 64)],
+      ruleBulletsEn: [m0.shortEn, m2.shortEn, player.smallSidedTip.en.slice(0, 64)],
+    };
+
+    scenes = [
+      {
+        id: 'scene-1',
+        index: 0,
+        phaseLabel: 'شريط البث وصدمة الخطأ',
+        phaseLabelEn: 'Hairline Intro & Trap',
+        retentionBeat: 'Hook فوري',
+        startSec: 0,
+        endSec: 2.8,
+        voiceLine: hookAr,
+        voiceLineEn: hookEn,
+        onScreenText: `لا تكرر غلط الهواة ❌`,
+        onScreenTextEn: `STOP THIS TRAP`,
+        onScreenTone: 'red',
+        visualDirection: 'شريط بث علوي أنيق مع نبض خطر أحمر وسبوت لايت على مركز اللاعب.',
+        ballAndSpaceNotes: 'تشغيل فوري لحركة الضغط الخاطئ داخل المركز الحقيقي للنجم.',
+        cameraNote: 'زاوية 57° مضاءة بتباين Obsidian عالٍ.',
+        transitionNote: 'قطع مباشر لشرح الزاوية المفتوحة.',
+        moveId: player.moveSequence[0],
+        visualShiftTrigger: 'تحوّل مباشر عند 2.8s نحو زاوية الحل.',
+        sfxCue: 'whoosh',
+        ...introCh,
+        showCoverShadow: true,
+      },
+      {
+        id: 'scene-2',
+        index: 1,
+        phaseLabel: 'تشريح الخطأ بثلاث ثوانٍ',
+        phaseLabelEn: 'Why Defenders Get Frozen',
+        retentionBeat: 'Open Loop',
+        startSec: 2.8,
+        endSec: 9.0,
+        voiceLine: `أغلب اللاعبين يقعون في فخ واضح: ${player.amateurMistake.ar}.`,
+        voiceLineEn: `Amateurs get trapped here every match: ${player.amateurMistake.en}.`,
+        onScreenText: player.amateurMistake.shortCalloutAr,
+        onScreenTextEn: player.amateurMistake.shortCalloutEn,
+        onScreenTone: 'red',
+        visualDirection: 'إظهار ظل التغطية على المدافع وانغلاق مسار التمرير الأول.',
+        ballAndSpaceNotes: 'الخصم يغلق الزاوية الظاهرة ويترك نصف المساحة الخلفي.',
+        cameraNote: 'تقريب 1.14x على حامل الكرة.',
+        transitionNote: 'تبديل فوري للسهم الذهبي والزمردي.',
+        moveId: player.moveSequence[1],
+        visualShiftTrigger: 'إبراز ظل التغطية عند الثانية 3.2.',
+        sfxCue: 'pass',
+        ...mistakeCh,
+        showHalfSpace: true,
+      },
+      {
+        id: 'scene-3',
+        index: 2,
+        phaseLabel: 'سلاح النجم الحاسم',
+        phaseLabelEn: 'Signature Micro-Weapon',
+        retentionBeat: 'كشف تدريجي',
+        startSec: 9.0,
+        endSec: 18.5,
+        voiceLine: `انظر سلاح ${player.nameAr}: ${m2.ar}. وفي ملعبك: ${player.smallSidedTip.ar}.`,
+        voiceLineEn: `Watch ${player.nameEn}'s micro-weapon: ${m2.en}. Tonight: ${player.smallSidedTip.en}.`,
+        onScreenText: m2.shortAr,
+        onScreenTextEn: m2.shortEn,
+        onScreenTone: 'emerald',
+        visualDirection: 'تلوين نصف المساحة بالأخضر الزمردي مع انحناء مسار الكرة واللاعب بأقل لمسات.',
+        ballAndSpaceNotes: 'كسر الخط الأول والانطلاق نحو المرمى.',
+        cameraNote: 'تتبع ناعم 1.18x لمنطقة الحسم.',
+        transitionNote: 'ظهور بطاقة الحفظ.',
+        moveId: player.moveSequence[2],
+        visualShiftTrigger: 'تفعيل ممر نصف المساحة المتوهج عند 9s.',
+        sfxCue: 'impact',
+        ...weaponCh,
+      },
+      {
+        id: 'scene-4',
+        index: 3,
+        phaseLabel: 'احفظ السلاح وسؤال الجدل',
+        phaseLabelEn: 'Save Weapon + Debate',
+        retentionBeat: 'Final Payoff + جدل 50/50',
+        startSec: 18.5,
+        endSec: 25.5,
+        voiceLine: `احفظ هذا السلاح للحجز الجاي، وتابع الحساب لسلاح النجم القادم. قولي بالتعليقات: ${debateAr}`,
+        voiceLineEn: `Save this weapon before kickoff and follow for the next pro detail — tell me: ${debateEn}`,
+        onScreenText: `احفظ سلاح ${player.nameAr}`,
+        onScreenTextEn: `SAVE ${player.nameEn.toUpperCase()} WEAPON`,
+        onScreenTone: 'gold',
+        visualDirection: 'بطاقة حفظ مركّزة عالية التباين مع شعار MAYDAN وسؤال الجدل.',
+        ballAndSpaceNotes: 'تجميد أنيق للوحة خلف البطاقة.',
+        cameraNote: 'إطار واسع متزن 1.0x.',
+        transitionNote: 'ختام حاد وسريع بدون ذيل صامت.',
+        moveId: player.moveSequence[3],
+        visualShiftTrigger: 'ظهور بطاقة الحفظ عند الثانية 18.5.',
+        sfxCue: 'none',
+        ...saveCh,
       },
     ];
   } else {
     // Default mode: 'play_like' — "العب مثل [النجم] / Play Like [Star]"
     cognitiveFormat = 'كشف سر بصري';
-    titleAr = `العب مثل ${player.nameAr} — 3 تفاصيل تحسم مركز ${posAr}`;
+    titleAr = `العب مثل ${player.nameAr} — ثلاث تفاصيل تحسم مركز ${posAr}`;
     titleEn = `Play Like ${player.nameEn} — 3 Micro-Skills at ${player.positionCode}`;
     hookAr = `لماذا يبدو ${player.nameAr} سابقاً بخطوة في مركز ${posAr} بينما يضيع الهواة؟`;
     hookEn = `Why ${player.nameEn} always looks two steps ahead at ${player.positionCode} while amateurs get trapped.`;
@@ -580,13 +1070,14 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         onScreenText: `العب مثل ${player.nameAr}`,
         onScreenTextEn: `PLAY LIKE ${player.nameEn.toUpperCase()}`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة نجم Obsidian & Champagne-Gold في منتصف الشاشة (0:00–0:03) ثم انكماش سلس إلى زاوية الشاشة.',
-        ballAndSpaceNotes: 'تموضع تكتيكي نظيف على الملعب ثلاثي الأبعاد بدون أي أجسام بشرية.',
-        cameraNote: 'زاوية 57° مضاءة بسبوت لايت استوديو.',
+        visualDirection: 'بطاقة نجم سوداء وذهبية مع إضاءة سبوت لايت تعزل النجم في مركزه الحقيقي.',
+        ballAndSpaceNotes: 'تموضع تكتيكي دقيق على الملعب بالرقم والمركز الصحيح.',
+        cameraNote: 'زاوية 57° مع سبوت لايت استوديو.',
         transitionNote: 'تحوّل البطاقة إلى شارة زاوية علوية عند 0:03.',
         moveId: player.moveSequence[0],
         visualShiftTrigger: 'انكماش بطاقة النجم إلى الزاوية العلوية عند الثانية 3.',
         sfxCue: 'whoosh',
+        ...introCh,
       },
       {
         id: 'scene-2',
@@ -596,18 +1087,19 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         retentionBeat: 'Open Loop',
         startSec: 3.0,
         endSec: 9.0,
-        voiceLine: `أول فرق قاتل: الهاوي يقع في غلطة ${player.amateurMistake.ar}.`,
+        voiceLine: `أول فرق قاتل: الهاوي يقع في غلطة متكررة، ${player.amateurMistake.ar}.`,
         voiceLineEn: `First huge mistake: amateurs fall straight into ${player.amateurMistake.en}.`,
         onScreenText: player.amateurMistake.shortCalloutAr,
         onScreenTextEn: player.amateurMistake.shortCalloutEn,
         onScreenTone: 'red',
-        visualDirection: 'إبراز منطقة الخطر بالأحمر النابض وكشف انغلاق زوايا التمرير على اللاعب.',
+        visualDirection: 'إبراز المسار المغلق بالأحمر وظل التغطية على المدافع الأقرب.',
         ballAndSpaceNotes: 'الكرة محاصرة في ممر مسدود أمام ضغط الخصم.',
-        cameraNote: 'ثبات تام لقراءة الخطأ.',
+        cameraNote: 'تقريب سينمائي 1.14x لقراءة الخطأ.',
         transitionNote: 'مسح الخطأ وفتح بصمة النجم باللون الذهبي.',
         moveId: player.moveSequence[0],
         visualShiftTrigger: 'تفعيل منطقة الخطر الحمراء عند الثانية 3.2.',
         sfxCue: 'pass',
+        ...mistakeCh,
       },
       {
         id: 'scene-3',
@@ -616,19 +1108,20 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabelEn: 'Pro Micro-Skills #1 & #2',
         retentionBeat: 'كشف تدريجي',
         startSec: 9.0,
-        endSec: 15.5,
+        endSec: 16.0,
         voiceLine: `انظر ماذا يفعل ${player.nameAr} قبل الكرة: ${m0.ar}. وبمجرد الاستلام: ${m1.ar}.`,
         voiceLineEn: `Watch what ${player.nameEn} does before the ball arrives: ${m0.en}. On reception: ${m1.en}.`,
         onScreenText: `1) ${m0.shortAr}`,
         onScreenTextEn: `1) ${m0.shortEn}`,
         onScreenTone: 'gold',
-        visualDirection: 'أسهم منحنية متدرجة بالذهبي والزمردي تشرح الحركة المزدوجة وزاوية الاستلام.',
+        visualDirection: 'أسهم منحنية متدرجة بالذهبي مع سبوت لايت على حركة النجم والزميل المساند.',
         ballAndSpaceNotes: 'التحرك نحو المساحة المفتوحة وكسر خط الضغط بتمريرة ذكية.',
-        cameraNote: 'حركة ناعمة متزامنة مع حركة الأقراص.',
+        cameraNote: 'تقريب ناعم 1.15x متزامن مع المسار.',
         transitionNote: 'الانتقال للتفصيل الثالث الحاسم.',
         moveId: player.moveSequence[1],
         visualShiftTrigger: 'فتح المسار الذهبي ومنطقة الحل عند الثانية 9.',
         sfxCue: 'pass',
+        ...setupCh,
       },
       {
         id: 'scene-4',
@@ -636,48 +1129,76 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
         phaseLabel: 'التفصيل الثالث الحاسم',
         phaseLabelEn: 'Signature Pro Weapon #3',
         retentionBeat: 'تصعيد بصري',
-        startSec: 15.5,
-        endSec: 22.0,
+        startSec: 16.0,
+        endSec: 23.0,
         voiceLine: `واللمسة الثالثة التي تحسم اللقطة: ${m2.ar}.`,
         voiceLineEn: `And the third micro-skill that kills the defense: ${m2.en}.`,
         onScreenText: `3) ${m2.shortAr}`,
         onScreenTextEn: `3) ${m2.shortEn}`,
         onScreenTone: 'emerald',
-        visualDirection: 'إبراز البصمة الحركية المميزة للنجم بمسار مقوس متوهج ومنطقة حسم زمردية.',
+        visualDirection: 'إبراز البصمة الحركية المميزة للنجم بمسار كرة مقوس متوهج ومنطقة حسم زمردية.',
         ballAndSpaceNotes: 'تنفيذ القرار الحاسم بأعلى سرعة وأقل لمسات.',
-        cameraNote: 'ثبات واضح يبرز الزاوية النهائية.',
-        transitionNote: 'إظهار بطاقة الـ 3 نقاط للحفظ.',
+        cameraNote: 'تقريب سينمائي 1.18x يبرز زاوية الحسم.',
+        transitionNote: 'إظهار بطاقة النقاط الثلاث للحفظ.',
         moveId: player.moveSequence[2],
-        visualShiftTrigger: 'تفعيل المسار المقوس الحاسم عند الثانية 15.5.',
+        visualShiftTrigger: 'تفعيل المسار المقوس الحاسم عند الثانية 16.',
         sfxCue: 'impact',
+        ...weaponCh,
       },
       {
         id: 'scene-5',
         index: 4,
-        phaseLabel: 'بطاقة الـ 3 نقاط + الجدل',
+        phaseLabel: 'بطاقة النقاط الثلاث والجدل',
         phaseLabelEn: '3-Bullet Save Card + Debate',
         retentionBeat: 'Final Payoff + جدل 50/50',
-        startSec: 22.0,
-        endSec: 28.0,
-        voiceLine: `احفظ هذه النقاط الثلاث وطبّقها في مباراتك القادمة! وقولي بالتعليقات: ${debateAr}`,
-        voiceLineEn: `Save these 3 micro-skills for your next match — and tell me: ${debateEn}`,
+        startSec: 23.0,
+        endSec: 29.5,
+        voiceLine: `احفظ هذه النقاط الثلاث لمباراتك القادمة، وتابع الحساب لأن الحلقة الجاية نجم جديد في مركزه. قولي بالتعليقات: ${debateAr}`,
+        voiceLineEn: `Save these 3 micro-skills for match day and follow for the next star breakdown — tell me: ${debateEn}`,
         onScreenText: `احفظ مخطط ${player.nameAr}`,
         onScreenTextEn: `SAVE ${player.nameEn.toUpperCase()}'S BLUEPRINT`,
         onScreenTone: 'gold',
-        visualDirection: 'بطاقة حفظ سوداء وذهبية عالية التباين تعرض 3 نقاط محددة مع سؤال 50/50 وشعار MAYDAN.',
-        ballAndSpaceNotes: 'تجميد نظيف للملعب ثلاثي الأبعاد خلف البطاقة.',
+        visualDirection: 'بطاقة حفظ سوداء وذهبية عالية التباين تعرض ثلاث نقاط محددة مع سؤال الجدل.',
+        ballAndSpaceNotes: 'تجميد نظيف للملعب خلف البطاقة.',
         cameraNote: 'زاوية 1.0x متزنة.',
         transitionNote: 'خاتمة مشدودة بلا فراغ.',
         moveId: player.moveSequence[3],
-        visualShiftTrigger: 'عرض بطاقة النقاط الثلاث وسؤال الجدل عند الثانية 22.',
+        visualShiftTrigger: 'عرض بطاقة النقاط الثلاث وسؤال الجدل عند الثانية 23.',
         sfxCue: 'none',
+        ...saveCh,
       },
     ];
   }
 
+  // Enforce global Rule 2: zero jersey-number references and strictly natural Arabic roles in all AR text
+  titleAr = naturalizeArabicTacticalText(titleAr);
+  hookAr = naturalizeArabicTacticalText(hookAr);
+  problemAr = naturalizeArabicTacticalText(problemAr);
+  solutionAr = naturalizeArabicTacticalText(solutionAr);
+  debateAr = naturalizeArabicTacticalText(debateAr);
+  ruleLine1Ar = naturalizeArabicTacticalText(ruleLine1Ar);
+  ruleLine2Ar = naturalizeArabicTacticalText(ruleLine2Ar);
+  playerOverlay = {
+    ...playerOverlay,
+    subtitleAr: naturalizeArabicTacticalText(playerOverlay.subtitleAr),
+    compareSubtitleAr: playerOverlay.compareSubtitleAr
+      ? naturalizeArabicTacticalText(playerOverlay.compareSubtitleAr)
+      : undefined,
+    ruleBulletsAr: playerOverlay.ruleBulletsAr.map((b) => naturalizeArabicTacticalText(b)) as [
+      string,
+      string,
+      string,
+    ],
+  };
+  scenes = scenes.map((sc) => ({
+    ...sc,
+    voiceLine: naturalizeArabicTacticalText(sc.voiceLine),
+    onScreenText: ensureArabicCanvasLabel(sc.onScreenText),
+  }));
+
   const fullScriptAr = scenes.map((s) => s.voiceLine).join('\n');
   const fullScriptEn = scenes.map((s) => s.voiceLineEn ?? '').join('\n');
-  const totalDurationSec = scenes[scenes.length - 1]?.endSec ?? 28;
+  const totalDurationSec = scenes[scenes.length - 1]?.endSec ?? 29.5;
 
   const hookLab = buildHookLaboratory({
     title: titleAr,
@@ -850,7 +1371,7 @@ export function buildPlayerBlueprintIdea(params: BuildPlayerBlueprintParams): Id
     pillar,
     cognitiveFormat,
     goal: mode === 'style_vs_style' ? 'تعليقات' : 'حفظ',
-    situation: `${posAr} (#${player.jerseyNumber}) — ${player.nameAr}`,
+    situation: `${posAr} — ${player.nameAr}`,
     problemSummary: problemAr,
     tacticalSolution: solutionAr,
     hookPreview: hookAr,

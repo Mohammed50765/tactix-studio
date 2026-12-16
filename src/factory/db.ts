@@ -1,5 +1,7 @@
+import { BUILTIN_BRAND_PACKS } from './brandPacks';
 import {
   BatchCheckpoint,
+  BrandPack,
   DEFAULT_FACTORY_SETTINGS,
   FactoryBackupBundle,
   FactorySettings,
@@ -15,6 +17,7 @@ const STORE_IDEAS = 'ideas';
 const STORE_PERFORMANCE = 'performance';
 const STORE_META = 'meta';
 const STORE_PLAYER_ASSETS = 'player_assets';
+const META_BRAND_PACKS_KEY = 'brand-packs';
 
 export interface FactoryStorageAdapter {
   getAllIdeas(): Promise<IdeaRecord[]>;
@@ -30,6 +33,9 @@ export interface FactoryStorageAdapter {
   getAllPlayerAssets(): Promise<PlayerAssetRecord[]>;
   putPlayerAsset(asset: PlayerAssetRecord): Promise<void>;
   deletePlayerAsset(playerId: string): Promise<void>;
+
+  getBrandPacks(): Promise<BrandPack[]>;
+  saveBrandPacks(packs: BrandPack[]): Promise<void>;
 
   getSettings(): Promise<FactorySettings>;
   saveSettings(settings: FactorySettings): Promise<void>;
@@ -236,16 +242,49 @@ export class IndexedDbFactoryStore implements FactoryStorageAdapter {
     await txDone(tx);
   }
 
+  async getBrandPacks(): Promise<BrandPack[]> {
+    const db = await this.getDb();
+    const tx = db.transaction(STORE_META, 'readonly');
+    const found = await reqToPromise<{ id: string; packs?: BrandPack[] } | undefined>(
+      tx.objectStore(STORE_META).get(META_BRAND_PACKS_KEY)
+    );
+    if (!found || !Array.isArray(found.packs) || found.packs.length === 0) {
+      return BUILTIN_BRAND_PACKS.map((p) => ({ ...p }));
+    }
+    const merged = new Map<string, BrandPack>();
+    for (const b of BUILTIN_BRAND_PACKS) {
+      merged.set(b.id, { ...b });
+    }
+    for (const custom of found.packs) {
+      if (custom && typeof custom.id === 'string') {
+        merged.set(custom.id, { ...custom });
+      }
+    }
+    return Array.from(merged.values());
+  }
+
+  async saveBrandPacks(packs: BrandPack[]): Promise<void> {
+    const db = await this.getDb();
+    const tx = db.transaction(STORE_META, 'readwrite');
+    tx.objectStore(STORE_META).put({
+      id: META_BRAND_PACKS_KEY,
+      packs: packs.map((p) => ({ ...p })),
+      updatedAt: Date.now(),
+    });
+    await txDone(tx);
+  }
+
   async exportFullBundle(): Promise<FactoryBackupBundle> {
-    const [ideas, performance, settings, checkpoint, playerAssets] = await Promise.all([
+    const [ideas, performance, settings, checkpoint, playerAssets, brandPacks] = await Promise.all([
       this.getAllIdeas(),
       this.getAllPerformance(),
       this.getSettings(),
       this.getBatchCheckpoint(),
       this.getAllPlayerAssets(),
+      this.getBrandPacks(),
     ]);
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: new Date().toISOString(),
       app: 'MAYDAN_FOOTBALL_REEL_ENGINE',
       ideas,
@@ -253,6 +292,7 @@ export class IndexedDbFactoryStore implements FactoryStorageAdapter {
       settings,
       checkpoint,
       playerAssets,
+      brandPacks,
     };
   }
 
@@ -311,6 +351,13 @@ export class IndexedDbFactoryStore implements FactoryStorageAdapter {
     if (bundle.checkpoint) {
       metaStore.put({ ...bundle.checkpoint, id: 'active-batch' });
     }
+    if (Array.isArray(bundle.brandPacks) && bundle.brandPacks.length > 0) {
+      metaStore.put({
+        id: META_BRAND_PACKS_KEY,
+        packs: bundle.brandPacks.filter((p) => p && typeof p.id === 'string'),
+        updatedAt: Date.now(),
+      });
+    }
     await txDone(tx);
     return {
       importedIdeas: bundle.ideas.length,
@@ -327,6 +374,7 @@ export class MemoryFactoryStore implements FactoryStorageAdapter {
   private ideas = new Map<string, IdeaRecord>();
   private performance = new Map<string, PerformanceLog>();
   private playerAssets = new Map<string, PlayerAssetRecord>();
+  private brandPacks: BrandPack[] = BUILTIN_BRAND_PACKS.map((p) => structuredClone(p));
   private settings: FactorySettings = { ...DEFAULT_FACTORY_SETTINGS };
   private checkpoint: BatchCheckpoint | null = null;
 
@@ -394,9 +442,26 @@ export class MemoryFactoryStore implements FactoryStorageAdapter {
     this.checkpoint = checkpoint ? structuredClone(checkpoint) : null;
   }
 
+  async getBrandPacks(): Promise<BrandPack[]> {
+    return structuredClone(this.brandPacks);
+  }
+
+  async saveBrandPacks(packs: BrandPack[]): Promise<void> {
+    const merged = new Map<string, BrandPack>();
+    for (const b of BUILTIN_BRAND_PACKS) {
+      merged.set(b.id, structuredClone(b));
+    }
+    for (const p of packs) {
+      if (p && typeof p.id === 'string') {
+        merged.set(p.id, structuredClone(p));
+      }
+    }
+    this.brandPacks = Array.from(merged.values());
+  }
+
   async exportFullBundle(): Promise<FactoryBackupBundle> {
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: new Date().toISOString(),
       app: 'MAYDAN_FOOTBALL_REEL_ENGINE',
       ideas: await this.getAllIdeas(),
@@ -404,6 +469,7 @@ export class MemoryFactoryStore implements FactoryStorageAdapter {
       settings: await this.getSettings(),
       checkpoint: await this.getBatchCheckpoint(),
       playerAssets: await this.getAllPlayerAssets(),
+      brandPacks: await this.getBrandPacks(),
     };
   }
 
@@ -445,6 +511,9 @@ export class MemoryFactoryStore implements FactoryStorageAdapter {
       this.settings = structuredClone({ ...DEFAULT_FACTORY_SETTINGS, ...bundle.settings, id: 'singleton' });
     }
     this.checkpoint = bundle.checkpoint ? structuredClone(bundle.checkpoint) : null;
+    if (Array.isArray(bundle.brandPacks) && bundle.brandPacks.length > 0) {
+      await this.saveBrandPacks(bundle.brandPacks);
+    }
     return {
       importedIdeas: bundle.ideas.length,
       importedPerformance: perfList.length,

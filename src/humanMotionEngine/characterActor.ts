@@ -1,0 +1,533 @@
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Scene } from '@babylonjs/core/scene';
+import { AnimationController } from './animationController';
+import {
+  AthleteAwarenessState,
+  AwarenessPeerSnapshot,
+  createInitialAthleteAwarenessState,
+  stepAthleteAwareness,
+} from './athleteReactionMath';
+import { BallActorProxy } from './ballPhysicsMath';
+import { loadDefaultSkinnedHumanoid } from './characterAssetLoader';
+import { createPlayerTacticalBadge } from './characterRegistry';
+import { RuntimeFootIKSolver } from './footIkSolver';
+import { ActorAgentState, stepActorAgentLocomotion } from './locomotionMath';
+import { createProceduralFootballerRig, LoadedCharacterRig } from './proceduralFootballRig';
+import {
+  ActorSummarySnapshot,
+  BallStateSnapshot,
+  DribbleStyle,
+  FootIKDiagnostics,
+  MAYDAN_3D_PITCH_BOUNDS,
+  PitchZoneBounds,
+  PlayerRole,
+  ScenarioPlayerSpec,
+  TeamSide,
+} from './types';
+
+export interface CharacterActorCallbacks {
+  onAnimationContact?: (actorId: string) => void;
+}
+
+/**
+ * Reusable Multi-Player CharacterActor.
+ * Each player owns an independent character rig instance, skeleton, AnimationController,
+ * locomotion state, and runtime Two-Bone Foot IK solver while sharing the Scene and Ball.
+ */
+export class CharacterActor {
+  public readonly id: string;
+  public readonly label: string;
+  public readonly jerseyNumber: number;
+  public readonly team: TeamSide;
+  public readonly role: PlayerRole;
+
+  public readonly anchorNode: TransformNode;
+  public readonly animationController = new AnimationController();
+  public readonly footIkSolver = new RuntimeFootIKSolver();
+
+  private rig: LoadedCharacterRig | null = null;
+  private badge: { dispose: () => void } | null = null;
+  private agentState: ActorAgentState;
+  private awarenessState: AthleteAwarenessState = createInitialAthleteAwarenessState();
+  private unsubContact: (() => void) | null = null;
+  private disposed = false;
+  private receiveCushionTimerSec = 0;
+  private receiveCushionDurationSec = 0.36;
+
+  // Scratch quaternion to avoid per-frame allocations
+  private readonly tmpHeadingQuat = new Quaternion();
+
+  constructor(
+    spec: ScenarioPlayerSpec,
+    private readonly scene: Scene,
+    private readonly callbacks?: CharacterActorCallbacks
+  ) {
+    this.id = spec.id;
+    this.label = spec.label;
+    this.jerseyNumber = spec.jerseyNumber;
+    this.team = spec.team;
+    this.role = spec.role;
+
+    this.anchorNode = new TransformNode(`actor_anchor_${spec.id}`, scene);
+    this.anchorNode.position.set(spec.startX, 0, spec.startZ);
+    Quaternion.RotationYawPitchRollToRef(
+      (spec.startHeadingDeg * Math.PI) / 180,
+      0,
+      0,
+      this.tmpHeadingQuat
+    );
+    this.anchorNode.rotationQuaternion = this.tmpHeadingQuat.clone();
+
+    this.agentState = {
+      id: spec.id,
+      x: spec.startX,
+      z: spec.startZ,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      headingDeg: spec.startHeadingDeg,
+      turnRateDegPerSec: 0,
+      locomotionState: 'idle',
+      targetX: null,
+      targetZ: null,
+      pace: 'jog',
+      facingOverrideDeg: null,
+      isShielding: false,
+      isIntercepting: false,
+      dribbleStyle: null,
+    };
+
+    this.unsubContact = this.animationController.onContactEvent((ev) => {
+      if (
+        ev.type === 'shot-release' ||
+        ev.type === 'pass-release' ||
+        ev.type === 'ball-trap' ||
+        ev.type === 'foot-strike'
+      ) {
+        this.callbacks?.onAnimationContact?.(this.id);
+      }
+    });
+  }
+
+  public attachRig(rig: LoadedCharacterRig, showOverheadBadge: boolean): void {
+    this.badge?.dispose();
+    this.rig?.dispose();
+
+    this.rig = rig;
+    rig.rootNode.parent = this.anchorNode;
+    rig.rootNode.position.x = 0;
+    rig.rootNode.position.z = 0;
+    rig.rootNode.rotationQuaternion = Quaternion.Identity();
+
+    this.animationController.bindAnimationGroups(
+      rig.animationGroups,
+      rig.metadata.clipProvenance
+    );
+    this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
+    this.footIkSolver.bindSkeleton(rig.skeletons[0] ?? null);
+
+    this.badge = createPlayerTacticalBadge({
+      scene: this.scene,
+      parent: this.anchorNode,
+      actorId: this.id,
+      jerseyNumber: this.jerseyNumber,
+      role: this.role,
+      team: this.team,
+      showOverheadBadge,
+    });
+  }
+
+  public async loadDefaultSkinnedRig(
+    shadowGenerator: ShadowGenerator | null,
+    showOverheadBadge: boolean
+  ): Promise<LoadedCharacterRig> {
+    try {
+      const rig = await loadDefaultSkinnedHumanoid(this.scene, shadowGenerator, {
+        team: this.team,
+        instanceTag: `${this.id}_${Date.now().toString(36)}`,
+        includeCmuMocap: true,
+      });
+      if (this.disposed) {
+        rig.dispose();
+        return rig;
+      }
+      this.attachRig(rig, showOverheadBadge);
+      return rig;
+    } catch {
+      const fallback = createProceduralFootballerRig(this.scene, shadowGenerator);
+      if (this.disposed) {
+        fallback.dispose();
+        return fallback;
+      }
+      this.attachRig(fallback, showOverheadBadge);
+      return fallback;
+    }
+  }
+
+  public loadProceduralFallback(
+    shadowGenerator: ShadowGenerator | null,
+    showOverheadBadge: boolean
+  ): LoadedCharacterRig {
+    const fallback = createProceduralFootballerRig(this.scene, shadowGenerator);
+    this.attachRig(fallback, showOverheadBadge);
+    return fallback;
+  }
+
+  public setMoveCommand(params: {
+    targetX: number | null;
+    targetZ: number | null;
+    pace?: ActorAgentState['pace'];
+    facingOverrideDeg?: number | null;
+    isShielding?: boolean;
+    isIntercepting?: boolean;
+    dribbleStyle?: DribbleStyle | null;
+  }): void {
+    this.agentState = {
+      ...this.agentState,
+      targetX: params.targetX,
+      targetZ: params.targetZ,
+      pace: params.pace ?? this.agentState.pace,
+      facingOverrideDeg:
+        params.facingOverrideDeg !== undefined
+          ? params.facingOverrideDeg
+          : null,
+      isShielding: params.isShielding ?? false,
+      isIntercepting: params.isIntercepting ?? false,
+      dribbleStyle:
+        params.dribbleStyle !== undefined ? params.dribbleStyle : this.agentState.dribbleStyle,
+    };
+  }
+
+  public resetToSpec(spec: ScenarioPlayerSpec): void {
+    this.agentState = {
+      id: spec.id,
+      x: spec.startX,
+      z: spec.startZ,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      headingDeg: spec.startHeadingDeg,
+      turnRateDegPerSec: 0,
+      locomotionState: 'idle',
+      targetX: null,
+      targetZ: null,
+      pace: 'jog',
+      facingOverrideDeg: null,
+      isShielding: false,
+      isIntercepting: false,
+      dribbleStyle: null,
+    };
+    this.awarenessState = createInitialAthleteAwarenessState();
+    this.receiveCushionTimerSec = 0;
+    this.syncAnchorTransform();
+    this.footIkSolver.resetState(this.rig?.skeletons[0] ?? null);
+    this.animationController.resetForTimeline();
+  }
+
+  public updateAwareness(
+    peers: AwarenessPeerSnapshot[],
+    ball: BallStateSnapshot,
+    dtSec: number
+  ): AthleteAwarenessState {
+    if (dtSec <= 0) return this.awarenessState;
+    this.awarenessState = stepAthleteAwareness({
+      prev: this.awarenessState,
+      actor: {
+        id: this.id,
+        team: this.team,
+        role: this.role,
+        x: this.agentState.x,
+        z: this.agentState.z,
+        vx: this.agentState.vx,
+        vz: this.agentState.vz,
+        speedMps: this.agentState.speedMps,
+        headingDeg: this.agentState.headingDeg,
+        locomotionState: this.agentState.locomotionState,
+        targetX: this.agentState.targetX,
+        targetZ: this.agentState.targetZ,
+        isShielding: this.agentState.isShielding,
+        isIntercepting: this.agentState.isIntercepting,
+        hasBall: ball.ownerActorId === this.id,
+        activeDribbleStyle: this.agentState.dribbleStyle ?? ball.activeDribbleStyle ?? null,
+      },
+      peers,
+      ball,
+      dtSec,
+    });
+    return this.awarenessState;
+  }
+
+  public getAwarenessState(): AthleteAwarenessState {
+    return this.awarenessState;
+  }
+
+  public getAwarenessPeerSnapshot(): AwarenessPeerSnapshot {
+    return {
+      id: this.id,
+      team: this.team,
+      role: this.role,
+      x: this.agentState.x,
+      z: this.agentState.z,
+      vx: this.agentState.vx,
+      vz: this.agentState.vz,
+      speedMps: this.agentState.speedMps,
+      headingDeg: this.agentState.headingDeg,
+    };
+  }
+
+  /**
+   * Triggers a deterministic procedural first-touch receiving foot cushion envelope
+   * (no dedicated mocap clip exists for receiving; Foot IK softens ankle contact).
+   */
+  public triggerProceduralReceiveCue(durationSec = 0.36): void {
+    this.receiveCushionDurationSec = Math.max(0.2, durationSec);
+    this.receiveCushionTimerSec = this.receiveCushionDurationSec;
+  }
+
+  public getReceiveCushionWeight(): number {
+    if (this.receiveCushionTimerSec <= 0 || this.receiveCushionDurationSec <= 0.01) {
+      const oneShot = this.animationController.getActiveOneShotState();
+      if (oneShot.state === 'receive') {
+        return Math.sin(oneShot.normalizedTime * Math.PI);
+      }
+      return 0;
+    }
+    const progress = 1 - this.receiveCushionTimerSec / this.receiveCushionDurationSec;
+    return Math.max(0, Math.sin(Math.max(0, Math.min(1, progress)) * Math.PI));
+  }
+
+  /**
+   * Syncs actor transform from external single-player MovementController snapshot.
+   */
+  public syncExternalLocomotion(params: {
+    x: number;
+    z: number;
+    vx: number;
+    vz: number;
+    speedMps: number;
+    headingDeg: number;
+    turnRateDegPerSec: number;
+    locomotionState: ActorAgentState['locomotionState'];
+  }): void {
+    this.agentState = {
+      ...this.agentState,
+      x: params.x,
+      z: params.z,
+      vx: params.vx,
+      vz: params.vz,
+      speedMps: params.speedMps,
+      headingDeg: params.headingDeg,
+      turnRateDegPerSec: params.turnRateDegPerSec,
+      locomotionState: params.locomotionState,
+    };
+    this.syncAnchorTransform();
+  }
+
+  public stepAutonomousLocomotion(
+    dtSec: number,
+    paused: boolean,
+    bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
+  ): void {
+    if (!paused) {
+      if (this.receiveCushionTimerSec > 0) {
+        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+      }
+      this.agentState = stepActorAgentLocomotion(
+        this.agentState,
+        dtSec,
+        bounds,
+        this.awarenessState.locomotionUrgencyScale
+      );
+      this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
+      this.animationController.update(dtSec, this.agentState.speedMps);
+    }
+    this.syncAnchorTransform();
+  }
+
+  /**
+   * Advances actor locomotion and animation controller purely deterministically
+   * (used during timeline reconstruction and fixed-step evaluation).
+   */
+  public stepDeterministicLocomotion(
+    dtSec: number,
+    bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
+  ): void {
+    if (this.receiveCushionTimerSec > 0) {
+      this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+    }
+    this.agentState = stepActorAgentLocomotion(
+      this.agentState,
+      dtSec,
+      bounds,
+      this.awarenessState.locomotionUrgencyScale
+    );
+    this.animationController.setTargetLocomotionState(this.agentState.locomotionState, true);
+    this.animationController.update(dtSec, this.agentState.speedMps, {
+      deterministicReplay: true,
+    });
+  }
+
+  /**
+   * Commits deterministic simulation state (transform + exact AnimationGroup frames/weights)
+   * onto Babylon scene nodes.
+   */
+  public syncVisualStateFromSimulation(): void {
+    this.syncAnchorTransform();
+    this.animationController.syncAnimationGroupsToState();
+  }
+
+  public updateAnimationOnly(dtSec: number, paused: boolean): void {
+    if (!paused) {
+      if (this.receiveCushionTimerSec > 0) {
+        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+      }
+      this.animationController.update(dtSec, this.agentState.speedMps);
+    }
+    this.syncAnchorTransform();
+  }
+
+  public syncAnchorTransform(): void {
+    this.anchorNode.position.x = this.agentState.x;
+    this.anchorNode.position.z = this.agentState.z;
+    Quaternion.RotationYawPitchRollToRef(
+      (this.agentState.headingDeg * Math.PI) / 180,
+      0,
+      0,
+      this.tmpHeadingQuat
+    );
+    if (!this.anchorNode.rotationQuaternion) {
+      this.anchorNode.rotationQuaternion = this.tmpHeadingQuat.clone();
+    } else {
+      this.anchorNode.rotationQuaternion.copyFrom(this.tmpHeadingQuat);
+    }
+  }
+
+  public applySeparationPosition(x: number, z: number, vx?: number, vz?: number): void {
+    this.agentState.x = x;
+    this.agentState.z = z;
+    if (vx !== undefined && vz !== undefined) {
+      this.agentState.vx = vx;
+      this.agentState.vz = vz;
+      this.agentState.speedMps = Math.hypot(vx, vz);
+    }
+    this.anchorNode.position.x = x;
+    this.anchorNode.position.z = z;
+  }
+
+  public restorePreIKPose(): void {
+    this.footIkSolver.restorePreIKPose(null, true);
+  }
+
+  public setFootIkEnabled(enabled: boolean): void {
+    this.footIkSolver.setEnabled(enabled, this.rig?.skeletons[0] ?? null);
+  }
+
+  public solveFootIKPostAnimation(
+    dtSec: number,
+    ballPos?: { x: number; y: number; z: number } | null
+  ): FootIKDiagnostics {
+    const oneShot = this.animationController.getActiveOneShotState();
+    const stridePhase = this.animationController.getActiveNormalizedTime();
+    const stepoverCue =
+      this.agentState.dribbleStyle === 'stepover' && this.agentState.speedMps > 0.8
+        ? {
+            foot: (stridePhase < 0.5 ? 'right' : 'left') as 'left' | 'right',
+            liftProgress: stridePhase < 0.5 ? stridePhase * 2 : (stridePhase - 0.5) * 2,
+          }
+        : null;
+
+    return this.footIkSolver.solvePostAnimation({
+      dtSec,
+      headingDeg: this.agentState.headingDeg,
+      speedMps: this.agentState.speedMps,
+      accelMps2: this.agentState.accelMps2 ?? 0,
+      turnRateDegPerSec: this.agentState.turnRateDegPerSec,
+      isBraking: this.agentState.locomotionState === 'brake',
+      skeleton: this.rig?.skeletons[0] ?? null,
+      actionContext: {
+        activeAction: oneShot.state,
+        strikeFoot: oneShot.foot,
+        actionNormalizedTime: oneShot.normalizedTime,
+        ballPos: ballPos ?? null,
+        receiveCushionWeight: this.getReceiveCushionWeight(),
+        isShielding: this.agentState.isShielding,
+        stepoverCue,
+        awareness: {
+          headYawDeg: this.awarenessState.headYawDeg,
+          headPitchDeg: this.awarenessState.headPitchDeg,
+          neckYawDeg: this.awarenessState.neckYawDeg,
+          neckPitchDeg: this.awarenessState.neckPitchDeg,
+          torsoLeanOffsetRad: this.awarenessState.torsoLeanOffsetRad,
+          torsoBankOffsetRad: this.awarenessState.torsoBankOffsetRad,
+          torsoTwistOffsetRad: this.awarenessState.torsoTwistOffsetRad,
+          anticipationCrouchM: this.awarenessState.anticipationCrouchM,
+        },
+      },
+    });
+  }
+
+  public getBallProxy(): BallActorProxy {
+    const oneShot = this.animationController.getActiveOneShotState();
+    return {
+      id: this.id,
+      team: this.team,
+      x: this.agentState.x,
+      z: this.agentState.z,
+      vx: this.agentState.vx,
+      vz: this.agentState.vz,
+      headingDeg: this.agentState.headingDeg,
+      turnRateDegPerSec: this.agentState.turnRateDegPerSec,
+      isShielding: this.agentState.isShielding,
+      isIntercepting: this.agentState.isIntercepting,
+      dribbleStyle: this.agentState.dribbleStyle ?? null,
+      stridePhase: this.animationController.getActiveNormalizedTime(),
+      activeAction: oneShot.state,
+      strikeFoot: oneShot.foot,
+      actionNormalizedTime: oneShot.normalizedTime,
+    };
+  }
+
+  public getAgentState(): ActorAgentState {
+    return this.agentState;
+  }
+
+  public getRig(): LoadedCharacterRig | null {
+    return this.rig;
+  }
+
+  public getSummary(ballOwnerActorId: string | null): ActorSummarySnapshot {
+    return {
+      id: this.id,
+      label: this.label,
+      jerseyNumber: this.jerseyNumber,
+      team: this.team,
+      role: this.role,
+      x: Number(this.agentState.x.toFixed(2)),
+      z: Number(this.agentState.z.toFixed(2)),
+      speedMps: Number(this.agentState.speedMps.toFixed(2)),
+      headingDeg: Number(this.agentState.headingDeg.toFixed(1)),
+      locomotionState: this.agentState.locomotionState,
+      activeClipName: this.animationController.getState().activeClipName,
+      hasBall: ballOwnerActorId === this.id,
+      footIkActive: this.footIkSolver.getDiagnostics().solverStatus === 'active',
+      reactionTag: this.awarenessState.reactionTag,
+      headYawDeg: Number((this.awarenessState.headYawDeg + this.awarenessState.neckYawDeg).toFixed(1)),
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.unsubContact?.();
+    this.unsubContact = null;
+    this.badge?.dispose();
+    this.badge = null;
+    this.rig?.dispose();
+    this.rig = null;
+    if (!this.anchorNode.isDisposed()) {
+      this.anchorNode.dispose();
+    }
+  }
+}

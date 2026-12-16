@@ -1,0 +1,783 @@
+import { Animation } from '@babylonjs/core/Animations/animation';
+import { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { getDefaultContactEventsForClip } from './animationLibrary';
+import { classifyAnimationClipName, getReferenceSpeedForState } from './assetValidation';
+import { computeNormalizedBlendWeights } from './blendMath';
+import { computeCadenceSpeedRatio } from './retargetingMath';
+import {
+  AnimationCategory,
+  AnimationClipInfo,
+  AnimationContactEvent,
+  AnimationControllerState,
+  AnimationOriginType,
+  ClipProvenanceMetadata,
+  HumanLocomotionState,
+} from './types';
+
+export { computeNormalizedBlendWeights };
+
+export interface BlendWeightEntry {
+  name: string;
+  weight: number;
+}
+
+export type AnimationContactEventListener = (
+  event: AnimationContactEvent,
+  clipName: string
+) => void;
+
+interface ManagedClip {
+  group: AnimationGroup;
+  category: AnimationCategory;
+  originType: AnimationOriginType;
+  mappedState: HumanLocomotionState | 'custom';
+  loop: boolean;
+  durationSec: number;
+  weight: number;
+  normalizedTime: number;
+  sourceLabel?: string;
+  retargeted?: boolean;
+  rootMotionMode?: 'in-place' | 'root-motion-stripped';
+  referenceSpeedMps: number;
+  contactEvents: AnimationContactEvent[];
+  primaryFoot: 'left' | 'right' | 'both';
+}
+
+export class AnimationController {
+  private clips: ManagedClip[] = [];
+  private activeClipName: string | null = null;
+  private targetState: HumanLocomotionState = 'idle';
+  private manualClipOverride: string | null = null;
+  private oneShotRemainingSec = 0;
+  private activeOneShotState: 'kick' | 'pass' | 'receive' | null = null;
+  private activeOneShotFoot: 'left' | 'right' = 'right';
+  private oneShotTotalDurationSec = 0;
+  private activeClipElapsedSec = 0;
+  private prevNormalizedTime = 0;
+  private currentNormalizedTime = 0;
+  private firedOneShotEventIds = new Set<string>();
+  private contactListeners = new Set<AnimationContactEventListener>();
+  private blendDurationSec = 0.16;
+  private playbackSpeed = 1.0;
+  private effectiveCadenceRatio = 1.0;
+  private paused = false;
+
+  public onContactEvent(listener: AnimationContactEventListener): () => void {
+    this.contactListeners.add(listener);
+    return () => {
+      this.contactListeners.delete(listener);
+    };
+  }
+
+  public bindAnimationGroups(
+    groups: AnimationGroup[],
+    provenanceList?: ClipProvenanceMetadata[]
+  ): void {
+    const provByName = new Map<string, ClipProvenanceMetadata>();
+    for (const p of provenanceList ?? []) {
+      provByName.set(p.clipName, p);
+    }
+
+    this.clips = groups.map((group) => {
+      const prov = provByName.get(group.name);
+      const mappedState = prov?.mappedState ?? classifyAnimationClipName(group.name);
+      const isOneShot =
+        prov !== undefined
+          ? !prov.loop
+          : mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive' || mappedState === 'jump_land';
+      const fps = group.targetedAnimations[0]?.animation.framePerSecond || 30;
+      const frameSpan = Math.max(0.01, group.to - group.from);
+      const durationSec = prov?.durationSec ?? Number((frameSpan / fps).toFixed(2));
+      group.stop();
+      // AnimationController owns cross-fading via normalized per-clip weights (`computeNormalizedBlendWeights`).
+      // Leaving Babylon's property-level `enableBlending = true` captures stale/rest T-pose `_originalBlendValue`
+      // on fresh `start()` calls and freezes paused seeks (`seekScenarioTo`) at `_blendingFactor = 0`.
+      group.enableBlending = false;
+      for (const ta of group.targetedAnimations) {
+        ta.animation.enableBlending = false;
+      }
+      group.setWeightForAllAnimatables(0);
+      const contactEvents = prov?.contactEvents ?? getDefaultContactEventsForClip(group.name, mappedState);
+      return {
+        group,
+        category: prov?.category ?? 'locomotion',
+        originType: prov?.originType ?? 'externally-authored',
+        mappedState,
+        loop: !isOneShot,
+        durationSec,
+        weight: 0,
+        normalizedTime: 0,
+        sourceLabel: prov?.sourceLabel,
+        retargeted: prov?.retargeted,
+        rootMotionMode: prov?.rootMotionMode ?? 'in-place',
+        referenceSpeedMps: prov?.referenceSpeedMps ?? getReferenceSpeedForState(mappedState),
+        contactEvents,
+        primaryFoot:
+          contactEvents[0]?.foot ??
+          (/left/i.test(group.name) ? 'left' : 'right'),
+      };
+    });
+
+    this.resetForTimeline();
+  }
+
+  /**
+   * Completely resets animation controller state to t = 0 (idle pose, clean blend weights,
+   * cleared one-shot timers and contact-event flags) so deterministic timeline reconstruction
+   * always starts from an identical baseline.
+   */
+  public resetForTimeline(): void {
+    this.targetState = 'idle';
+    this.manualClipOverride = null;
+    this.oneShotRemainingSec = 0;
+    this.activeOneShotState = null;
+    this.activeOneShotFoot = 'right';
+    this.oneShotTotalDurationSec = 0;
+    this.activeClipElapsedSec = 0;
+    this.prevNormalizedTime = 0;
+    this.currentNormalizedTime = 0;
+    this.firedOneShotEventIds.clear();
+    this.effectiveCadenceRatio = 1.0;
+
+    for (const clip of this.clips) {
+      clip.weight = 0;
+      clip.normalizedTime = 0;
+      clip.group.stop();
+      clip.group.setWeightForAllAnimatables(0);
+    }
+
+    const idleClip = this.findClipForState('idle') ?? this.clips[0] ?? null;
+    this.activeClipName = idleClip ? idleClip.group.name : null;
+    if (idleClip) {
+      idleClip.weight = 1;
+      idleClip.normalizedTime = 0;
+      idleClip.group.reset();
+      idleClip.group.start(true, this.playbackSpeed, idleClip.group.from, idleClip.group.to, false);
+      idleClip.group.setWeightForAllAnimatables(1);
+      idleClip.group.goToFrame(idleClip.group.from);
+      if (this.paused) {
+        idleClip.group.pause();
+      }
+    }
+  }
+
+  public getContactNormalizedTimeForState(state: 'kick' | 'pass' | 'receive'): number {
+    const clip = this.findClipForState(state);
+    if (!clip || clip.contactEvents.length === 0) {
+      return state === 'kick' ? 0.634 : state === 'pass' ? 0.447 : 0.42;
+    }
+    return clip.contactEvents[0]?.normalizedTime ?? 0.5;
+  }
+
+  private findClipForState(
+    state: HumanLocomotionState,
+    preferredFoot?: 'left' | 'right'
+  ): ManagedClip | null {
+    if (preferredFoot && (state === 'pass' || state === 'kick')) {
+      const footExact = this.clips.find(
+        (c) => c.mappedState === state && c.primaryFoot === preferredFoot
+      );
+      if (footExact) return footExact;
+    }
+
+    const exact = this.clips.find((c) => c.mappedState === state);
+    if (exact) return exact;
+
+    if (state === 'pass') {
+      if (preferredFoot) {
+        const kickFootMatch = this.clips.find(
+          (c) => c.mappedState === 'kick' && c.primaryFoot === preferredFoot
+        );
+        if (kickFootMatch) return kickFootMatch;
+      }
+      return this.clips.find((c) => c.mappedState === 'kick') ?? null;
+    }
+    if (state === 'shield') {
+      return (
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'strafe_left' || state === 'strafe_right') {
+      return (
+        this.clips.find((c) => c.mappedState === 'strafe_left') ??
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips.find((c) => c.mappedState === 'jog') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'backward') {
+      return (
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'turn_left' || state === 'turn_right') {
+      return (
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'jog') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'brake') {
+      return (
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'walk') {
+      return (
+        this.clips.find((c) => c.mappedState === 'jog') ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'jockey') {
+      return (
+        this.clips.find((c) => c.mappedState === 'strafe_left') ??
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips.find((c) => c.mappedState === 'jog') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (state === 'sprint') {
+      return this.clips.find((c) => c.mappedState === 'jog') ?? this.clips[0] ?? null;
+    }
+    if (state === 'kick' || state === 'receive') {
+      return null;
+    }
+    return this.clips.find((c) => c.mappedState === 'idle') ?? this.clips[0] ?? null;
+  }
+
+  public setTargetLocomotionState(
+    state: HumanLocomotionState,
+    skipGroupPlayback = false
+  ): void {
+    this.targetState = state;
+    if (this.manualClipOverride) return;
+    if (this.oneShotRemainingSec > 0) return;
+
+    const clip = this.findClipForState(state);
+    if (clip && clip.group.name !== this.activeClipName) {
+      this.activateClip(clip, clip.loop, skipGroupPlayback);
+    }
+  }
+
+  public triggerOneShot(
+    state: 'kick' | 'pass' | 'receive',
+    skipGroupPlayback = false,
+    preferredFoot: 'left' | 'right' = 'right'
+  ): {
+    clipName: string | null;
+    durationSec: number;
+    contactNormalizedTime: number;
+    foot: 'left' | 'right';
+  } {
+    const clip = this.findClipForState(state, preferredFoot);
+    this.targetState = state;
+    this.manualClipOverride = null;
+    this.activeOneShotState = state;
+    const resolvedFoot: 'left' | 'right' =
+      clip && (clip.primaryFoot === 'left' || clip.primaryFoot === 'right')
+        ? clip.primaryFoot
+        : preferredFoot;
+    this.activeOneShotFoot = resolvedFoot;
+
+    if (!clip) {
+      this.oneShotRemainingSec = 0.42;
+      this.oneShotTotalDurationSec = 0.42;
+      this.activeClipElapsedSec = 0;
+      this.prevNormalizedTime = 0;
+      this.currentNormalizedTime = 0;
+      this.firedOneShotEventIds.clear();
+      return {
+        clipName: null,
+        durationSec: 0.42,
+        contactNormalizedTime: state === 'receive' ? 0.4 : 0.5,
+        foot: resolvedFoot,
+      };
+    }
+    this.oneShotRemainingSec = Math.max(0.45, clip.durationSec);
+    this.oneShotTotalDurationSec = this.oneShotRemainingSec;
+    this.activateClip(clip, false, skipGroupPlayback);
+    const contactNorm = clip.contactEvents[0]?.normalizedTime ?? (state === 'receive' ? 0.42 : 0.52);
+    return {
+      clipName: clip.group.name,
+      durationSec: clip.durationSec,
+      contactNormalizedTime: contactNorm,
+      foot: resolvedFoot,
+    };
+  }
+
+  public playClipByName(name: string, manualLock = true): void {
+    const clip = this.clips.find((c) => c.group.name === name);
+    if (!clip) return;
+    this.manualClipOverride = manualLock ? name : null;
+    this.oneShotRemainingSec = clip.loop ? 0 : clip.durationSec;
+    this.activateClip(clip, clip.loop);
+  }
+
+  public clearManualClipOverride(): void {
+    this.manualClipOverride = null;
+  }
+
+  private isPhaseCompatibleLocomotion(state: HumanLocomotionState | 'custom'): boolean {
+    return (
+      state === 'walk' ||
+      state === 'jog' ||
+      state === 'sprint' ||
+      state === 'jockey' ||
+      state === 'backward'
+    );
+  }
+
+  private getEffectiveBlendDurationSec(activeClip: ManagedClip | null): number {
+    if (!activeClip) return this.blendDurationSec;
+    if (
+      activeClip.mappedState === 'kick' ||
+      activeClip.mappedState === 'pass' ||
+      activeClip.mappedState === 'receive' ||
+      activeClip.mappedState === 'brake'
+    ) {
+      return Math.min(this.blendDurationSec, 0.11);
+    }
+    if (this.isPhaseCompatibleLocomotion(activeClip.mappedState) || activeClip.mappedState === 'idle') {
+      return Math.max(this.blendDurationSec, 0.21);
+    }
+    return this.blendDurationSec;
+  }
+
+  private activateClip(clip: ManagedClip, loop: boolean, skipGroupPlayback = false): void {
+    const prevClip = this.clips.find((c) => c.group.name === this.activeClipName) ?? null;
+    const shouldMatchStridePhase =
+      loop &&
+      clip.loop &&
+      clip.durationSec > 0.05 &&
+      prevClip !== null &&
+      this.isPhaseCompatibleLocomotion(prevClip.mappedState) &&
+      this.isPhaseCompatibleLocomotion(clip.mappedState);
+
+    const startNorm = shouldMatchStridePhase ? this.currentNormalizedTime % 1 : 0;
+
+    this.activeClipName = clip.group.name;
+    this.activeClipElapsedSec = startNorm * clip.durationSec;
+    this.prevNormalizedTime = startNorm;
+    this.currentNormalizedTime = startNorm;
+    clip.normalizedTime = startNorm;
+    this.firedOneShotEventIds.clear();
+    if (skipGroupPlayback || this.paused) return;
+    const speed = this.playbackSpeed * this.effectiveCadenceRatio;
+    if (!clip.group.isPlaying || !loop) {
+      clip.group.reset();
+      clip.group.start(loop, speed, clip.group.from, clip.group.to, false);
+      clip.group.setWeightForAllAnimatables(clip.weight);
+      if (startNorm > 0.001) {
+        const targetFrame = clip.group.from + startNorm * (clip.group.to - clip.group.from);
+        clip.group.goToFrame(targetFrame, true);
+      }
+    }
+  }
+
+  public setPlaybackSpeed(speed: number): void {
+    this.playbackSpeed = Math.max(0.2, Math.min(2.0, speed));
+    const applied = this.playbackSpeed * this.effectiveCadenceRatio;
+    for (const clip of this.clips) {
+      clip.group.speedRatio = applied;
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    for (const clip of this.clips) {
+      if (paused) {
+        clip.group.pause();
+      } else if (clip.weight > 0.01 || clip.group.name === this.activeClipName) {
+        clip.group.play(clip.loop);
+        clip.group.speedRatio = this.playbackSpeed * this.effectiveCadenceRatio;
+      }
+    }
+  }
+
+  public setBlendDurationSec(duration: number): void {
+    this.blendDurationSec = Math.max(0.05, Math.min(0.6, duration));
+  }
+
+  public update(
+    dtSec: number,
+    currentSpeedMps = 0,
+    options?: { deterministicReplay?: boolean }
+  ): void {
+    const deterministicReplay = options?.deterministicReplay ?? false;
+    if (!deterministicReplay && this.paused) return;
+
+    if (this.clips.length === 0) {
+      if (this.oneShotRemainingSec > 0) {
+        this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
+      }
+      return;
+    }
+
+    const activeClip = this.clips.find((c) => c.group.name === this.activeClipName) ?? null;
+
+    if (this.manualClipOverride || !activeClip || !activeClip.loop) {
+      this.effectiveCadenceRatio = 1.0;
+    } else {
+      this.effectiveCadenceRatio = computeCadenceSpeedRatio(
+        currentSpeedMps,
+        activeClip.referenceSpeedMps,
+        activeClip.mappedState
+      );
+    }
+    // `dtSec` is already in simulation seconds (`rawDtSec * timeScale` or fixed scenario dt);
+    // Babylon's AnimationGroup.speedRatio scales wall-clock playback by `playbackSpeed`.
+    const simTimeRate = this.effectiveCadenceRatio;
+
+    // Track active clip normalized progress & dispatch exact contact-time events
+    if (activeClip && activeClip.durationSec > 0.01) {
+      this.prevNormalizedTime = this.currentNormalizedTime;
+      this.activeClipElapsedSec += dtSec * simTimeRate;
+      const rawNorm = this.activeClipElapsedSec / activeClip.durationSec;
+      this.currentNormalizedTime = activeClip.loop
+        ? rawNorm % 1
+        : Math.min(1, rawNorm);
+      activeClip.normalizedTime = this.currentNormalizedTime;
+
+      for (const ev of activeClip.contactEvents) {
+        const crossed = activeClip.loop
+          ? (this.prevNormalizedTime <= ev.normalizedTime &&
+              this.currentNormalizedTime >= ev.normalizedTime) ||
+            (this.prevNormalizedTime > this.currentNormalizedTime &&
+              (ev.normalizedTime >= this.prevNormalizedTime ||
+                ev.normalizedTime <= this.currentNormalizedTime))
+          : !this.firedOneShotEventIds.has(ev.id) &&
+            this.currentNormalizedTime >= ev.normalizedTime;
+
+        if (crossed) {
+          if (!activeClip.loop) {
+            this.firedOneShotEventIds.add(ev.id);
+          }
+          for (const listener of this.contactListeners) {
+            listener(ev, activeClip.group.name);
+          }
+        }
+      }
+    }
+
+    if (this.oneShotRemainingSec > 0) {
+      this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
+
+      // Smooth action continuity: once pass/kick follow-through completes (norm >= 0.82),
+      // blend cleanly back into active movement instead of freezing through idle tail frames
+      const isStrikeFollowThroughDone =
+        (this.activeOneShotState === 'pass' || this.activeOneShotState === 'kick') &&
+        this.currentNormalizedTime >= 0.82 &&
+        currentSpeedMps > 0.45 &&
+        this.targetState !== 'idle' &&
+        this.targetState !== 'kick' &&
+        this.targetState !== 'pass' &&
+        this.targetState !== 'receive';
+
+      if (isStrikeFollowThroughDone) {
+        this.oneShotRemainingSec = 0;
+      }
+
+      if (this.oneShotRemainingSec === 0) {
+        this.activeOneShotState = null;
+        this.oneShotTotalDurationSec = 0;
+        if (!this.manualClipOverride) {
+          const nextClip = this.findClipForState(this.targetState);
+          if (nextClip && nextClip.group.name !== this.activeClipName) {
+            this.activateClip(nextClip, nextClip.loop, deterministicReplay);
+          }
+        }
+      }
+    }
+
+    const weightMap: Record<string, number> = {};
+    for (const c of this.clips) {
+      weightMap[c.group.name] = c.weight;
+    }
+
+    const activeBlendDuration = this.getEffectiveBlendDurationSec(activeClip);
+    const nextWeights = computeNormalizedBlendWeights(
+      weightMap,
+      this.clips.map((c) => c.group.name),
+      this.activeClipName,
+      dtSec,
+      activeBlendDuration
+    );
+
+    for (const clip of this.clips) {
+      const w = nextWeights[clip.group.name] ?? 0;
+      clip.weight = w;
+      const clipCadence =
+        this.manualClipOverride || !clip.loop
+          ? 1.0
+          : clip.group.name === this.activeClipName
+            ? this.effectiveCadenceRatio
+            : computeCadenceSpeedRatio(currentSpeedMps, clip.referenceSpeedMps, clip.mappedState);
+      const clipGroupSpeed = this.playbackSpeed * clipCadence;
+
+      if (clip.group.name !== this.activeClipName && w > 0.005 && clip.durationSec > 0.01) {
+        const nextNorm = clip.normalizedTime + (dtSec * clipCadence) / clip.durationSec;
+        clip.normalizedTime = clip.loop ? nextNorm % 1 : Math.min(1, nextNorm);
+      }
+      if (!deterministicReplay) {
+        clip.group.setWeightForAllAnimatables(w);
+        clip.group.speedRatio = clipGroupSpeed;
+        if (w <= 0.005 && clip.group.isPlaying && clip.group.name !== this.activeClipName) {
+          clip.group.stop();
+        } else if (w > 0.005 && !clip.group.isPlaying && clip.loop) {
+          clip.group.start(true, clipGroupSpeed, clip.group.from, clip.group.to, false);
+        }
+      }
+    }
+  }
+
+  /**
+   * Synchronizes Babylon AnimationGroups to exact deterministic weights and frame positions
+   * after timeline reconstruction or deterministic export stepping.
+   * Passing `forcePaused = true` freezes groups at `targetFrame` so `scene.render()` evaluates
+   * the exact deterministic pose without advancing animations by wall-clock time.
+   */
+  public syncAnimationGroupsToState(forcePaused = false): void {
+    const appliedSpeed = this.playbackSpeed * this.effectiveCadenceRatio;
+    const shouldPause = forcePaused || this.paused;
+
+    const activeClip = this.clips.find((c) => c.group.name === this.activeClipName) ?? null;
+    const relevantClips = this.clips.filter(
+      (clip) => clip.weight > 0.005 || (clip === activeClip && activeClip.weight <= 0.005)
+    );
+    if (relevantClips.length === 0 && activeClip) {
+      relevantClips.push(activeClip);
+    }
+
+    const relevantSet = new Set(relevantClips);
+    let weightSum = 0;
+    for (const c of relevantClips) {
+      weightSum += Math.max(0, c.weight);
+    }
+
+    const syncedEntries: Array<{ clip: ManagedClip; targetFrame: number; weight: number }> = [];
+
+    for (const clip of this.clips) {
+      if (!relevantSet.has(clip)) {
+        clip.group.stop();
+        clip.group.setWeightForAllAnimatables(0);
+        continue;
+      }
+
+      const norm =
+        clip.group.name === this.activeClipName ? this.currentNormalizedTime : clip.normalizedTime;
+      const targetFrame = clip.group.from + norm * (clip.group.to - clip.group.from);
+      const appliedWeight =
+        weightSum > 0.0001
+          ? Math.max(0, clip.weight) / weightSum
+          : clip === activeClip
+            ? 1
+            : 1 / relevantClips.length;
+
+      if (!clip.group.isStarted) {
+        clip.group.start(clip.loop, appliedSpeed, clip.group.from, clip.group.to, false);
+      } else {
+        clip.group.speedRatio = appliedSpeed;
+      }
+      clip.group.setWeightForAllAnimatables(appliedWeight);
+      // Direct synchronous evaluation (`useWeight = false`) avoids stale deferred `_lateAnimationHolders`
+      // overwriting Foot IK during paused seeks and keeps Animatable frame offsets synchronized.
+      clip.group.goToFrame(targetFrame, false);
+      if (shouldPause) {
+        if (clip.group.isPlaying) {
+          clip.group.pause();
+        }
+      } else if (!clip.group.isPlaying) {
+        clip.group.play(clip.loop);
+      }
+
+      if (appliedWeight > 0.0001) {
+        syncedEntries.push({ clip, targetFrame, weight: appliedWeight });
+      }
+    }
+
+    // When multiple clips are cross-fading, synchronously blend every targeted `(target, property)`
+    // across active clips so paused frames, seek jumps, and Foot IK see the true weighted pose.
+    if (syncedEntries.length > 1) {
+      const targetPropSamples = new Map<
+        object,
+        Map<
+          string,
+          {
+            dataType: number;
+            samples: Array<{ weight: number; value: unknown }>;
+          }
+        >
+      >();
+
+      for (const entry of syncedEntries) {
+        for (const ta of entry.clip.group.targetedAnimations) {
+          if (!ta.target || !ta.animation) continue;
+          const prop = ta.animation.targetProperty;
+          if (!prop) continue;
+          let propMap = targetPropSamples.get(ta.target);
+          if (!propMap) {
+            propMap = new Map();
+            targetPropSamples.set(ta.target, propMap);
+          }
+          let bucket = propMap.get(prop);
+          if (!bucket) {
+            bucket = { dataType: ta.animation.dataType, samples: [] };
+            propMap.set(prop, bucket);
+          }
+          const clampedFrame = Math.max(
+            entry.clip.group.from,
+            Math.min(entry.clip.group.to, entry.targetFrame)
+          );
+          bucket.samples.push({
+            weight: entry.weight,
+            value: ta.animation.evaluate(clampedFrame),
+          });
+        }
+      }
+
+      for (const [target, propMap] of targetPropSamples.entries()) {
+        const targetRecord = target as Record<string, unknown>;
+        for (const [prop, bucket] of propMap.entries()) {
+          if (bucket.samples.length === 0) continue;
+          if (bucket.samples.length === 1) {
+            const single = bucket.samples[0]!.value;
+            const dest = targetRecord[prop];
+            if (dest && typeof (dest as { copyFrom?: (v: unknown) => void }).copyFrom === 'function') {
+              (dest as { copyFrom: (v: unknown) => void }).copyFrom(single);
+            } else {
+              targetRecord[prop] = single;
+            }
+            continue;
+          }
+
+          let totalW = 0;
+          for (const s of bucket.samples) totalW += s.weight;
+          if (totalW <= 1e-6) continue;
+
+          if (bucket.dataType === Animation.ANIMATIONTYPE_QUATERNION) {
+            let accum: Quaternion | null = null;
+            let accumW = 0;
+            for (const s of bucket.samples) {
+              const q = s.value as Quaternion;
+              if (!q) continue;
+              if (!accum) {
+                accum = q.clone();
+                accumW = s.weight;
+              } else {
+                accumW += s.weight;
+                Quaternion.SlerpToRef(accum, q, s.weight / accumW, accum);
+              }
+            }
+            if (accum) {
+              const dest = targetRecord[prop];
+              if (dest instanceof Quaternion) {
+                dest.copyFrom(accum);
+              } else {
+                targetRecord[prop] = accum;
+              }
+            }
+          } else if (bucket.dataType === Animation.ANIMATIONTYPE_VECTOR3) {
+            const accum = new Vector3(0, 0, 0);
+            for (const s of bucket.samples) {
+              const v = s.value as Vector3;
+              if (!v) continue;
+              const nw = s.weight / totalW;
+              accum.x += v.x * nw;
+              accum.y += v.y * nw;
+              accum.z += v.z * nw;
+            }
+            const dest = targetRecord[prop];
+            if (dest instanceof Vector3) {
+              dest.copyFrom(accum);
+            } else {
+              targetRecord[prop] = accum;
+            }
+          } else if (bucket.dataType === Animation.ANIMATIONTYPE_FLOAT) {
+            let sum = 0;
+            for (const s of bucket.samples) {
+              sum += Number(s.value) * (s.weight / totalW);
+            }
+            targetRecord[prop] = sum;
+          }
+        }
+      }
+    }
+  }
+
+  public getActiveNormalizedTime(): number {
+    return this.currentNormalizedTime;
+  }
+
+  public getActiveOneShotState(): {
+    state: 'kick' | 'pass' | 'receive' | null;
+    foot: 'left' | 'right';
+    normalizedTime: number;
+    remainingSec: number;
+  } {
+    if (!this.activeOneShotState || this.oneShotRemainingSec <= 0) {
+      return { state: null, foot: 'right', normalizedTime: 0, remainingSec: 0 };
+    }
+    const norm =
+      this.oneShotTotalDurationSec > 0.01
+        ? Math.max(
+            0,
+            Math.min(1, 1 - this.oneShotRemainingSec / this.oneShotTotalDurationSec)
+          )
+        : this.currentNormalizedTime;
+    return {
+      state: this.activeOneShotState,
+      foot: this.activeOneShotFoot,
+      normalizedTime:
+        this.activeOneShotState === 'receive' ? norm : this.currentNormalizedTime,
+      remainingSec: this.oneShotRemainingSec,
+    };
+  }
+
+  public getState(): AnimationControllerState {
+    const clips: AnimationClipInfo[] = this.clips.map((c) => ({
+      name: c.group.name,
+      category: c.category,
+      originType: c.originType,
+      mappedState: c.mappedState,
+      durationSec: c.durationSec,
+      weight: Number(c.weight.toFixed(3)),
+      normalizedTime:
+        c.group.name === this.activeClipName
+          ? Number(this.currentNormalizedTime.toFixed(3))
+          : Number(c.normalizedTime.toFixed(3)),
+      isPlaying: c.group.isPlaying,
+      loop: c.loop,
+      sourceLabel: c.sourceLabel,
+      retargeted: c.retargeted,
+      rootMotionMode: c.rootMotionMode,
+      referenceSpeedMps: c.referenceSpeedMps,
+      contactEvents: c.contactEvents,
+    }));
+    return {
+      activeClipName: this.activeClipName,
+      targetState: this.targetState,
+      blendDurationSec: this.blendDurationSec,
+      playbackSpeed: this.playbackSpeed,
+      effectiveCadenceRatio: this.effectiveCadenceRatio,
+      paused: this.paused,
+      clips,
+    };
+  }
+}

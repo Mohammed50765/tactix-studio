@@ -64,6 +64,8 @@ export interface BallVisual {
   opacity: number;
   isShot: boolean;
   trail: Coord3D[];
+  /** Optional 3D trail color override ('emerald' for lofted green switch pass) */
+  trailColor?: 'gold' | 'emerald' | 'white';
 }
 
 export interface DashedLineVisual {
@@ -81,6 +83,7 @@ export interface PolygonOverlay {
   fill: string;
   stroke: string;
   opacity: number;
+  progress?: number;
 }
 
 export interface CorridorZone {
@@ -93,7 +96,7 @@ export interface CorridorZone {
 
 export interface CurvedArrowVisual {
   points: Coord[];
-  color: 'gold' | 'red' | 'emerald' | 'white';
+  color: 'gold' | 'red' | 'emerald' | 'white' | 'blue';
   progress: number;
   opacity: number;
   dashed: boolean;
@@ -137,6 +140,7 @@ export interface TurfZoneBoxVisual {
   label?: string;
   pulse: number; // 0..1
   opacity: number;
+  progress?: number;
 }
 
 export interface SaveCardVisual {
@@ -150,6 +154,15 @@ export interface SaveCardVisual {
   ruleLines?: Array<{ text: string; tone: 'gold' | 'emerald' }>;
 }
 
+export interface FollowCardVisual {
+  opacity: number;
+  handle: string;
+  channelBadgeLetter: string;
+  isEnglish?: boolean;
+  /** 0..1 animation progress across the final 4 seconds (cursor glide -> click ripple -> glowing gold Followed ✓) */
+  animProgress: number;
+}
+
 export interface ShieldArcVisual {
   x: number;
   y: number;
@@ -160,7 +173,7 @@ export interface ShieldArcVisual {
 }
 
 export interface PlayerCardFrameOverlay {
-  mode: 'play_like' | 'style_vs_style' | 'small_sided';
+  mode: 'play_like' | 'style_vs_style' | 'small_sided' | 'micro_weapon';
   /** 0 = centered intro card (0:00-0:03), 1 = sleek top-corner badge (0:03+) */
   morphT: number;
   opacity: number;
@@ -169,10 +182,47 @@ export interface PlayerCardFrameOverlay {
   positionCode: string;
   jerseyNumber: number;
   subtitle: string;
+  minimalBroadcastIntro?: boolean;
   comparePlayerId?: string;
   comparePlayerName?: string;
   compareJerseyNumber?: number;
   compareSubtitle?: string;
+}
+
+export interface BrandRenderPalette {
+  studioBg?: string;
+  stripeEven?: string;
+  stripeOdd?: string;
+  lineColor?: string;
+  accentGold?: string;
+  opponentSlate?: string;
+  watermarkHandle?: string;
+  watermarkOpacity?: number;
+}
+
+export interface MatchCutOverlayState {
+  imageDataUrl: string;
+  opacity: number;
+  badgeText?: string;
+}
+
+export interface BroadcastHudState {
+  sceneTag: string;
+  headline: string;
+  badgeType: 'x' | 'check' | 'vs';
+  slideProgress: number; // 0..1
+  topLeftBrand?: string;
+}
+
+export interface DualCutoutOverlayState {
+  active: boolean;
+  rightProgress: number; // 0..1
+  leftProgress: number; // 0..1
+  vsSnapProgress: number; // 0..1
+  exitProgress?: number; // 0..1
+  simultaneous?: boolean;
+  rightLabel?: string;
+  leftLabel?: string;
 }
 
 export interface MaydanFrameState {
@@ -211,9 +261,11 @@ export interface MaydanFrameState {
   polygons: PolygonOverlay[];
   corridor: CorridorZone | null;
   arrows: CurvedArrowVisual[];
-  /** Optional preset-specific 5v5 broadcast styling & tactical elements */
-  presetPitchType?: '7v7' | '5v5';
+  /** Optional preset-specific broadcast pitch styling & tactical elements */
+  presetPitchType?: '7v7' | '5v5' | '8v8';
   grassWatermarkText?: string;
+  /** 'formation' (default large translucent formation label) or 'center-circle-brand' (anti-theft MAYDAN inside center circle) */
+  grassWatermarkStyle?: 'formation' | 'center-circle-brand';
   opponentColorHex?: string;
   visionCones?: VisionConeVisual[];
   zoneBoxes?: TurfZoneBoxVisual[];
@@ -222,6 +274,8 @@ export interface MaydanFrameState {
   netRippleBottomStrength?: number;
   debatePillText?: string | null;
   saveCard?: SaveCardVisual | null;
+  /** Animated black & gold channel follow card with cursor click ripple (final 4 seconds) */
+  followCard?: FollowCardVisual | null;
   /** Optional pitch surface theme ('obsidian' default for 7v7/5v5, 'tactical-turf' dark realistic green for Reel 001) */
   pitchTheme?: 'obsidian' | 'tactical-turf';
   /** Optional realistic 3D football pentagon panel rendering */
@@ -237,6 +291,76 @@ export interface MaydanFrameState {
   playerCardOverlay?: PlayerCardFrameOverlay | null;
   /** Enables lightweight broadcast polish (obsidian caption pill + outer studio vignette) */
   cinematicBroadcastPolish?: boolean;
+  /** Optional White-Label Brand Pack colors & watermark */
+  brandPalette?: BrandRenderPalette;
+  /** Optional real-match freeze photo cross-dissolving into 3D tactical pitch */
+  matchCutOverlay?: MatchCutOverlayState | null;
+  /** Optional rich visual overlay effects for FC_AR_VIRAL_3ROLES_V1 */
+  viralOverlay?: ViralOverlayState;
+  /** Optional Broadcast HUD overlay (Top brand/tag + Glassmorphism alert card) */
+  broadcastHud?: BroadcastHudState | null;
+  /** Optional Staggered Dual VS / Single player PNG cutout overlay */
+  dualCutoutOverlay?: DualCutoutOverlayState | null;
+  /** Enables edge-to-edge 3D stadium + broadcast perspective framing */
+  stadiumFullBleed?: boolean;
+}
+
+export interface ViralExcuseLine {
+  text: string;
+  appearProgress: number; // 0..1
+  strikeProgress: number; // 0..1 red strikethrough sweep
+}
+
+export interface ViralOverlayState {
+  flashColor?: 'red' | 'green';
+  flashOpacity?: number;
+  rgbGlitchStrength?: number;
+  motionBlurStrength?: number;
+  desaturateBlueShift?: number; // 0..1 cool rewind grading
+  rewindTimecode?: string;
+  emptyGoalArrow?: { from: Coord; to: Coord; opacity: number };
+  kineticHeadline?: {
+    text: string;
+    tone: 'white-red-shadow' | 'gold' | 'red' | 'emerald' | 'white';
+    animation: 'pop' | 'slide_up' | 'typewriter';
+    animProgress: number; // 0..1
+    microShake?: number;
+    yRatio?: number;
+  };
+  excuseLines?: ViralExcuseLine[];
+  persistentBadges?: {
+    topLeft?: string;
+    topRight?: string;
+  };
+  ctaStack?: {
+    opacity: number;
+    mainText: string;
+    subText: string;
+  };
+  /** Optional glowing red X warning projected onto a forbidden 3D passing lane */
+  forbiddenPassX?: {
+    x: number;
+    y: number;
+    size?: number;
+    opacity: number;
+    progress?: number;
+  };
+  /** Optional multiple glowing red X warnings projected onto blocked passing lanes */
+  forbiddenPassXs?: Array<{
+    x: number;
+    y: number;
+    size?: number;
+    opacity: number;
+    progress?: number;
+  }>;
+  /** Optional crisp secondary sub-banner badge directly under the headline */
+  subBanner?: {
+    text: string;
+    tone?: 'emerald' | 'gold' | 'red';
+    opacity: number;
+  };
+  /** Optional subtle golden frame border (#FFD60A) for Scene 5 loop hold */
+  goldFrameOpacity?: number;
 }
 
 export function clamp01(v: number): number {

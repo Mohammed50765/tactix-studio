@@ -9,6 +9,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { GEMINI_TTS_VOICES, GeminiTtsVoiceId } from '../../audio/geminiVoices';
 import { loadStoredByokKeys, saveStoredByokKeys, StoredByokKeys } from '../aiProvider';
 import {
   AIProviderType,
@@ -184,15 +185,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(e) =>
                   setLocalSettings((prev) => ({
                     ...prev,
-                    preferredTtsVoice: e.target.value as FactorySettings['preferredTtsVoice'],
+                    preferredTtsVoice: e.target.value as GeminiTtsVoiceId,
                   }))
                 }
                 className="w-full bg-[#0B0D10] border border-[#242B36] rounded-lg px-3 py-2 text-xs text-[#F3F3EE]"
               >
-                <option value="Orus">Orus — حازم وسريع (الافتراضي)</option>
-                <option value="Fenrir">Fenrir — عميق وحماسي</option>
-                <option value="Charon">Charon — هادئ ورزين</option>
-                <option value="Puck">Puck — شبابي نشيط</option>
+                {GEMINI_TTS_VOICES.map((voice) => (
+                  <option key={voice.id} value={voice.id}>
+                    {voice.label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>

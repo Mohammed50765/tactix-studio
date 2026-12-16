@@ -2,7 +2,9 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { resolveGeminiTtsVoice } from './src/audio/geminiVoices.ts';
+import { naturalizeArabicTacticalText } from './src/factory/tacticalTextRules.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -140,8 +142,6 @@ interface GeminiTtsBody {
   model?: string;
   apiKeys?: string[] | string;
 }
-
-const ALLOWED_TTS_VOICES = new Set(['Fenrir', 'Charon', 'Orus', 'Puck']);
 
 interface GeminiJsonBody {
   prompt?: string;
@@ -322,6 +322,7 @@ async function startServer(): Promise<void> {
         voiceName?: string;
         pace?: 'natural' | 'energetic';
         language?: 'ar' | 'en';
+        voiceStylePrompt?: string;
         apiKeys?: string[] | string;
       };
       const keysToTry = resolveKeysToTry(body.apiKeys ?? req.headers['x-gemini-api-keys']);
@@ -335,7 +336,11 @@ async function startServer(): Promise<void> {
 
       const requestedLang: 'ar' | 'en' = body.language === 'en' ? 'en' : 'ar';
 
-      const scriptText = typeof body.script === 'string' ? body.script.trim() : '';
+      const rawScriptText = typeof body.script === 'string' ? body.script.trim() : '';
+      const scriptText =
+        requestedLang === 'ar' || /[\u0600-\u06FF]/.test(rawScriptText)
+          ? naturalizeArabicTacticalText(rawScriptText)
+          : rawScriptText;
       if (!scriptText) {
         res.status(400).json({
           code: 'TTS/EMPTY_SCRIPT',
@@ -347,14 +352,13 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const requestedVoice =
-        typeof body.voiceName === 'string' && ALLOWED_TTS_VOICES.has(body.voiceName.trim())
-          ? body.voiceName.trim()
-          : 'Fenrir';
+      const requestedVoice = resolveGeminiTtsVoice(body.voiceName, 'Orus');
       const requestedPace: 'natural' | 'energetic' =
         body.pace === 'energetic' ? 'energetic' : 'natural';
+      const customStylePrompt =
+        typeof body.voiceStylePrompt === 'string' ? body.voiceStylePrompt.trim() : '';
 
-      const cacheKey = `v3::${requestedLang}::${requestedVoice}::${scriptText}`;
+      const cacheKey = `v6::${requestedLang}::${requestedPace}::${requestedVoice}::${customStylePrompt}::${scriptText}`;
       const cachedHit = maydanTtsCache.get(cacheKey);
       if (cachedHit) {
         res.json({
@@ -370,10 +374,15 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const analystStyleInstruction =
+      const defaultStyleInstruction =
         requestedLang === 'en'
-          ? 'Read the following football tactical script straight through in crisp, confident, natural English like a sharp modern football analyst delivering an Instagram Reel — punchy cadence, zero robotic pauses, slight natural breath between sentences:'
-          : 'اقرأ النص التالي كاملاً بشكل متصل باللهجة العربية المحكية الطبيعية بنبرة محلل كرة قدم واثق وهادئ وواضح، بسرعة طبيعية متماسكة بدون استعجال ومع وقفة خفيفة طبيعية بين كل فقرة وأخرى:';
+          ? requestedPace === 'energetic'
+            ? 'Read the following football tactical script straight through in ONE continuous, fast-paced, energetic male football analyst voice built for Instagram Reels and YouTube Shorts — punchy delivery, crisp articulation, ZERO dead-air gaps or paragraph pauses between sentences:'
+            : 'Read the following football tactical script straight through in crisp, confident, natural English like a sharp modern football analyst delivering an Instagram Reel — punchy cadence, zero robotic pauses, slight natural breath between sentences:'
+          : requestedPace === 'energetic'
+            ? 'اقرأ النص التالي كاملاً بتدفق واحد متصل وسريع وحماسي بدون أي توقف أو سكتات بين الجمل والفقرات، بنبرة محلل كرة قدم واثق وحماسي لريلز إنستغرام وشورتس يوتيوب:'
+            : 'اقرأ النص التالي كاملاً بشكل متصل باللهجة العربية المحكية الطبيعية بنبرة محلل كرة قدم واثق وهادئ وواضح، بسرعة طبيعية متماسكة بدون استعجال ومع وقفة خفيفة طبيعية بين كل فقرة وأخرى:';
+      const analystStyleInstruction = customStylePrompt || defaultStyleInstruction;
       const wrappedPrompt = `${analystStyleInstruction}\n\n${scriptText}`;
 
       const nowMs = Date.now();
@@ -403,7 +412,7 @@ async function startServer(): Promise<void> {
         const client = getServerTtsClient(apiKey);
         for (const modelName of modelCandidates) {
           const isV38 = modelName.startsWith('gemini-3.8');
-          const voiceForModel = isV38 && requestedVoice === 'Orus' ? 'Charon' : requestedVoice;
+          const voiceForModel = requestedVoice;
           const partPayload = isV38
             ? { text: scriptText, speechMetadata: { style: analystStyleInstruction } }
             : { text: wrappedPrompt };
@@ -516,12 +525,12 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+      const text = /[\u0600-\u06FF]/.test(rawText)
+        ? naturalizeArabicTacticalText(rawText)
+        : rawText;
       const style = typeof body.style === 'string' ? body.style.trim() : '';
-      const requestedVoice =
-        typeof body.voiceName === 'string' && ALLOWED_TTS_VOICES.has(body.voiceName.trim())
-          ? body.voiceName.trim()
-          : 'Charon';
+      const requestedVoice = resolveGeminiTtsVoice(body.voiceName, 'Orus');
       const requestedModel =
         typeof body.model === 'string' && body.model.trim()
           ? body.model.trim()
@@ -561,7 +570,7 @@ async function startServer(): Promise<void> {
 
         for (const modelName of modelsToTry) {
           const isV38 = modelName.startsWith('gemini-3.8');
-          const voiceForModel = isV38 && requestedVoice === 'Orus' ? 'Charon' : requestedVoice;
+          const voiceForModel = requestedVoice;
           // Preserve raw untouched text for Mode 1 when no style is provided
           const partPayload =
             isV38 && style
@@ -636,23 +645,42 @@ async function startServer(): Promise<void> {
 
   app.post('/api/ai/generate-json', async (req, res) => {
     try {
-      const body = (req.body ?? {}) as GeminiJsonBody;
+      const body = (req.body ?? {}) as GeminiJsonBody & {
+        systemInstruction?: string;
+        fastThinking?: boolean;
+        stage?: string;
+        model?: string;
+      };
       const headerKeys = req.headers['x-gemini-api-keys'];
       const keysToTry = resolveKeysToTry(body.apiKeys ?? headerKeys);
 
       if (keysToTry.length === 0) {
         res.status(401).json({
+          ok: false,
+          status: 401,
           code: 'AI/AUTH_INVALID',
-          error: 'مفتاح Gemini غير مهيأ على الخادم.',
+          error: 'مفتاح Gemini غير مهيأ على الخادم (Settings > Secrets).',
         });
         return;
       }
 
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       if (!prompt) {
-        res.status(400).json({ code: 'AI/EMPTY_PROMPT', error: 'النص المطلوب فارغ.' });
+        res.status(400).json({
+          ok: false,
+          status: 400,
+          code: 'AI/EMPTY_PROMPT',
+          error: 'النص المطلوب فارغ.',
+        });
         return;
       }
+
+      const targetModel =
+        typeof body.model === 'string' && body.model.trim()
+          ? body.model.trim()
+          : 'gemini-3.5-flash-lite';
+      const systemInstruction =
+        typeof body.systemInstruction === 'string' ? body.systemInstruction.trim() : '';
 
       const parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }> = [];
       if (typeof body.audioBase64 === 'string' && body.audioBase64.trim()) {
@@ -669,6 +697,12 @@ async function startServer(): Promise<void> {
       let lastStatus = 500;
       const triedMaskedKeys: string[] = [];
 
+      const fastThinkingConfig = body.fastThinking
+        ? targetModel.startsWith('gemini-2.5')
+          ? { thinkingConfig: { thinkingBudget: 0 } }
+          : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {};
+
       for (const apiKey of keysToTry) {
         const masked = maskApiKeySuffix(apiKey);
         triedMaskedKeys.push(masked);
@@ -676,33 +710,46 @@ async function startServer(): Promise<void> {
 
         try {
           const response = await client.models.generateContent({
-            model: 'gemini-4-hydrogen',
+            model: targetModel,
             contents: { parts },
             config: {
+              ...(systemInstruction ? { systemInstruction } : {}),
               responseMimeType: 'application/json',
+              ...fastThinkingConfig,
             },
           });
 
-          const textOut = response.text ?? '';
-          res.json({ ok: true, jsonText: textOut, keyUsed: masked });
+          const textOut = (response.text ?? '').trim();
+          if (!textOut) {
+            throw new Error(`Empty response text from Gemini (stage: ${body.stage ?? 'json'}).`);
+          }
+          res.json({ ok: true, jsonText: textOut, keyUsed: masked, modelUsed: targetModel });
           return;
         } catch (err) {
           lastError = err;
           lastStatus = extractHttpStatus(err);
-          console.warn(`[AI/JSON] Key ${masked} failed with HTTP ${lastStatus}`);
+          console.warn(
+            `[AI/JSON${body.stage ? `:${body.stage}` : ''}] Key ${masked} failed with HTTP ${lastStatus}:`,
+            err instanceof Error ? err.message : String(err)
+          );
+          if (lastStatus === 401 || lastStatus === 403) {
+            break;
+          }
         }
       }
 
       const message = lastError instanceof Error ? lastError.message : 'تعذر توليد البيانات من Gemini.';
       const keysSummary = triedMaskedKeys.join(', ');
       res.status(lastStatus).json({
-        code: lastStatus === 429 ? 'AI/HTTP_429' : 'AI/SERVER_ERROR',
+        ok: false,
+        status: lastStatus,
+        code: lastStatus === 429 ? 'AI/HTTP_429' : `AI/HTTP_${lastStatus}`,
         triedKeys: triedMaskedKeys,
-        error: `[المفاتيح المجربة: ${keysSummary}] ${message}`,
+        error: `[HTTP ${lastStatus}] [المفاتيح المجربة: ${keysSummary}] ${message}`,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'تعذر توليد البيانات من Gemini.';
-      res.status(500).json({ code: 'AI/SERVER_ERROR', error: message });
+      res.status(500).json({ ok: false, status: 500, code: 'AI/SERVER_ERROR', error: message });
     }
   });
 
@@ -736,8 +783,9 @@ async function startServer(): Promise<void> {
 القواعد الصارمة:
 - ممنوع تماماً ذكر كلمة FIFA أو أي تحية تقليدية مثل "أهلاً بكم".
 - يجب أن يكون نص التعليق الصوتي (voiceoverScript) بين 85 و115 كلمة عربية فصيحة مشكّلة جزئياً بنبرة وثائقية حادة، مع وضع ثلاث نقاط "..." قبل كل كشف درامي لوقفة 0.4 ثانية، وأن ينتهي بسؤال اختباري مباشر للمشاهد عند الدقيقة 88:00.
-- يجب ربط المقارنة بطرفين أو دورين تكتيكيين (playerA و playerB) لكل منهما رقم قميص قصير (1-2 رقم مثل "10" و"7" أو "6" و"9") واسم دور مختصر (كلمة أو كلمتان).
-- يجب أن تكون جميع الكابشنات قصيرة جداً وحادة (2 إلى 4 كلمات كحد أقصى) لتناسب حدود أمان إنستغرام ريلز.
+- يجب ربط المقارنة بطرفين أو دورين تكتيكيين (playerA و playerB) لكل منهما رقم مركز قياسي (1 إلى 11 فقط مثل "10" و"7" أو "6" و"9") واسم دور مختصر (كلمة أو كلمتان).
+- ممنوع تماماً الإشارة للاعبين بأرقام قمصانهم داخل نص التعليق الصوتي أو الكابشنات العربية (ممنوع كتابة "لاعب 6" أو "رقم 9" أو "اللاعب 10")؛ استخدم أسماء الأدوار الطبيعية فقط ("الحارس"، "المدافع"، "الوسط"، "الجناح"، "المهاجم").
+- يجب أن تكون جميع الكابشنات والنصوص الظاهرة على اللوحة بالعربية الخالصة فقط بدون أي كلمات إنجليزية (مثل REWIND أو اختصارات المراكز)، وقصيرة جداً وحادة (2 إلى 4 كلمات كحد أقصى) لتناسب حدود أمان إنستغرام ريلز.
 
 أرجع JSON صالحاً فقط بهذا الشكل بالضبط:
 {
@@ -810,6 +858,528 @@ async function startServer(): Promise<void> {
       const message =
         err instanceof Error ? err.message : 'تعذر توليد سيناريو الحلقة من Gemini.';
       res.status(500).json({ code: 'PRODUCER/SERVER_ERROR', error: message });
+    }
+  });
+
+  app.post('/api/hq/agent-stage', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        stage?: string;
+        systemInstruction?: string;
+        prompt?: string;
+        apiKeys?: string[] | string;
+      };
+      const keysToTry = resolveKeysToTry(body.apiKeys ?? req.headers['x-gemini-api-keys']);
+      if (keysToTry.length === 0) {
+        res.status(401).json({
+          code: 'HQ/AUTH_INVALID',
+          error: 'مفتاح Gemini API غير مهيأ على الخادم. يرجى التحقق من Settings > Secrets.',
+        });
+        return;
+      }
+
+      const stage = typeof body.stage === 'string' && body.stage.trim() ? body.stage.trim() : 'stage';
+      const systemInstruction =
+        typeof body.systemInstruction === 'string' ? body.systemInstruction.trim() : '';
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+
+      if (!prompt) {
+        res.status(400).json({
+          code: 'HQ/EMPTY_PROMPT',
+          error: 'بيانات المرحلة المطلوبة فارغة.',
+        });
+        return;
+      }
+
+      let lastError: unknown;
+      let lastStatus = 502;
+      const triedMaskedKeys: string[] = [];
+
+      for (const apiKey of keysToTry) {
+        const masked = maskApiKeySuffix(apiKey);
+        if (!triedMaskedKeys.includes(masked)) triedMaskedKeys.push(masked);
+        const client = getServerStandardClient(apiKey);
+
+        try {
+          const response = await client.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+              ...(systemInstruction ? { systemInstruction } : {}),
+              responseMimeType: 'application/json',
+            },
+          });
+
+          const rawText = (response.text ?? '').trim();
+          if (!rawText) {
+            throw new Error(`Empty JSON response from Gemini for stage "${stage}".`);
+          }
+          const cleaned = rawText
+            .replace(/^```json\s*/i, '')
+            .replace(/^```\s*/i, '')
+            .replace(/```$/i, '')
+            .trim();
+          const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+          res.json({ ok: true, stage, data: parsed, keyUsed: masked });
+          return;
+        } catch (err) {
+          lastError = err;
+          lastStatus = extractHttpStatus(err);
+          console.warn(`[MAYDAN HQ:${stage}] Key ${masked} failed with HTTP ${lastStatus}`);
+          if (lastStatus === 401 || lastStatus === 403) {
+            break;
+          }
+        }
+      }
+
+      const rawMsg =
+        lastError instanceof Error ? lastError.message : 'تعذر تنفيذ مرحلة الموظف عبر Gemini API.';
+      const friendlyMsg =
+        lastStatus === 429
+          ? 'تم بلوغ حد طلبات Gemini API (429). انتظر ثوانٍ ثم اضغط «إعادة محاولة هذه الخطوة».'
+          : lastStatus === 401 || lastStatus === 403
+            ? 'مفتاح Gemini API غير صالح أو يفتقد الصلاحية. تحقق من Settings > Secrets.'
+            : rawMsg;
+
+      res.status(lastStatus).json({
+        code: `HQ/HTTP_${lastStatus}`,
+        stage,
+        triedKeys: triedMaskedKeys,
+        error: friendlyMsg,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'حدث خطأ غير متوقع في محرك MAYDAN HQ.';
+      res.status(500).json({ code: 'HQ/SERVER_ERROR', error: message });
+    }
+  });
+
+  app.post('/api/factory/script-to-board', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        rawScript?: string;
+        pitchFormat?: string;
+        pacingMode?: string;
+        endingMode?: string;
+        targetLang?: string;
+        audioBase64?: string;
+        mimeType?: string;
+        apiKeys?: string[] | string;
+      };
+      const keysToTry = resolveKeysToTry(body.apiKeys ?? req.headers['x-gemini-api-keys']);
+      if (keysToTry.length === 0) {
+        res.status(401).json({
+          ok: false,
+          code: 'DIRECTOR/NO_SERVER_KEY',
+          error: 'No Gemini API key configured on server.',
+        });
+        return;
+      }
+
+      const rawScript = typeof body.rawScript === 'string' ? body.rawScript.trim() : '';
+      const hasAudio = typeof body.audioBase64 === 'string' && body.audioBase64.trim().length > 0;
+      if (!rawScript && !hasAudio) {
+        res.status(400).json({
+          ok: false,
+          code: 'DIRECTOR/EMPTY_INPUT',
+          error: 'يرجى كتابة السكربت أو تسجيل التعليق الصوتي أولاً.',
+        });
+        return;
+      }
+
+      const pitchFormat = body.pitchFormat || '7v7';
+      const pacingMode = body.pacingMode === 'luxury_calm' ? 'luxury_calm' : 'fast_shock';
+      const endingMode = body.endingMode === 'debate_5050' ? 'debate_5050' : 'save_share';
+
+      const validMoveIds = [
+        'third_man_combination',
+        'fullback_overlap',
+        'central_channel_lock',
+        'touchline_pressing_trap',
+        'blind_side_ghost_run',
+        'cover_shadow_escape',
+        'morph_321_to_222',
+        'rest_defense_4man_wall',
+        'corner_near_post_flick',
+        'kickoff_direct_diagonal',
+        'throw_in_overload',
+        'split_cb_buildup',
+        'half_space_cutback',
+        'inverted_winger_pin',
+        'false9_drop_space_attack',
+        'high_line_offside_trap',
+        'counter_press_5sec',
+        'diamond_rotation_121',
+        'back_post_isolation',
+        'switch_of_play_diagonal',
+        'decoy_run_opening_lane',
+        'flank_2v1_overload',
+        'goalkeeper_plus_one',
+        'box_midfield_superiority',
+        'mid_block_compact_shift',
+        'fast_vertical_counter_3v2',
+        'wall_pass_give_and_go',
+        'underlap_inside_channel',
+        'free_kick_decoy_wall',
+        'rest_defense_pivot_anchor',
+        'pressing_cue_bad_backpass',
+        'double_pivot_screen',
+      ];
+
+      const systemInstruction = `You are an elite tactical football Reels director & bilingual Arabic/English scriptwriter for a luxury Obsidian & Royal Gold 3D tactical studio.
+Convert the user's single raw script (or audio voiceover) into a tight, flexible, high-retention 3D storyboard calibrated for ${pitchFormat}.
+
+STRICT RULES:
+1. NEVER force 5 generic filler scenes. Split naturally into 4 to 8 punchy visual beats matching the exact pacing (${pacingMode === 'fast_shock' ? '2.0s to 4.5s per beat, sharp cuts, pattern interrupt beat' : '2.8s to 5.5s per beat, smooth tactical breathing room'}). Target ~25-32s total when given a full 30s script.
+2. Beat #1 (0-3s hook): Spoken hook must be punchy (ZERO "أهلاً بكم", ZERO greetings, ZERO AI clichés). Give Beat #1 onScreenTone="red" if exposing a mistake, or "gold" if revealing a weapon.
+3. On-screen text MUST be ultra-short (2 to 4 words MAX) in both Arabic (onScreenTextAr) and natural football English (onScreenTextEn). In Arabic mode (onScreenTextAr, aboveLabel, phaseLabelAr), keep EVERY label strictly in Arabic — ZERO English words (no "REWIND", no "BLOCKED", no "· RW" / "· CB" suffixes).
+4. NATURAL ARABIC ROLE NAMES & AI-VOICE-SAFE ARABIC (CRITICAL): In "voiceLineAr", "onScreenTextAr", "hookAr", "saveRule1Ar", "saveRule2Ar", and "debateAr", NEVER refer to players by their jersey numbers (FORBIDDEN: "لاعب 6", "رقم 9", "اللاعب 10", "#10"). Always refer to players naturally by their Arabic role names ("الحارس", "المدافع", "الوسط", "الجناح", "المهاجم"). Write clean spoken Arabic WITHOUT raw Latin acronyms (write "الخماسي" not "5v5", "الجناح الأيمن" not "RW", "الخيار الأول" not "A") and WITHOUT emojis.
+5. Pick "moveId" strictly from this exact whitelist: ${validMoveIds.join(', ')}.
+6. POSITION-LOCKED 3D CHOREOGRAPHY & STANDARD 1–11 NUMBERS (CRITICAL): For every beat, emit "actorTracks" (1-3 key movers), "spotlightIds" (1-2 key tokenIds to spotlight while dimming others), and "ballTrajectory" (with "control" curve point and "triggerNetRipple": true on shots!).
+   - ${pitchFormat === '6v6' ? 'STRICT 6v6 RULE: NEVER emit "10" or CAM in 6v6! Always use 2 back-line defenders (4 = right defender, 5 = left defender) and ONLY these exact 6 numbers/tokenIds: "1" (GK, bottom center), "4" (RCB, right back line), "5" (LCB, left back line), "6" (CM, center midfield), "11" (LW, wide flank), "9" (ST, front/top).' : 'ALWAYS assign standard football position numbers "1" through "11" to actorTracks.label (1=GK, 2=RB, 3=LB, 4/5=CB, 6=DM/Pivot, 7=RW, 8=CM, 9=ST, 10=CAM, 11=LW). NEVER leave label blank, NEVER use letters/acronyms like "CB"/"ST", NEVER use numbers above 11.'}
+   - Pitch coordinates: x in [0.08..0.92] (left=0.12, center=0.50, right=0.88), y in [0.08..0.92] (attacking goal top=0.05, midfield=0.50, own goal bottom=0.92).
+   - STRICT POSITION LOCK: NEVER assign an attacker to RB/LB/CB! If the script mentions Messi / Yamal / Salah / RW -> tokenId="${pitchFormat === '6v6' ? 'LW' : 'RW'}" on flank. Vinícius / LW -> tokenId="LW" (x: 0.12..0.28). Haaland / Mbappé / ST -> tokenId="ST" (x: 0.42..0.58, y: 0.12..0.28). Hakimi / Trent / RB -> tokenId="${pitchFormat === '6v6' ? 'RCB' : 'RB'}". Van Dijk / CB -> tokenId="${pitchFormat === '6v6' ? 'RCB' : 'CB'}". Courtois / GK -> tokenId="GK" (x: 0.50, y: 0.82..0.91).
+7. POV FREEZE CHOICES: If the script poses a decision / quiz / "A B C" / "تجميد" / "ماذا تفعل", populate "povChoices" on the freeze beat with 3 turf markers ({ key: "A"|"B"|"C", x, y, labelAr, labelEn, correct: boolean }).
+8. Use restrained 3D camera zooms (cameraZoom between 0.94 and 1.18) and optional tactical markers (showCoverShadow, showHalfSpace, rewindEffect) ONLY where helpful.
+9. Output Ending aligned with endingMode="${endingMode}": crisp Save/Share 2-line rule + sharp 50/50 tactical debate question in both AR and EN.
+
+Return ONLY valid JSON matching this schema:
+{
+  "titleAr": "string",
+  "titleEn": "string",
+  "hookAr": "string",
+  "hookEn": "string",
+  "fullScriptEn": "string",
+  "thumbnailHeadlineAr": "string",
+  "thumbnailHeadlineEn": "string",
+  "saveRule1Ar": "string",
+  "saveRule2Ar": "string",
+  "saveRule1En": "string",
+  "saveRule2En": "string",
+  "debateAr": "string",
+  "debateEn": "string",
+  "beats": [
+    {
+      "phaseLabelAr": "string",
+      "phaseLabelEn": "string",
+      "voiceLineAr": "clean AI-voice-safe spoken Arabic",
+      "voiceLineEn": "native football English",
+      "onScreenTextAr": "2-4 words",
+      "onScreenTextEn": "2-4 words",
+      "onScreenTone": "red" | "gold" | "emerald" | "white",
+      "durationSec": 3.5,
+      "moveId": "third_man_combination",
+      "cameraZoom": 1.12,
+      "cameraFocus": { "x": 0.65, "y": 0.28 },
+      "showCoverShadow": false,
+      "showHalfSpace": false,
+      "rewindEffect": false,
+      "sfxCue": "pass" | "whistle" | "whoosh" | "impact" | "none",
+      "spotlightIds": ["RW"],
+      "actorTracks": [
+        {
+          "tokenId": "RW",
+          "team": "gold",
+          "label": "10",
+          "aboveLabel": "ميسي",
+          "from": { "x": 0.84, "y": 0.36 },
+          "to": { "x": 0.66, "y": 0.20 },
+          "control": { "x": 0.78, "y": 0.24 },
+          "arrowColor": "gold",
+          "spotlight": true
+        }
+      ],
+      "ballTrajectory": {
+        "from": { "x": 0.66, "y": 0.20 },
+        "to": { "x": 0.44, "y": 0.05 },
+        "control": { "x": 0.48, "y": 0.16 },
+        "loftZ": 0.02,
+        "color": "gold",
+        "triggerNetRipple": true
+      },
+      "povChoices": []
+    }
+  ]
+}`;
+
+      const parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }> = [];
+      if (hasAudio && body.audioBase64) {
+        parts.push({
+          inlineData: {
+            data: body.audioBase64.trim(),
+            mimeType: typeof body.mimeType === 'string' && body.mimeType ? body.mimeType : 'audio/webm',
+          },
+        });
+      }
+      parts.push({
+        text: rawScript
+          ? `Raw Script (${pitchFormat}, pacing=${pacingMode}, ending=${endingMode}):\n${rawScript}`
+          : `Transcribe the attached football tactical audio note cleanly and turn it into a synchronized ${pitchFormat} storyboard.`,
+      });
+
+      const modelCandidates = ['gemini-4-hydrogen', 'gemini-4-neon'];
+      let lastError: unknown;
+      let lastStatus = 502;
+
+      for (const apiKey of keysToTry) {
+        const client = getServerStandardClient(apiKey);
+        for (const modelName of modelCandidates) {
+          try {
+            const response = await client.models.generateContent({
+              model: modelName,
+              contents: [{ role: 'user', parts }],
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+              },
+            });
+            const rawText = (response.text ?? '').trim();
+            if (!rawText) {
+              throw new Error('Empty JSON from Gemini script-to-board.');
+            }
+            const cleaned = rawText
+              .replace(/^```json\s*/i, '')
+              .replace(/^```\s*/i, '')
+              .replace(/```$/i, '')
+              .trim();
+            const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+            res.json({ ok: true, modelUsed: modelName, storyboard: parsed });
+            return;
+          } catch (err) {
+            lastError = err;
+            lastStatus = extractHttpStatus(err);
+            console.warn(`[Factory/ScriptToBoard] ${modelName} failed HTTP ${lastStatus}`);
+            if (lastStatus === 401 || lastStatus === 403) break;
+          }
+        }
+      }
+
+      const rawMsg =
+        lastError instanceof Error ? lastError.message : 'تعذر تحويل السكربت إلى لوحة 3D عبر Gemini.';
+      res.status(lastStatus).json({
+        ok: false,
+        code: `DIRECTOR/HTTP_${lastStatus}`,
+        error: rawMsg,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'حدث خطأ غير متوقع في محرك السكربت التكتيكي.';
+      res.status(500).json({ ok: false, code: 'DIRECTOR/SERVER_ERROR', error: message });
+    }
+  });
+
+  const analyzeScriptModelCooldownUntilMs = new Map<string, number>();
+
+  app.post('/api/human-motion/analyze-script', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        script?: string;
+        durationSec?: number;
+        language?: 'ar' | 'en';
+        aspect?: '9:16' | '16:9';
+        baselineConceptId?: string;
+        apiKeys?: string[] | string;
+      };
+      const script = typeof body.script === 'string' ? body.script.trim() : '';
+      if (!script) {
+        res.status(400).json({ ok: false, code: 'DIRECTOR/EMPTY_SCRIPT', error: 'Football script is required.' });
+        return;
+      }
+
+      const keysToTry = resolveKeysToTry(body.apiKeys ?? req.headers['x-gemini-api-keys']);
+      if (keysToTry.length === 0) {
+        res.status(401).json({
+          ok: false,
+          code: 'DIRECTOR/AUTH_MISSING',
+          error: 'Gemini API key is not configured on the server.',
+        });
+        return;
+      }
+
+      const lang: 'ar' | 'en' = body.language === 'en' ? 'en' : 'ar';
+      const durationSec = Math.max(6, Math.min(40, Number(body.durationSec) || 10));
+      const aspect = body.aspect === '16:9' ? '16:9' : '9:16';
+
+      const systemInstruction = `You are a UEFA Pro tactical football film director for the MAYDAN 3D simulation engine.
+Analyze the provided football script honestly and map it strictly to one of these supported engine concepts:
+- "winger-cut-inside-finish"
+- "third-man-penetration"
+- "fullback-overlap-cross"
+- "pressing-trap-counter"
+- "high-line-recovery"
+- "one-two-wall-pass"
+- "central-switch-and-shoot"
+- "press-escape-231"
+
+Rules:
+1. Respect the requested duration (${durationSec}s), primary language (${lang}), and viewport (${aspect}).
+2. Write clean spoken Arabic (no Latin tokens inside Arabic voice/caption fields) and sharp tactical English.
+3. Produce 3 cohesive narrative beats (setup -> progression/transition -> finish). Keep on-screen captions concise (2-6 words).
+4. If the script mentions unsupported free-mocap moves (headers, sliding tackles, bicycle kicks, goalkeeper dives), mention that honest limitation in uncertainties.`;
+
+      const schema = {
+        type: 'object',
+        properties: {
+          conceptId: {
+            type: 'string',
+            enum: [
+              'winger-cut-inside-finish',
+              'third-man-penetration',
+              'fullback-overlap-cross',
+              'pressing-trap-counter',
+              'high-line-recovery',
+              'one-two-wall-pass',
+              'central-switch-and-shoot',
+              'press-escape-231',
+            ],
+          },
+          conceptLabelAr: { type: 'string' },
+          conceptLabelEn: { type: 'string' },
+          teachingObjectiveAr: { type: 'string' },
+          teachingObjectiveEn: { type: 'string' },
+          homeFormation: { type: 'string' },
+          awayFormation: { type: 'string' },
+          interpretationConfidence: {
+            type: 'string',
+            enum: ['high', 'moderate', 'conservative-fallback'],
+          },
+          uncertainties: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          beats: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                titleAr: { type: 'string' },
+                titleEn: { type: 'string' },
+                narrationAr: { type: 'string' },
+                narrationEn: { type: 'string' },
+                captionAr: { type: 'string' },
+                captionEn: { type: 'string' },
+                explanationAr: { type: 'string' },
+                explanationEn: { type: 'string' },
+              },
+              required: [
+                'titleAr',
+                'titleEn',
+                'narrationAr',
+                'narrationEn',
+                'captionAr',
+                'captionEn',
+                'explanationAr',
+                'explanationEn',
+              ],
+            },
+          },
+        },
+        required: [
+          'conceptId',
+          'conceptLabelAr',
+          'conceptLabelEn',
+          'teachingObjectiveAr',
+          'teachingObjectiveEn',
+          'homeFormation',
+          'awayFormation',
+          'interpretationConfidence',
+          'uncertainties',
+          'beats',
+        ],
+      };
+
+      const userPrompt = `Script (${lang}, ${durationSec}s, ${aspect}, baseline=${body.baselineConceptId ?? 'auto'}):\n${script}`;
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+      const nowMs = Date.now();
+      const activeModels = candidateModels.filter(
+        (m) => (analyzeScriptModelCooldownUntilMs.get(m) ?? 0) <= nowMs
+      );
+
+      let lastError: unknown;
+      let lastStatus = 502;
+      for (const apiKey of keysToTry) {
+        const client = getServerStandardClient(apiKey);
+        for (const modelName of activeModels) {
+          try {
+            let rawText = '';
+            if (modelName === 'gemini-4-hydrogen') {
+              const interaction = await client.interactions.create({
+                model: modelName,
+                input: userPrompt,
+                system_instruction: systemInstruction,
+                store: false,
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema,
+                },
+              });
+              rawText = (interaction.output_text ?? '').trim();
+            } else {
+              const response = await client.models.generateContent({
+                model: modelName,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: `${userPrompt}\n\nReturn JSON matching keys: conceptId, conceptLabelAr, conceptLabelEn, teachingObjectiveAr, teachingObjectiveEn, homeFormation, awayFormation, interpretationConfidence, uncertainties, beats[].`,
+                      },
+                    ],
+                  },
+                ],
+                config: {
+                  systemInstruction,
+                  responseMimeType: 'application/json',
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                },
+              });
+              rawText = (response.text ?? '').trim();
+            }
+            if (!rawText) {
+              throw new Error(`Empty JSON output from ${modelName}.`);
+            }
+            const cleaned = rawText
+              .replace(/^```json\s*/i, '')
+              .replace(/^```\s*/i, '')
+              .replace(/```$/i, '')
+              .trim();
+            const analysis = JSON.parse(cleaned) as Record<string, unknown>;
+            analyzeScriptModelCooldownUntilMs.delete(modelName);
+            res.json({ ok: true, modelUsed: modelName, analysis });
+            return;
+          } catch (err) {
+            lastError = err;
+            lastStatus = extractHttpStatus(err);
+            if (lastStatus === 429) {
+              analyzeScriptModelCooldownUntilMs.set(modelName, Date.now() + 5 * 60 * 1000);
+              continue;
+            }
+            if (lastStatus === 401 || lastStatus === 403) break;
+          }
+        }
+      }
+
+      if (lastStatus === 429 || activeModels.length === 0) {
+        res.status(200).json({
+          ok: false,
+          fallbackUsed: true,
+          code: 'DIRECTOR/HTTP_429',
+          note: 'Deterministic Football Intelligence active (AI rate limit reached).',
+        });
+        return;
+      }
+
+      const rawMsg =
+        lastError instanceof Error ? lastError.message : 'Unable to analyze football script via Gemini.';
+      res.status(lastStatus).json({
+        ok: false,
+        code: `DIRECTOR/HTTP_${lastStatus}`,
+        error: rawMsg,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unexpected server error in football script analyzer.';
+      res.status(500).json({ ok: false, code: 'DIRECTOR/SERVER_ERROR', error: message });
     }
   });
 

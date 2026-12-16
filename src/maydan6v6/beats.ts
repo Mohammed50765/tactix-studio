@@ -8,7 +8,7 @@ export interface BeatMeta {
   defaultSubtitle: string;
 }
 
-export const WATERMARK_HANDLE = '@maydan.6v6';
+export const WATERMARK_HANDLE = '@Maydan.tactics';
 export const DEFAULT_TOTAL_DURATION_SEC = 40.0;
 export const EXPORT_FPS = 30;
 export const TARGET_AUDIO_SAMPLE_RATE = 48000;
@@ -630,7 +630,7 @@ const KEY_TRIGGER_PATTERNS: RegExp[] = [
   /^(?:التزام|افتحوا|سكّروا|يحسم|3|2|4|90%|مساند|يأمّن|يثبّت|يقطع|وسّع|ضمّ|بالهجوم)$/,
   /^(?:تفلت|مراوغة|انتباهه|اللحظة|ينشغل|قطرياً|المساحة|قدّامك|الرقابة|بالتوقيت|والمكان|بالسرعة)$/,
   /^(?:تكتيكياً|التغطية|ميت|الارتكاز|الظل|ممر|نظيف|45|درجة|بلمسة|امسح|اخرج|استلم|الضغط|المدافعين|يثبت|ينزل)$/,
-  /^(?:7-a-side|5-a-side|6-a-side|overlap|underlap|half-space|blind-side|shadow|trap|third-man|cutback|counter|block|pivot|space|delay|freeze|trigger|switch|diamond|mistake|secret|exposed|unlocks)$/i,
+  /^(?:7-a-side|5-a-side|6-a-side|8-a-side|5v5|6v6|7v7|8v8|3-3-1|3-2-1|2-3-1|1-2-1|5-1-1|3-2-2|overlap|overlaps|underlap|half-space|half-turn|blind-side|shadow|trap|third-man|cutback|counter|counter-attack|counter-attacks|block|pivot|anchor|anchors|triangles|drop|press|width|depth|wall|pocket|space|delay|freeze|freezes|trigger|switch|diamond|mistake|secret|exposed|isolated|unlocks|break|unbreakable|control|discipline)$/i,
 ];
 
 function pickHighlightWordIndex(words: string[]): number {

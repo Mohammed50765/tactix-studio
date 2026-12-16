@@ -3,7 +3,17 @@
 @layer base {
   :root {
     color-scheme: dark;
-    font-family: 'Cairo', system-ui, sans-serif;
+    font-family: 'Cairo', 'Tajawal', system-ui, sans-serif;
+    --bg-canvas: #090B0E;
+    --surface-panel: #12161D;
+    --surface-elevated: #171C25;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --accent-gold: #F5C518;
+    --accent-gold-glow: #FFD60A;
+    --semantic-error: #FF3B30;
+    --semantic-success: #34C759;
+    --text-primary: #F4F6F9;
+    --text-muted: #94A3B8;
   }
 
   html,
@@ -12,13 +22,17 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0B0D10;
-    color: #F3F3EE;
+    background-color: #090B0E;
+    color: #F4F6F9;
   }
 
   .font-mono-tabular {
     font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  .font-en-display {
+    font-family: 'Plus Jakarta Sans', 'Montserrat', system-ui, sans-serif;
   }
 }
 
@@ -28,14 +42,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0B0D10;
+  background: #090B0E;
 }
 ::-webkit-scrollbar-thumb {
-  background: #232730;
+  background: #1F2530;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3A362C;
+  background: #3D351E;
 }
 
 @media (prefers-reduced-motion: reduce) {

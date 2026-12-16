@@ -73,6 +73,7 @@ export class ThreeScene {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
 
   private episode: EpisodeConfig;
   private currentTimeSec = 0;
@@ -202,7 +203,13 @@ export class ThreeScene {
       this.composer.addPass(new OutputPass());
     }
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver = new ResizeObserver(() => {
+      if (this.disposed || this.resizeRafId !== null) return;
+      this.resizeRafId = requestAnimationFrame(() => {
+        this.resizeRafId = null;
+        if (!this.disposed) this.handleResize();
+      });
+    });
     this.resizeObserver.observe(this.container);
     requestAnimationFrame(() => this.handleResize());
 
@@ -557,6 +564,10 @@ export class ThreeScene {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.resizeRafId !== null) {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
     }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

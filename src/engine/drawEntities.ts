@@ -18,6 +18,10 @@ import {
   formatRtlCanvasText,
   makeFont,
 } from './textLayout';
+import {
+  ensureArabicCanvasLabel,
+  resolveStandardPositionNumber,
+} from '../factory/tacticalTextRules';
 
 type AnyCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -356,7 +360,8 @@ export function drawCalloutBadge(
   const isMaydan = isMaydanGoldTheme(theme.id);
   const stage = pitchNormalizedToStage(xNorm, yNorm);
   const proj = project3D(stage.x, stage.y, 0, camera);
-  const rawLabel = emoji ? `${cleanCalloutParts(text, emoji)}` : text;
+  const cleanedText = /[\u0600-\u06FF]/.test(text) ? ensureArabicCanvasLabel(text) : text;
+  const rawLabel = emoji ? `${cleanCalloutParts(cleanedText, emoji)}` : cleanedText;
   const label = formatRtlCanvasText(rawLabel);
 
   ctx.save();
@@ -575,18 +580,21 @@ export function drawPlayerTokens(
       ctx.fillStyle = pl.team === 'home' ? '#0B0D0C' : theme.textPrimary;
     }
 
-    // Jersey number
+    // Automatic role-based jersey number (1–11, never blank, never letters)
+    const displayNum = resolveStandardPositionNumber({
+      label: pl.number !== undefined && pl.number !== null ? String(pl.number) : '',
+      id: pl.id,
+      role: pl.role,
+      x: pl.x,
+      y: pl.y,
+      team: pl.team === 'home' ? 'gold' : 'opponent',
+    });
     ctx.font = makeFont(900, Math.round(25 * top.scale));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(pl.number), top.x, top.y + 1.5 * top.scale);
+    ctx.fillText(displayNum, top.x, top.y + 1.5 * top.scale);
 
-    // Optional role sub-tag below token (hidden in Maydan Gold for bold uncluttered tokens)
-    if (pl.role && !isMaydan) {
-      ctx.fillStyle = pl.team === 'home' ? theme.textPrimary : theme.textMuted;
-      ctx.font = makeFont(500, Math.round(18 * top.scale));
-      ctx.fillText(pl.role, top.x, top.y + radius + 16 * top.scale);
-    }
+    // Clean jersey number only — no position letters on the pitch
 
     ctx.restore();
   }

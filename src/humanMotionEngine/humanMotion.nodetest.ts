@@ -1,0 +1,2503 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  getDefaultContactEventsForClip,
+  UNAVAILABLE_FREE_MOCAP_GAPS,
+  VERIFIED_CMU_MOCAP_CLIPS,
+} from './animationLibrary';
+import {
+  classifyAnimationCategory,
+  classifyAnimationClipName,
+  validateGlbFileHeader,
+} from './assetValidation';
+import { AnimationController } from './animationController';
+import {
+  createInitialAthleteAwarenessState,
+  stepAthleteAwareness,
+} from './athleteReactionMath';
+import { BallInteractionEngine } from './ballInteractionEngine';
+import {
+  applyFootballContactImpulse,
+  createInitialBallState,
+  selectPreferredStrikeFoot,
+  shouldExecuteContactAction,
+  stepBallPhysics,
+} from './ballPhysicsMath';
+import { computeNormalizedBlendWeights } from './blendMath';
+import '@babylonjs/loaders/glTF';
+import { bvhEulerChannelsToBabylonQuat, parseBvhText } from './bvhParser';
+import {
+  mirrorCanonicalBoneSide,
+  mirrorQuaternionSagittalX,
+  retargetParsedBvhToSkeleton,
+} from './bvhRetargeter';
+import { Animation } from '@babylonjs/core/Animations/animation';
+import { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
+import { Bone } from '@babylonjs/core/Bones/bone';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { LoadAssetContainerAsync } from '@babylonjs/core/Loading/sceneLoader';
+import { Skeleton } from '@babylonjs/core/Bones/skeleton';
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Scene } from '@babylonjs/core/scene';
+import { CharacterActor } from './characterActor';
+import { EngineDiagnosticsCollector } from './diagnostics';
+import { MovementController } from './movementController';
+import {
+  computePelvisDropOffset,
+  createInitialFootLockState,
+  solveTwoBoneLegIK,
+  updateFootContactLockState,
+} from './footIkMath';
+import { RuntimeFootIKSolver } from './footIkSolver';
+import {
+  ActorAgentState,
+  BACKWARD_MAX_SPEED_MPS,
+  clampToPitchBounds,
+  createInitialLocomotionSnapshot,
+  JOG_MAX_SPEED_MPS,
+  JOCKEY_MAX_SPEED_MPS,
+  resolveActorSeparations,
+  shortestAngleDeltaDeg,
+  SPRINT_MAX_SPEED_MPS,
+  stepActorAgentLocomotion,
+  stepHumanLocomotion,
+  WALK_MAX_SPEED_MPS,
+} from './locomotionMath';
+import {
+  assertHumanPlayerModeActive,
+  MAYDAN_PRODUCTION_MODES,
+  resolveProductionModeDescriptor,
+} from './modeArchitecture';
+import {
+  buildPerformanceSnapshot,
+  PERFORMANCE_PRESETS,
+  resolveHardwareScalingLevel,
+} from './performanceProfiles';
+import {
+  buildDeterministicExportSchedule,
+  computeExportFrameTimestampUs,
+  resolveHuman3DExportDimensions,
+} from './productionExporter';
+import {
+  analyzeAndStripHorizontalRootMotion,
+  buildHumanoidBoneMapping,
+  canonicalizeHumanoidBoneName,
+  computeCadenceSpeedRatio,
+} from './retargetingMath';
+import { reconstructScenarioAtTime, stepScenarioSubstep } from './scenarioTimeline';
+import {
+  getStadiumDetailBudgets,
+  MAYDAN_ARENA_DIMENSIONS,
+  STADIUM_PRESENTATION_CONFIGS,
+  validateMaydanArenaSightlines,
+} from './stadiumSpec';
+import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
+import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
+import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
+
+test('3-Mode compatibility: defines Tactical Disc, Human Player (active), and Hybrid (reserved)', () => {
+  assert.equal(MAYDAN_PRODUCTION_MODES.length, 3);
+  const disc = resolveProductionModeDescriptor('tactical-disc');
+  const human = resolveProductionModeDescriptor('human-player');
+  const hybrid = resolveProductionModeDescriptor('hybrid');
+
+  assert.equal(disc.implementedInHumanEngine, false);
+  assert.equal(human.implementedInHumanEngine, true);
+  assert.equal(human.available, true);
+  assert.equal(hybrid.implementedInHumanEngine, false);
+  assert.equal(hybrid.available, false);
+
+  assert.doesNotThrow(() => assertHumanPlayerModeActive('human-player'));
+  assert.throws(() => assertHumanPlayerModeActive('tactical-disc'));
+  assert.throws(() => assertHumanPlayerModeActive('hybrid'));
+});
+
+test('GLB & glTF header validator rejects bad headers and accepts valid glTF magic', () => {
+  const validGlb = new Uint8Array([
+    0x67, 0x6c, 0x54, 0x46, // 'glTF'
+    0x02, 0x00, 0x00, 0x00, // version 2
+    0x40, 0x00, 0x00, 0x00, // length
+  ]);
+  const resGlb = validateGlbFileHeader(validGlb, 'striker.glb');
+  assert.equal(resGlb.valid, true);
+  assert.equal(resGlb.format, 'glb');
+  assert.equal(resGlb.version, 2);
+
+  const badMagic = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 2, 0, 0, 0, 12, 0, 0, 0]);
+  assert.equal(validateGlbFileHeader(badMagic, 'broken.glb').valid, false);
+
+  const validGltf = new TextEncoder().encode('{"asset":{"version":"2.0"},"scenes":[]}');
+  const resGltf = validateGlbFileHeader(validGltf, 'player.gltf');
+  assert.equal(resGltf.valid, true);
+  assert.equal(resGltf.format, 'gltf');
+
+  assert.equal(validateGlbFileHeader(new Uint8Array([1, 2, 3]), 'player.fbx').valid, false);
+});
+
+test('Animation clip classifier distinguishes Walk, Jog, Sprint, Brake, Jockey, and Mixamo names', () => {
+  assert.equal(classifyAnimationClipName('Idle'), 'idle');
+  assert.equal(classifyAnimationClipName('Idle_Loop'), 'idle');
+  assert.equal(classifyAnimationClipName('Walk_Loop'), 'walk');
+  assert.equal(classifyAnimationClipName('Jog_Loop'), 'jog');
+  assert.equal(classifyAnimationClipName('Jog_Fwd_Loop'), 'jog');
+  assert.equal(classifyAnimationClipName('Fast_Run_Sprint'), 'sprint');
+  assert.equal(classifyAnimationClipName('Sprint_Loop'), 'sprint');
+  assert.equal(classifyAnimationClipName('Crouch_Idle_Loop'), 'brake');
+  assert.equal(classifyAnimationClipName('Crouch_Fwd_Loop'), 'jockey');
+  assert.equal(classifyAnimationClipName('Turn_Left'), 'turn_left');
+  assert.equal(classifyAnimationClipName('Turn_Right'), 'turn_right');
+  assert.equal(classifyAnimationClipName('Soccer_Kick_Pass'), 'kick');
+  assert.equal(classifyAnimationClipName('First_Touch_Receive'), 'receive');
+  assert.equal(classifyAnimationClipName('Press_Jockey'), 'jockey');
+  assert.equal(classifyAnimationClipName('Goal_Celebration_02'), 'custom');
+});
+
+test('Cross-rig humanoid bone mapper maps Quaternius DEF-* bones onto Mixamo mixamorig:* skeleton', () => {
+  assert.equal(canonicalizeHumanoidBoneName('root'), null);
+  assert.equal(canonicalizeHumanoidBoneName('DEF-hips'), 'Hips');
+  assert.equal(canonicalizeHumanoidBoneName('mixamorig:Hips'), 'Hips');
+  assert.equal(canonicalizeHumanoidBoneName('DEF-thigh.L'), 'LeftUpLeg');
+  assert.equal(canonicalizeHumanoidBoneName('mixamorig:LeftUpLeg'), 'LeftUpLeg');
+
+  const sourceNodes = [
+    'root',
+    'DEF-hips',
+    'DEF-spine.001',
+    'DEF-spine.002',
+    'DEF-spine.003',
+    'DEF-neck',
+    'DEF-head',
+    'DEF-shoulder.L',
+    'DEF-upper_arm.L',
+    'DEF-forearm.L',
+    'DEF-hand.L',
+    'DEF-thigh.L',
+    'DEF-shin.L',
+    'DEF-foot.L',
+    'DEF-toe.L',
+    'DEF-thigh.R',
+    'DEF-shin.R',
+    'DEF-foot.R',
+    'DEF-toe.R',
+  ];
+  const targetBones = [
+    'mixamorig:Hips',
+    'mixamorig:Spine',
+    'mixamorig:Spine1',
+    'mixamorig:Spine2',
+    'mixamorig:Neck',
+    'mixamorig:Head',
+    'mixamorig:LeftShoulder',
+    'mixamorig:LeftArm',
+    'mixamorig:LeftForeArm',
+    'mixamorig:LeftHand',
+    'mixamorig:LeftUpLeg',
+    'mixamorig:LeftLeg',
+    'mixamorig:LeftFoot',
+    'mixamorig:LeftToeBase',
+    'mixamorig:RightUpLeg',
+    'mixamorig:RightLeg',
+    'mixamorig:RightFoot',
+    'mixamorig:RightToeBase',
+  ];
+
+  const mapping = buildHumanoidBoneMapping(sourceNodes, targetBones);
+  assert.equal(mapping.map.has('root'), false);
+  assert.equal(mapping.map.get('DEF-hips'), 'mixamorig:Hips');
+  assert.equal(mapping.map.get('DEF-thigh.L'), 'mixamorig:LeftUpLeg');
+  assert.equal(mapping.map.get('DEF-foot.R'), 'mixamorig:RightFoot');
+  assert.equal(mapping.mappedPairs.length, 18);
+});
+
+test('Root motion analyzer preserves in-place bob and strips horizontal travel without double movement', () => {
+  const inPlaceKeys = [
+    { frame: 0, x: 0.0, y: 0.92, z: 0.0 },
+    { frame: 10, x: 0.02, y: 0.96, z: 0.01 },
+    { frame: 20, x: -0.02, y: 0.91, z: -0.01 },
+  ];
+  const resInPlace = analyzeAndStripHorizontalRootMotion(inPlaceKeys, 1, 0.16);
+  assert.equal(resInPlace.hasHorizontalRootMotion, false);
+  assert.equal(resInPlace.adjustedKeys[1]?.x, 0.02);
+
+  const rootMotionKeys = [
+    { frame: 0, x: 0.0, y: 0.92, z: 0.0 },
+    { frame: 15, x: 0.05, y: 0.98, z: 2.1 },
+    { frame: 30, x: 0.1, y: 0.9, z: 4.5 },
+  ];
+  const resStripped = analyzeAndStripHorizontalRootMotion(rootMotionKeys, 1, 0.16);
+  assert.equal(resStripped.hasHorizontalRootMotion, true);
+  assert.ok(resStripped.horizontalDisplacementM > 4.0);
+  assert.equal(resStripped.adjustedKeys[2]?.x, 0.0);
+  assert.equal(resStripped.adjustedKeys[2]?.z, 0.0);
+  assert.equal(resStripped.adjustedKeys[1]?.y, 0.98);
+});
+
+test('Cadence speed ratio matches ground velocity cleanly within bounded range', () => {
+  assert.equal(computeCadenceSpeedRatio(0, 0, 'idle'), 1.0);
+  assert.equal(computeCadenceSpeedRatio(4.35, 4.35, 'jog'), 1.0);
+  assert.ok(computeCadenceSpeedRatio(8.4, 7.6, 'sprint') > 1.05);
+  assert.equal(computeCadenceSpeedRatio(20, 4.35, 'jog'), 1.48);
+  assert.equal(computeCadenceSpeedRatio(0.5, 4.35, 'jog'), 0.72);
+});
+
+test('Blend weight normalization sums to 1.0 and converges cleanly on target clip', () => {
+  let weights: Record<string, number> = { Idle: 1, Jog: 0, Sprint: 0 };
+  for (let i = 0; i < 12; i++) {
+    weights = computeNormalizedBlendWeights(weights, ['Idle', 'Jog', 'Sprint'], 'Sprint', 0.03, 0.16);
+  }
+  const sum = Object.values(weights).reduce((acc, v) => acc + v, 0);
+  assert.ok(Math.abs(sum - 1) < 0.001);
+  assert.ok((weights.Sprint ?? 0) > 0.85);
+});
+
+test('Locomotion math enforces walk/jog/sprint/jockey speeds, shortest rotation, and pitch bounds', () => {
+  let state = createInitialLocomotionSnapshot();
+  const neutralInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    walk: false,
+    sprint: false,
+    jockey: false,
+    targetWaypoint: null,
+  };
+
+  // Walk forward
+  for (let i = 0; i < 30; i++) {
+    state = stepHumanLocomotion(state, { ...neutralInput, forward: true, walk: true }, 0.03).snapshot;
+  }
+  assert.equal(state.locomotionState, 'walk');
+  assert.ok(state.speedMps <= WALK_MAX_SPEED_MPS + 0.01);
+  assert.ok(state.speedMps > 1.2);
+
+  // Jog forward
+  for (let i = 0; i < 35; i++) {
+    state = stepHumanLocomotion(state, { ...neutralInput, forward: true }, 0.03).snapshot;
+  }
+  assert.equal(state.locomotionState, 'jog');
+  assert.ok(state.speedMps <= JOG_MAX_SPEED_MPS + 0.01);
+  assert.ok(state.speedMps > 3.8);
+
+  // Sprint forward
+  for (let i = 0; i < 35; i++) {
+    state = stepHumanLocomotion(state, { ...neutralInput, forward: true, sprint: true }, 0.03).snapshot;
+  }
+  assert.equal(state.locomotionState, 'sprint');
+  assert.ok(state.speedMps <= SPRINT_MAX_SPEED_MPS + 0.01);
+  assert.ok(state.speedMps > 6.5);
+
+  // Jockey stance speed cap
+  for (let i = 0; i < 40; i++) {
+    state = stepHumanLocomotion(state, { ...neutralInput, left: true, jockey: true }, 0.03).snapshot;
+  }
+  assert.equal(state.locomotionState, 'jockey');
+  assert.ok(state.speedMps <= JOCKEY_MAX_SPEED_MPS + 0.01);
+
+  // Shortest angle wrap check
+  assert.equal(shortestAngleDeltaDeg(170, -170), 20);
+  assert.equal(shortestAngleDeltaDeg(-170, 170), -20);
+
+  // Pitch boundary clamp
+  const clamped = clampToPitchBounds(99, -99, MAYDAN_3D_PITCH_BOUNDS);
+  assert.equal(clamped.x, MAYDAN_3D_PITCH_BOUNDS.halfWidthM);
+  assert.equal(clamped.z, -MAYDAN_3D_PITCH_BOUNDS.halfLengthM);
+});
+
+test('Kick launches ball forward with loft and Receive snaps ball back under foot control', () => {
+  const initial = createInitialLocomotionSnapshot();
+  const neutralInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    walk: false,
+    sprint: false,
+    jockey: false,
+    targetWaypoint: null,
+  };
+
+  const kicked = stepHumanLocomotion(initial, neutralInput, 0.02, { manualAction: 'kick' });
+  assert.equal(kicked.snapshot.hasBallControl, false);
+  assert.ok(kicked.snapshot.ballVz > 12);
+  assert.ok(kicked.snapshot.ballVy > 2);
+
+  // Advance ball flight in air
+  const flying = stepHumanLocomotion(kicked.snapshot, neutralInput, 0.05);
+  assert.ok(flying.snapshot.ballZ > kicked.snapshot.ballZ);
+  assert.ok(flying.snapshot.ballY > initial.ballY);
+
+  // Receive traps ball back cleanly
+  const received = stepHumanLocomotion(flying.snapshot, neutralInput, 0.02, {
+    manualAction: 'receive',
+  });
+  assert.equal(received.snapshot.hasBallControl, true);
+  assert.equal(received.snapshot.ballVx, 0);
+  assert.equal(received.snapshot.ballVz, 0);
+});
+
+test('Football drills progress deterministically and Diagnostics keeps bounded log history', () => {
+  let state: LocomotionSnapshot = {
+    ...createInitialLocomotionSnapshot(),
+    activeDrillId: 'half-turn-receive',
+  };
+  const neutralInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    walk: false,
+    sprint: false,
+    jockey: false,
+    targetWaypoint: null,
+  };
+  for (let i = 0; i < 60; i++) {
+    state = stepHumanLocomotion(state, neutralInput, 0.04).snapshot;
+  }
+  assert.ok(state.drillTimeSec > 2.0);
+  assert.ok(state.drillStepLabelEn.length > 0);
+
+  const collector = new EngineDiagnosticsCollector();
+  for (let i = 0; i < 40; i++) {
+    collector.log('info', 'Test', `Event #${i}`);
+  }
+  assert.equal(collector.getSnapshot().events.length, 28);
+});
+
+test('9-Stage Validation Drill covers Idle, Walk, Acceleration, Jog, Sprint, Braking, 90° Turn, 180° Turn, Lateral Movement', () => {
+  let state: LocomotionSnapshot = {
+    ...createInitialLocomotionSnapshot(),
+    activeDrillId: 'audit-demo',
+  };
+  const neutralInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    walk: false,
+    sprint: false,
+    jockey: false,
+    targetWaypoint: null,
+  };
+  const seenLabels = new Set<string>();
+  const seenStates = new Set<string>();
+  for (let i = 0; i < 385; i++) {
+    state = stepHumanLocomotion(state, neutralInput, 0.04).snapshot;
+    seenLabels.add(state.drillStepLabelEn);
+    seenStates.add(state.locomotionState);
+  }
+  assert.ok(seenLabels.has('1) Idle (0.0 m/s)'));
+  assert.ok(seenLabels.has('2) Walk (~1.65 m/s)'));
+  assert.ok(seenLabels.has('3) Acceleration (Walk -> Jog)'));
+  assert.ok(seenLabels.has('4) Jog (4.6 m/s)'));
+  assert.ok(seenLabels.has('5) Sprint (8.4 m/s)'));
+  assert.ok(seenLabels.has('6) Braking / Deceleration'));
+  assert.ok(seenLabels.has('7) 90° Turn'));
+  assert.ok(seenLabels.has('8) 180° Turn'));
+  assert.ok(seenLabels.has('9) Lateral Movement (Strafe)'));
+  assert.ok(seenStates.has('idle'));
+  assert.ok(seenStates.has('walk'));
+  assert.ok(seenStates.has('jog'));
+  assert.ok(seenStates.has('sprint'));
+  assert.ok(seenStates.has('brake'));
+  assert.ok(seenStates.has('strafe_left') || seenStates.has('strafe_right'));
+});
+
+test('CMU Optical Mocap BVH parser reads real local soccer kick & pass clips and maps onto Mixamo skeleton', () => {
+  assert.equal(VERIFIED_CMU_MOCAP_CLIPS.length, 10);
+  assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Soccer_Kick_Left' && c.mirrorLeftRight));
+  assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Soccer_Pass_Left' && c.mirrorLeftRight));
+  assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Lateral_Shuffle_Right' && c.mirrorLeftRight));
+  assert.ok(UNAVAILABLE_FREE_MOCAP_GAPS.length >= 2);
+
+  const kickPath = join(process.cwd(), 'public', 'assets', 'human-motion', 'cmu', 'cmu_10_03_soccer_kick.bvh');
+  const passPath = join(process.cwd(), 'public', 'assets', 'human-motion', 'cmu', 'cmu_10_05_soccer_pass_kick.bvh');
+  const kickParsed = parseBvhText(readFileSync(kickPath, 'utf8'));
+  const passParsed = parseBvhText(readFileSync(passPath, 'utf8'));
+
+  assert.equal(kickParsed.frameCount, 42);
+  assert.equal(passParsed.frameCount, 39);
+  assert.ok(kickParsed.fps >= 29 && kickParsed.fps <= 31);
+  assert.ok(kickParsed.joints.length >= 30);
+
+  // Verify quaternion normalization on non-zero Euler channels
+  const q = bvhEulerChannelsToBabylonQuat(
+    ['Zrotation', 'Yrotation', 'Xrotation'],
+    [15, -25, 40],
+    0,
+    true
+  );
+  const qLen = Math.hypot(q.x, q.y, q.z, q.w);
+  assert.ok(Math.abs(qLen - 1) < 1e-5);
+
+  // Verify CMU joint names map cleanly onto Mixamo skeleton
+  const cmuNames = kickParsed.joints.filter((j) => !j.isEndSite).map((j) => j.name);
+  const mixamoBones = [
+    'mixamorig:Hips',
+    'mixamorig:Spine',
+    'mixamorig:Spine1',
+    'mixamorig:Spine2',
+    'mixamorig:Neck',
+    'mixamorig:Head',
+    'mixamorig:LeftShoulder',
+    'mixamorig:LeftArm',
+    'mixamorig:LeftForeArm',
+    'mixamorig:LeftHand',
+    'mixamorig:RightShoulder',
+    'mixamorig:RightArm',
+    'mixamorig:RightForeArm',
+    'mixamorig:RightHand',
+    'mixamorig:LeftUpLeg',
+    'mixamorig:LeftLeg',
+    'mixamorig:LeftFoot',
+    'mixamorig:LeftToeBase',
+    'mixamorig:RightUpLeg',
+    'mixamorig:RightLeg',
+    'mixamorig:RightFoot',
+    'mixamorig:RightToeBase',
+  ];
+  const mapping = buildHumanoidBoneMapping(cmuNames, mixamoBones);
+  assert.ok(mapping.mappedPairs.length >= 16);
+  assert.equal(mapping.map.get('Hips'), 'mixamorig:Hips');
+  assert.equal(mapping.map.get('LeftUpLeg'), 'mixamorig:LeftUpLeg');
+  assert.equal(mapping.map.get('RightFoot'), 'mixamorig:RightFoot');
+
+  // Verify contact-time markers and semantic categories
+  const kickEvents = getDefaultContactEventsForClip('CMU_Soccer_Kick', 'kick');
+  assert.ok(kickEvents.length >= 1);
+  assert.ok(kickEvents[0]!.normalizedTime > 0.45 && kickEvents[0]!.normalizedTime < 0.8);
+  assert.equal(classifyAnimationCategory('kick', 'CMU_Soccer_Kick'), 'football-attack');
+  assert.equal(classifyAnimationCategory('backward', 'CMU_Walk_Backward'), 'football-defense');
+  assert.equal(classifyAnimationCategory('turn_left', 'CMU_Turn_Left'), 'locomotion');
+});
+
+test('Analytical Two-Bone Leg IK solves anatomical knee flexion, stance-foot lock hysteresis, and pelvis drop', () => {
+  const hip = { x: 0.1, y: 0.92, z: 0 };
+  const knee = { x: 0.1, y: 0.5, z: 0.04 };
+  const ankle = { x: 0.1, y: 0.08, z: 0 };
+
+  // Target slightly raised (bent knee)
+  const solved = solveTwoBoneLegIK(
+    hip,
+    knee,
+    ankle,
+    { x: 0.1, y: 0.24, z: 0.05 },
+    { x: 0, y: 0, z: 1 }
+  );
+  assert.equal(solved.reachable, true);
+  assert.ok(solved.kneeAngleDeg > 60 && solved.kneeAngleDeg < 170);
+  // Knee bends forward (+Z) rather than backwards
+  assert.ok(solved.solvedKneePos.z > hip.z);
+  // Preserve exact segment lengths
+  const solvedL1 = Math.hypot(
+    solved.solvedKneePos.x - hip.x,
+    solved.solvedKneePos.y - hip.y,
+    solved.solvedKneePos.z - hip.z
+  );
+  const solvedL2 = Math.hypot(
+    solved.solvedAnklePos.x - solved.solvedKneePos.x,
+    solved.solvedAnklePos.y - solved.solvedKneePos.y,
+    solved.solvedAnklePos.z - solved.solvedKneePos.z
+  );
+  assert.ok(Math.abs(solvedL1 - solved.upperLength) < 1e-4);
+  assert.ok(Math.abs(solvedL2 - solved.lowerLength) < 1e-4);
+
+  // Stance-foot lock hysteresis: enters lock when low & slow, releases smoothly on swing lift
+  let lock = createInitialFootLockState();
+  const planted = updateFootContactLockState({
+    prev: lock,
+    currentAnklePos: { x: 0.12, y: 0.09, z: 0.05 },
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+  });
+  assert.equal(planted.next.locked, true);
+  assert.equal(planted.next.inContact, true);
+  assert.ok(planted.next.lockWeight > 0.1);
+
+  // Lift foot high into swing phase -> unlocks cleanly
+  const lifted = updateFootContactLockState({
+    prev: planted.next,
+    currentAnklePos: { x: 0.12, y: 0.38, z: 0.2 },
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+  });
+  assert.equal(lifted.next.locked, false);
+  assert.equal(lifted.next.inContact, false);
+
+  // Pelvis drop offset stays within conservative negative range
+  assert.equal(computePelvisDropOffset(0.08, 0.16, 0.08, 0.1), -0.08);
+  assert.equal(computePelvisDropOffset(0.08, 0.5, 0.08, 0.1, 0.16), -0.16);
+  assert.equal(computePelvisDropOffset(0.12, 0.08, 0.12, 0.08), 0);
+});
+
+test('Ball Interaction Engine syncs impulse to animation contact marker (never frame 0) and models dribble, shielding, curve, and interception', () => {
+  const pendingPass = {
+    id: 'pass-1',
+    actorId: 'player_1',
+    actionType: 'pass' as const,
+    targetX: 6,
+    targetZ: 4,
+    powerMps: 15.5,
+    loftMps: 0.8,
+    curveSpin: 3.5,
+    contactNormalizedTime: 0.45,
+    fallbackDurationSec: 1.2,
+    elapsedSec: 0,
+    executed: false,
+  };
+
+  // Must NOT fire at frame 0 (t=0.02)
+  assert.equal(shouldExecuteContactAction(pendingPass, 0.05, 0.016), false);
+  assert.equal(shouldExecuteContactAction(pendingPass, 0.32, 0.016), false);
+  // MUST fire once normalized animation time reaches contact marker
+  assert.equal(shouldExecuteContactAction(pendingPass, 0.46, 0.016), true);
+
+  const actors = [
+    { id: 'player_1', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 2, headingDeg: 35, isShielding: false },
+    { id: 'opp_1', team: 'away' as const, x: 3.0, z: 2.0, vx: 0, vz: 0, headingDeg: 180, isIntercepting: true },
+  ];
+
+  let ball = createInitialBallState(0.4, 0.5, 'player_1');
+  ball = applyFootballContactImpulse(ball, actors[0]!, pendingPass);
+  assert.equal(ball.possessionState, 'in-flight');
+  assert.equal(ball.ownerActorId, null);
+  assert.equal(ball.lastContactNormalizedTime, 0.45);
+  assert.ok(Math.hypot(ball.vx, ball.vz) > 12);
+
+  // Step through flight toward interceptor and verify curve + interception
+  let intercepted = false;
+  for (let i = 0; i < 60; i++) {
+    ball = stepBallPhysics(ball, actors, 0.016);
+    if (ball.ownerActorId === 'opp_1') {
+      intercepted = true;
+      break;
+    }
+  }
+  assert.equal(intercepted, true);
+  assert.equal(ball.possessionState, 'controlled');
+
+  // Verify ball shielding keeps ball on the opposite side of nearest opponent
+  const shieldActors = [
+    { id: 'carrier', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 0, headingDeg: 0, isShielding: true },
+    { id: 'presser', team: 'away' as const, x: 0, z: 1.4, vx: 0, vz: 0, headingDeg: 180 },
+  ];
+  let shieldedBall = createInitialBallState(0, 0.5, 'carrier');
+  for (let i = 0; i < 20; i++) {
+    shieldedBall = stepBallPhysics(shieldedBall, shieldActors, 0.02);
+  }
+  assert.ok(shieldedBall.z < 0, 'Shielding should place the ball away from the pressing defender (+Z -> -Z)');
+});
+
+test('Multi-player agent locomotion supports backward drop, lateral shuffle, and guarantees zero player overlap', () => {
+  let defender: ActorAgentState = {
+    id: 'cb_1',
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    speedMps: 0,
+    headingDeg: 0,
+    turnRateDegPerSec: 0,
+    locomotionState: 'idle',
+    targetX: 0,
+    targetZ: -5,
+    pace: 'backward',
+    facingOverrideDeg: 0,
+    isShielding: false,
+    isIntercepting: false,
+  };
+
+  for (let i = 0; i < 30; i++) {
+    defender = stepActorAgentLocomotion(defender, 0.03);
+  }
+  assert.equal(defender.locomotionState, 'backward');
+  assert.ok(defender.speedMps <= BACKWARD_MAX_SPEED_MPS + 0.05);
+  assert.ok(defender.z < -1.0);
+
+  // Pairwise separation guarantees two overlapping actors are pushed apart cleanly
+  const pair = [
+    { x: 0, z: 0 },
+    { x: 0.2, z: 0 },
+  ];
+  for (let i = 0; i < 5; i++) {
+    resolveActorSeparations(pair, 0.95);
+  }
+  const finalDist = Math.hypot(pair[1]!.x - pair[0]!.x, pair[1]!.z - pair[0]!.z);
+  assert.ok(finalDist >= 0.94, `Expected actors separated >= 0.94m, got ${finalDist}`);
+});
+
+test('Tactical Scenario Engine executes all 5 collective multi-player scenarios deterministically with markers and seek', () => {
+  const expectedIds = [
+    'single-player-lab',
+    'defensive-line-4',
+    'pressing-and-cover',
+    'winger-cut-inside-pass',
+    'attacking-one-two-overlap',
+    'transition-counter-recovery',
+  ];
+  for (const id of expectedIds) {
+    assert.ok(
+      TACTICAL_SCENARIOS.some((s) => s.id === id),
+      `Missing tactical scenario: ${id}`
+    );
+  }
+
+  const engine = new TacticalScenarioEngine('defensive-line-4');
+  for (const id of expectedIds.slice(1)) {
+    const def = engine.loadScenario(id);
+    assert.ok(def.players.length >= 3, `Scenario ${id} should spawn at least 3 human actors`);
+    assert.ok(def.markers.length >= 3, `Scenario ${id} should define timeline markers`);
+    assert.ok(def.events.length >= 4, `Scenario ${id} should schedule tactical events`);
+
+    let firedEventCount = 0;
+    let cameraCueCount = 0;
+    let sawLoopReset = false;
+    const steps = Math.ceil((def.durationSec + 0.5) / 0.1);
+    for (let i = 0; i < steps; i++) {
+      const tick = engine.step(0.1, false);
+      firedEventCount += tick.triggeredEvents.length;
+      if (tick.triggeredCameraCue) cameraCueCount += 1;
+      if (tick.didLoopReset) sawLoopReset = true;
+    }
+
+    assert.ok(firedEventCount >= def.events.length, `All events should trigger for ${id}`);
+    assert.ok(cameraCueCount >= 1, `Camera cues should trigger for ${id}`);
+    assert.equal(sawLoopReset, true, `Multi-player scenario ${id} should loop cleanly`);
+
+    // Seek directly to midpoint marker and verify replay events
+    const midMarker = def.markers[1]!;
+    const seekRes = engine.seekTo(midMarker.timeSec);
+    assert.ok(seekRes.replayEvents.length >= 1);
+    assert.equal(engine.getPlaybackState().currentTimeSec, midMarker.timeSec);
+  }
+});
+
+test('Production Export dimensions & Android Performance Profiles resolve valid H.264 sizes and hardware scaling', () => {
+  const vertical = resolveHuman3DExportDimensions('9:16');
+  const widescreen = resolveHuman3DExportDimensions('16:9');
+  assert.equal(vertical.width, 720);
+  assert.equal(vertical.height, 1280);
+  assert.equal(widescreen.width, 1280);
+  assert.equal(widescreen.height, 720);
+  assert.equal(vertical.width % 2, 0);
+  assert.equal(vertical.height % 2, 0);
+
+  assert.equal(PERFORMANCE_PRESETS['android-mobile'].shadowsEnabled, false);
+  assert.equal(resolveHardwareScalingLevel('android-mobile', 3), 1);
+  assert.equal(resolveHardwareScalingLevel('high', 2), 0.5);
+
+  const mobileSnap = buildPerformanceSnapshot('android-mobile', 2.5, 2);
+  assert.equal(mobileSnap.preset, 'android-mobile');
+  assert.equal(mobileSnap.shadowsEnabled, false);
+  assert.equal(mobileSnap.ikActiveActors, 2);
+});
+
+test('Phase 1 — Keyboard Space/KeyE, single-player drills, and drill switches route cleanly to active actor & BallInteractionEngine', () => {
+  const fallbackAnim = new AnimationController();
+  const ballEngine = new BallInteractionEngine();
+  ballEngine.reset(0, -3.28, 'player_1');
+
+  const receivedActions: Array<{ action: 'kick' | 'receive'; source: 'keyboard' | 'drill' }> = [];
+  let manualClipClearCount = 0;
+
+  const controller = new MovementController(fallbackAnim, {
+    onActionRequested: (action, source) => {
+      receivedActions.push({ action, source });
+      ballEngine.queueContactAction({
+        actorId: 'player_1',
+        actionType: action === 'kick' ? 'shoot' : 'receive',
+        powerMps: 21.5,
+        loftMps: 3.5,
+        contactNormalizedTime: action === 'kick' ? 0.634 : 0.4,
+        fallbackDurationSec: action === 'kick' ? 1.4 : 0.42,
+      });
+    },
+    onManualClipClearRequested: () => {
+      manualClipClearCount += 1;
+    },
+  });
+
+  // 1. Verify keyboard Space -> kick and KeyE -> receive route through onActionRequested
+  const listeners = new Map<string, (e: KeyboardEvent) => void>();
+  const mockWindow = {
+    addEventListener: (type: string, fn: (e: KeyboardEvent) => void) => listeners.set(type, fn),
+    removeEventListener: (type: string) => listeners.delete(type),
+  } as unknown as Window;
+
+  controller.attachKeyboard(mockWindow);
+  const keydown = listeners.get('keydown');
+  assert.ok(keydown, 'Expected keydown listener attached');
+
+  let prevented = false;
+  keydown({
+    code: 'Space',
+    target: null,
+    preventDefault: () => {
+      prevented = true;
+    },
+  } as unknown as KeyboardEvent);
+  assert.equal(prevented, true);
+  assert.deepEqual(receivedActions[0], { action: 'kick', source: 'keyboard' });
+
+  // Verify ball stays controlled before contact marker (t=0.10) and launches at contact (t=0.64)
+  const actorProxy = [{ id: 'player_1', team: 'home' as const, x: 0, z: -4, vx: 0, vz: 0, headingDeg: 0 }];
+  const normPre = new Map([['player_1', 0.1]]);
+  const statePre = ballEngine.step(0.03, actorProxy, normPre, null, false);
+  assert.equal(statePre.possessionState, 'controlled');
+
+  const normHit = new Map([['player_1', 0.65]]);
+  const stateHit = ballEngine.step(0.03, actorProxy, normHit, null, false);
+  assert.equal(stateHit.possessionState, 'in-flight');
+  assert.equal(stateHit.ownerActorId, null);
+
+  // Press KeyE -> receive traps the ball back cleanly at contact marker
+  keydown({
+    code: 'KeyE',
+    target: null,
+    preventDefault: () => {},
+  } as unknown as KeyboardEvent);
+  assert.deepEqual(receivedActions[1], { action: 'receive', source: 'keyboard' });
+  const stateTrap = ballEngine.step(0.03, actorProxy, new Map([['player_1', 0.42]]), null, false);
+  assert.equal(stateTrap.possessionState, 'controlled');
+  assert.equal(stateTrap.ownerActorId, 'player_1');
+
+  controller.detachKeyboard(mockWindow);
+
+  // 2. Verify switching drill clears manual clip override AND fires drill receive/kick once per window
+  receivedActions.length = 0;
+  controller.setDrill('half-turn-receive');
+  assert.equal(manualClipClearCount, 1);
+
+  // Run one full 6.0s cycle of half-turn-receive at 0.03s/step (200 steps)
+  for (let i = 0; i < 200; i++) {
+    const snap = controller.step(0.03, null, null);
+    const proxy = [
+      {
+        id: 'player_1',
+        team: 'home' as const,
+        x: snap.x,
+        z: snap.z,
+        vx: snap.vx,
+        vz: snap.vz,
+        headingDeg: snap.headingDeg,
+      },
+    ];
+    // Simulate clip contact reaching 0.65 so queued drill actions execute on ballEngine
+    ballEngine.step(0.03, proxy, new Map([['player_1', 0.65]]), null, false);
+  }
+
+  const drillReceives = receivedActions.filter((a) => a.source === 'drill' && a.action === 'receive');
+  const drillKicks = receivedActions.filter((a) => a.source === 'drill' && a.action === 'kick');
+  assert.equal(drillReceives.length, 1, 'half-turn-receive should fire receive exactly once per window');
+  assert.equal(drillKicks.length, 1, 'half-turn-receive should fire kick exactly once per window');
+  assert.equal(
+    ballEngine.getState().possessionState,
+    'in-flight',
+    'Drill kick event must launch the real BallInteractionEngine ball'
+  );
+
+  // Switching to audit-demo must trigger manual clip clear again
+  controller.setDrill('audit-demo');
+  assert.equal(manualClipClearCount, 2);
+});
+
+test('Phase 2 — RuntimeFootIKSolver pause idempotency, glTF negative-scale root accuracy, lifted-foot preservation, and immediate toggle diagnostics', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+
+  try {
+    // Replicate Xbot.glb hierarchy including glTF right-handed -> left-handed __root__ reflection (1, 1, -1)
+    const anchor = new TransformNode('actor_anchor_test', scene);
+    anchor.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.45, 0, 0);
+
+    const gltfRoot = new TransformNode('__root__', scene);
+    gltfRoot.parent = anchor;
+    gltfRoot.scaling.set(1, 1, -1);
+
+    const makeBoneNode = (name: string, parent: TransformNode, pos: Vector3, rot = Quaternion.Identity()) => {
+      const node = new TransformNode(name, scene);
+      node.parent = parent;
+      node.position.copyFrom(pos);
+      node.rotationQuaternion = rot.clone();
+      return node;
+    };
+
+    const hips = makeBoneNode('mixamorig:Hips', gltfRoot, new Vector3(0, 0.96, 0));
+    const spine = makeBoneNode('mixamorig:Spine1', hips, new Vector3(0, 0.25, 0), Quaternion.RotationYawPitchRoll(0.05, 0.08, -0.02));
+
+    const lHip = makeBoneNode('mixamorig:LeftUpLeg', hips, new Vector3(0.11, -0.04, 0));
+    const lKnee = makeBoneNode('mixamorig:LeftLeg', lHip, new Vector3(0, -0.43, 0.04));
+    const lFoot = makeBoneNode('mixamorig:LeftFoot', lKnee, new Vector3(0, -0.40, -0.04));
+
+    const rHip = makeBoneNode('mixamorig:RightUpLeg', hips, new Vector3(-0.11, -0.04, 0));
+    const rKnee = makeBoneNode('mixamorig:RightLeg', rHip, new Vector3(0, -0.43, 0.04));
+    const rFoot = makeBoneNode('mixamorig:RightFoot', rKnee, new Vector3(0, -0.40, -0.04));
+
+    const skeleton = new Skeleton('test_xbot_skel', 'test_xbot_skel', scene);
+    const linkBone = (name: string, node: TransformNode, parentBone: Bone | null) => {
+      const b = new Bone(name, skeleton, parentBone, Matrix.Identity());
+      b.linkTransformNode(node);
+      return b;
+    };
+
+    const bHips = linkBone('mixamorig:Hips', hips, null);
+    linkBone('mixamorig:Spine1', spine, bHips);
+    const bLHip = linkBone('mixamorig:LeftUpLeg', lHip, bHips);
+    const bLKnee = linkBone('mixamorig:LeftLeg', lKnee, bLHip);
+    linkBone('mixamorig:LeftFoot', lFoot, bLKnee);
+    const bRHip = linkBone('mixamorig:RightUpLeg', rHip, bHips);
+    const bRKnee = linkBone('mixamorig:RightLeg', rKnee, bRHip);
+    linkBone('mixamorig:RightFoot', rFoot, bRKnee);
+
+    const solver = new RuntimeFootIKSolver();
+    solver.bindSkeleton(skeleton);
+
+    const restSpineQuat = spine.rotationQuaternion!.clone();
+    const restHipsY = hips.position.y;
+
+    // 1. Pose Left foot slightly penetrating turf (y ~ 0.02m) while Right foot is genuinely lifted (kicking/swing y ~ 0.35m)
+    hips.position.y = 0.89; // lowers left ankle to ~0.02m (below soleOffsetM ~ 0.09m)
+    rHip.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, -1.15, 0); // lifts right leg forward & up
+    rKnee.rotationQuaternion = Quaternion.RotationYawPitchRoll(0, 0.45, 0);
+    rFoot.computeWorldMatrix(true);
+    const rightYBefore = rFoot.getAbsolutePosition().y;
+
+    const firstDiag = solver.solvePostAnimation({
+      dtSec: 0.016,
+      headingDeg: 25.8,
+      speedMps: 6.4,
+      turnRateDegPerSec: 170,
+      isBraking: false,
+      skeleton,
+    });
+
+    assert.equal(firstDiag.solverStatus, 'active');
+    assert.equal(firstDiag.solverErrorCount, 0);
+
+    // Left ankle must be cleanly grounded near soleOffset (~0.09m), NEVER flipped up to 0.67m by glTF scale.z=-1!
+    lFoot.computeWorldMatrix(true);
+    rFoot.computeWorldMatrix(true);
+    const leftY = lFoot.getAbsolutePosition().y;
+    const rightY = rFoot.getAbsolutePosition().y;
+    assert.ok(leftY >= 0.07 && leftY <= 0.14, `Expected grounded left ankle near 0.09m, got ${leftY.toFixed(3)}m`);
+    // Right foot was intentionally lifted — IK must NOT pull kicking/swing foot onto the ground
+    assert.ok(
+      rightY >= 0.30 && Math.abs(rightY - rightYBefore) < 0.005,
+      `Expected lifted right foot preserved at ${rightYBefore.toFixed(3)}m, got ${rightY.toFixed(3)}m`
+    );
+    assert.equal(firstDiag.rightFootLocked, false, 'Lifted kicking/swing foot must not lock to turf');
+
+    // 2. Pause / repeated-solve idempotency: call solvePostAnimation 300 times (10s @ 30fps) without advancing animation
+    const snapSpine = spine.rotationQuaternion!.clone();
+    const snapHipsY = hips.position.y;
+    const snapLHip = lHip.rotationQuaternion!.clone();
+    const snapLKnee = lKnee.rotationQuaternion!.clone();
+    const snapRHip = rHip.rotationQuaternion!.clone();
+
+    for (let i = 0; i < 300; i++) {
+      solver.solvePostAnimation({
+        dtSec: 0,
+        headingDeg: 25.8,
+        speedMps: 6.4,
+        turnRateDegPerSec: 170,
+        isBraking: false,
+        skeleton,
+      });
+    }
+
+    const quatDiff = (a: Quaternion, b: Quaternion) =>
+      Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z), Math.abs(a.w - b.w));
+
+    assert.ok(
+      quatDiff(spine.rotationQuaternion!, snapSpine) < 1e-5,
+      'Spine rotation must NOT accumulate over 300 paused/repeated solves'
+    );
+    assert.ok(
+      Math.abs(hips.position.y - snapHipsY) < 1e-5,
+      'Pelvis Y offset must NOT accumulate over 300 paused/repeated solves'
+    );
+    assert.ok(
+      quatDiff(lHip.rotationQuaternion!, snapLHip) < 1e-5 &&
+        quatDiff(lKnee.rotationQuaternion!, snapLKnee) < 1e-5 &&
+        quatDiff(rHip.rotationQuaternion!, snapRHip) < 1e-5,
+      'Leg IK rotations must NOT drift over 300 paused/repeated solves'
+    );
+
+    // 3. Toggle IK OFF -> immediately reports disabled AND restores pre-IK spine/hips pose
+    const diagCollector = new EngineDiagnosticsCollector();
+    solver.setEnabled(false, skeleton);
+    const offDiag = solver.getDiagnostics();
+    assert.equal(offDiag.enabled, false);
+    assert.equal(offDiag.solverStatus, 'disabled');
+    assert.equal(offDiag.leftFootLocked, false);
+    assert.equal(offDiag.rightFootLocked, false);
+    assert.equal(offDiag.leftFootContact, false);
+    assert.equal(offDiag.rightFootContact, false);
+    assert.ok(
+      quatDiff(spine.rotationQuaternion!, restSpineQuat) < 1e-5,
+      'Disabling IK must restore pre-IK spine rotation immediately'
+    );
+    assert.ok(
+      Math.abs(hips.position.y - 0.89) < 1e-5,
+      'Disabling IK must restore pre-IK pelvis position immediately'
+    );
+    assert.ok(restHipsY > 0.9);
+
+    diagCollector.setFootIKState({
+      footIK: offDiag,
+      actors: [],
+      performance: buildPerformanceSnapshot('high', 1, 0),
+    });
+    assert.equal(diagCollector.getSnapshot().footIK.solverStatus, 'disabled');
+    assert.ok(diagCollector.getSnapshot().groundingStatus.includes('DISABLED'));
+
+    // 4. Toggle IK ON -> immediately reports active BEFORE next solve frame
+    solver.setEnabled(true, skeleton);
+    const onDiag = solver.getDiagnostics();
+    assert.equal(onDiag.enabled, true);
+    assert.equal(onDiag.solverStatus, 'active');
+
+    diagCollector.setFootIKState({
+      footIK: onDiag,
+      actors: [],
+      performance: buildPerformanceSnapshot('high', 1, 1),
+    });
+    assert.equal(diagCollector.getSnapshot().footIK.solverStatus, 'active');
+    assert.ok(diagCollector.getSnapshot().groundingStatus.includes('ACTIVE'));
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 3 — Deterministic timeline seeking reconstructs multi-player actors, animations, and ball identically across 3s -> 8s -> 3s without event duplication or transform drift', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+
+  try {
+    const scenarioEngine = new TacticalScenarioEngine('winger-cut-inside-pass');
+    const scenario = scenarioEngine.getScenario();
+    const ballEngine = new BallInteractionEngine();
+    const ballNode = new TransformNode('test_timeline_ball', scene);
+
+    const contactLog: Array<{ actorId: string; eventLabel: string }> = [];
+
+    const buildTestAnimationGroups = (actorId: string, anchor: TransformNode): AnimationGroup[] => {
+      const specs: Array<{ name: string; frames: number; fps: number }> = [
+        { name: 'UAL_Idle_Loop', frames: 30, fps: 30 },
+        { name: 'UAL_Walk_Loop', frames: 30, fps: 30 },
+        { name: 'UAL_Jog_Fwd_Loop', frames: 24, fps: 30 },
+        { name: 'UAL_Sprint_Loop', frames: 18, fps: 30 },
+        { name: 'UAL_Crouch_Fwd_Loop', frames: 24, fps: 30 },
+        { name: 'CMU_Soccer_Pass', frames: 39, fps: 30 },
+        { name: 'CMU_Soccer_Kick', frames: 42, fps: 30 },
+      ];
+      return specs.map((spec) => {
+        const group = new AnimationGroup(spec.name, scene);
+        const anim = new Animation(
+          `${actorId}_${spec.name}_bob`,
+          'position.y',
+          spec.fps,
+          Animation.ANIMATIONTYPE_FLOAT,
+          Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        anim.setKeys([
+          { frame: 0, value: 0 },
+          { frame: spec.frames / 2, value: 0.05 },
+          { frame: spec.frames, value: 0 },
+        ]);
+        const dummyNode = new TransformNode(`${actorId}_${spec.name}_node`, scene);
+        dummyNode.parent = anchor;
+        group.addTargetedAnimation(anim, dummyNode);
+        group.normalize(0, spec.frames);
+        return group;
+      });
+    };
+
+    let actors: CharacterActor[] = [];
+    actors = scenario.players.map((spec) => {
+      const actor = new CharacterActor(spec, scene, {
+        onAnimationContact: (actorId) => {
+          const proxies = actors.map((a) => a.getBallProxy());
+          const fired = ballEngine.notifyAnimationContactEvent(actorId, proxies);
+          if (fired) {
+            contactLog.push({ actorId, eventLabel: ballEngine.getState().lastEventLabel });
+          }
+        },
+      });
+      const groups = buildTestAnimationGroups(spec.id, actor.anchorNode);
+      actor.animationController.bindAnimationGroups(groups);
+      return actor;
+    });
+
+    const captureFullSnapshot = (cameraCuePreset: string | null) => ({
+      timeSec: scenarioEngine.getCurrentTimeSec(),
+      playback: scenarioEngine.getPlaybackState(),
+      cameraCuePreset,
+      pendingBallActions: ballEngine.getPendingActionCount(),
+      ball: { ...ballEngine.getState() },
+      ballNodePos: {
+        x: Number(ballNode.position.x.toFixed(6)),
+        y: Number(ballNode.position.y.toFixed(6)),
+        z: Number(ballNode.position.z.toFixed(6)),
+      },
+      ballNodeQuat: {
+        x: Number((ballNode.rotationQuaternion?.x ?? 0).toFixed(6)),
+        y: Number((ballNode.rotationQuaternion?.y ?? 0).toFixed(6)),
+        z: Number((ballNode.rotationQuaternion?.z ?? 0).toFixed(6)),
+        w: Number((ballNode.rotationQuaternion?.w ?? 1).toFixed(6)),
+      },
+      actors: actors.map((a) => {
+        const st = a.getAgentState();
+        const anim = a.animationController.getState();
+        return {
+          id: a.id,
+          x: Number(st.x.toFixed(6)),
+          z: Number(st.z.toFixed(6)),
+          vx: Number(st.vx.toFixed(6)),
+          vz: Number(st.vz.toFixed(6)),
+          speedMps: Number(st.speedMps.toFixed(6)),
+          headingDeg: Number(st.headingDeg.toFixed(6)),
+          locomotionState: st.locomotionState,
+          anchorPos: {
+            x: Number(a.anchorNode.position.x.toFixed(6)),
+            z: Number(a.anchorNode.position.z.toFixed(6)),
+          },
+          anchorQuat: {
+            x: Number((a.anchorNode.rotationQuaternion?.x ?? 0).toFixed(6)),
+            y: Number((a.anchorNode.rotationQuaternion?.y ?? 0).toFixed(6)),
+            z: Number((a.anchorNode.rotationQuaternion?.z ?? 0).toFixed(6)),
+            w: Number((a.anchorNode.rotationQuaternion?.w ?? 1).toFixed(6)),
+          },
+          activeClipName: anim.activeClipName,
+          targetState: anim.targetState,
+          normalizedTime: Number(a.animationController.getActiveNormalizedTime().toFixed(6)),
+          weights: anim.clips.map((c) => ({ name: c.name, weight: c.weight })),
+        };
+      }),
+    });
+
+    const timelineCtx = {
+      scenarioEngine,
+      actors,
+      ballEngine,
+      ballNode,
+    };
+
+    // 1. Seek forward to 3.0s
+    const eventsAt3First: string[] = [];
+    contactLog.length = 0;
+    const res3First = reconstructScenarioAtTime(
+      {
+        ...timelineCtx,
+        onScenarioEventExecuted: (ev) => eventsAt3First.push(ev.id),
+      },
+      3.0
+    );
+    const snap3First = captureFullSnapshot(res3First.activeCameraCue?.preset ?? null);
+    const contactsAt3First = contactLog.length;
+
+    // Verify 3.0s genuinely reconstructed motion (not reset to t=0!)
+    const rwStart = scenario.players.find((p) => p.id === 'att_rw')!;
+    const rwAt3 = snap3First.actors.find((a) => a.id === 'att_rw')!;
+    const rwMovedDist = Math.hypot(rwAt3.x - rwStart.startX, rwAt3.z - rwStart.startZ);
+    assert.ok(
+      rwMovedDist > 5.0,
+      `Expected winger att_rw to move > 5m by t=3.0s, got ${rwMovedDist.toFixed(2)}m`
+    );
+    assert.equal(snap3First.ball.ownerActorId, 'att_rw', 'At t=3.0s (before 3.4s pass), att_rw owns ball');
+    assert.ok(
+      Math.hypot(snap3First.ball.x - scenario.ballStart.x, snap3First.ball.z - scenario.ballStart.z) > 5.0,
+      'Ball must travel with carrier by t=3.0s instead of remaining at t=0 start'
+    );
+    assert.equal(res3First.executedEventCount, 4, 'Exactly 4 movement events fire by t=3.0s');
+
+    // 2. Seek forward to 8.0s (past 3.4s pass and 6.3s shot!)
+    const eventsAt8: string[] = [];
+    contactLog.length = 0;
+    const res8 = reconstructScenarioAtTime(
+      {
+        ...timelineCtx,
+        onScenarioEventExecuted: (ev) => eventsAt8.push(ev.id),
+      },
+      8.0
+    );
+    const snap8 = captureFullSnapshot(res8.activeCameraCue?.preset ?? null);
+    const contactsAt8 = [...contactLog];
+
+    assert.equal(res8.executedEventCount, 7, 'All 7 scenario events fire by t=8.0s');
+    assert.equal(eventsAt8.length, 7);
+    assert.equal(
+      new Set(eventsAt8).size,
+      eventsAt8.length,
+      'No scenario event may execute more than once during reconstruction'
+    );
+    assert.ok(
+      contactsAt8.some((c) => c.actorId === 'att_rw') &&
+        contactsAt8.some((c) => c.actorId === 'att_st'),
+      'Both winger pass and striker shot ball contacts must fire by t=8.0s'
+    );
+    assert.equal(snap8.ball.lastTouchActorId, 'att_st', 'At t=8.0s, striker #9 has struck the ball');
+    assert.equal(snap8.cameraCuePreset, 'follow', 'At t=8.0s, camera cue is follow');
+    assert.ok(
+      snap8.ball.z > snap3First.ball.z + 10,
+      `Expected struck ball at t=8.0s (z=${snap8.ball.z.toFixed(2)}) far ahead of t=3.0s (z=${snap3First.ball.z.toFixed(2)})`
+    );
+
+    // 3. Seek backward to 3.0s -> MUST match the first 3.0s state identically!
+    const eventsAt3Second: string[] = [];
+    contactLog.length = 0;
+    const res3Second = reconstructScenarioAtTime(
+      {
+        ...timelineCtx,
+        onScenarioEventExecuted: (ev) => eventsAt3Second.push(ev.id),
+      },
+      3.0
+    );
+    const snap3Second = captureFullSnapshot(res3Second.activeCameraCue?.preset ?? null);
+
+    assert.deepEqual(eventsAt3Second, eventsAt3First, 'Backward seek to 3.0s must replay exact same events once');
+    assert.equal(contactLog.length, contactsAt3First);
+    assert.deepEqual(
+      snap3Second,
+      snap3First,
+      'Seeking 3s -> 8s -> 3s must reproduce identical actor, animation, ball, and transform states'
+    );
+
+    // 4. Repeated seeking stress (0s -> 6.8s -> 8.0s -> 3.0s -> 3.0s) -> zero duplication or transform accumulation
+    reconstructScenarioAtTime(timelineCtx, 0);
+    reconstructScenarioAtTime(timelineCtx, 6.8);
+    const res8Repeat = reconstructScenarioAtTime(timelineCtx, 8.0);
+    const snap8Repeat = captureFullSnapshot(res8Repeat.activeCameraCue?.preset ?? null);
+    assert.deepEqual(snap8Repeat, snap8, 'Repeated seek to 8.0s must match first 8.0s state identically');
+
+    reconstructScenarioAtTime(timelineCtx, 3.0);
+    const res3Repeat = reconstructScenarioAtTime(timelineCtx, 3.0);
+    const snap3Repeat = captureFullSnapshot(res3Repeat.activeCameraCue?.preset ?? null);
+    assert.deepEqual(snap3Repeat, snap3First, 'Repeated back-to-back seeks to 3.0s must never accumulate drift');
+    assert.equal(ballEngine.getPendingActionCount(), 0, 'No stale pending ball actions should remain at t=3.0s');
+
+    // 5. Verify continuous forward fixed-step simulation (0 -> 3.0s) matches seek(3.0s) identically
+    scenarioEngine.resetTimeline();
+    for (const spec of scenario.players) {
+      actors.find((a) => a.id === spec.id)!.resetToSpec(spec);
+    }
+    ballEngine.reset(
+      scenario.ballStart.x,
+      scenario.ballStart.z,
+      scenario.ballStart.ownerActorId ?? null,
+      ballNode
+    );
+    let forwardCamPreset: string | null = scenario.cameraCues[0]?.preset ?? null;
+    const forwardCtx = {
+      ...timelineCtx,
+      onCameraCue: (cue: { preset: string }) => {
+        forwardCamPreset = cue.preset;
+      },
+    };
+    stepScenarioSubstep(forwardCtx, 0, { allowLoop: false, deterministicReplay: true });
+    for (let i = 0; i < 180; i++) {
+      stepScenarioSubstep(forwardCtx, FIXED_SCENARIO_STEP_DT_SEC, {
+        allowLoop: false,
+        deterministicReplay: true,
+      });
+    }
+    scenarioEngine.setExactTimeSec(3.0);
+    for (const a of actors) a.syncVisualStateFromSimulation();
+    const snap3Forward = captureFullSnapshot(forwardCamPreset);
+    assert.deepEqual(
+      snap3Forward,
+      snap3First,
+      'Continuous 60Hz forward playback from 0 -> 3.0s must match seekScenarioTo(3.0s) identically'
+    );
+
+    for (const a of actors) a.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero wall-clock animation drift, and preview restoration', () => {
+  // 1. Verify exact frame schedule, monotonic timestamps, and duration alignment
+  const schedule = buildDeterministicExportSchedule(8.0, 30);
+  assert.equal(schedule.fps, 30);
+  assert.equal(schedule.totalFrames, 240);
+  assert.equal(schedule.durationSec, 8.0);
+  assert.equal(schedule.frameDurationUs, 33333);
+  assert.equal(computeExportFrameTimestampUs(0, 30), 0);
+  assert.equal(computeExportFrameTimestampUs(90, 30), 3_000_000);
+  assert.equal(computeExportFrameTimestampUs(239, 30), 7_966_667);
+
+  for (let i = 1; i < schedule.totalFrames; i++) {
+    assert.ok(
+      computeExportFrameTimestampUs(i, 30) > computeExportFrameTimestampUs(i - 1, 30),
+      'Export timestamps must be strictly monotonically increasing'
+    );
+  }
+
+  // 2. Verify frame-by-frame deterministic export (2 x 60Hz substeps per 30fps frame) matches
+  // Phase 3 timeline preview identically at t=0s, t=3.0s, t=5.0s, and t=7.5s, and freezes AnimationGroups
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const scenarioEngine = new TacticalScenarioEngine('winger-cut-inside-pass');
+    const scenario = scenarioEngine.getScenario();
+    const ballEngine = new BallInteractionEngine();
+    const ballNode = new TransformNode('test_export_ball', scene);
+
+    const buildGroups = (actorId: string, anchor: TransformNode): AnimationGroup[] => {
+      const specs = [
+        { name: 'UAL_Idle_Loop', frames: 30, fps: 30 },
+        { name: 'UAL_Walk_Loop', frames: 30, fps: 30 },
+        { name: 'UAL_Jog_Fwd_Loop', frames: 24, fps: 30 },
+        { name: 'UAL_Sprint_Loop', frames: 18, fps: 30 },
+        { name: 'UAL_Crouch_Fwd_Loop', frames: 24, fps: 30 },
+        { name: 'CMU_Soccer_Pass', frames: 39, fps: 30 },
+        { name: 'CMU_Soccer_Kick', frames: 42, fps: 30 },
+      ];
+      return specs.map((spec) => {
+        const group = new AnimationGroup(spec.name, scene);
+        const anim = new Animation(
+          `${actorId}_${spec.name}_exp`,
+          'position.y',
+          spec.fps,
+          Animation.ANIMATIONTYPE_FLOAT,
+          Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        anim.setKeys([
+          { frame: 0, value: 0 },
+          { frame: spec.frames, value: 0.1 },
+        ]);
+        const node = new TransformNode(`${actorId}_${spec.name}_n`, scene);
+        node.parent = anchor;
+        group.addTargetedAnimation(anim, node);
+        group.normalize(0, spec.frames);
+        return group;
+      });
+    };
+
+    let actors: CharacterActor[] = [];
+    const actorGroups = new Map<string, AnimationGroup[]>();
+    actors = scenario.players.map((spec) => {
+      const actor = new CharacterActor(spec, scene, {
+        onAnimationContact: (actorId) => {
+          ballEngine.notifyAnimationContactEvent(
+            actorId,
+            actors.map((a) => a.getBallProxy())
+          );
+        },
+      });
+      const groups = buildGroups(spec.id, actor.anchorNode);
+      actorGroups.set(spec.id, groups);
+      actor.animationController.bindAnimationGroups(groups);
+      return actor;
+    });
+
+    const ctx = { scenarioEngine, actors, ballEngine, ballNode };
+    const snapState = () => ({
+      timeSec: scenarioEngine.getCurrentTimeSec(),
+      ball: { ...ballEngine.getState() },
+      actors: actors.map((a) => ({
+        id: a.id,
+        x: Number(a.getAgentState().x.toFixed(6)),
+        z: Number(a.getAgentState().z.toFixed(6)),
+        headingDeg: Number(a.getAgentState().headingDeg.toFixed(6)),
+        loc: a.getAgentState().locomotionState,
+        clip: a.animationController.getState().activeClipName,
+        norm: Number(a.animationController.getActiveNormalizedTime().toFixed(6)),
+      })),
+    });
+
+    // Reference preview snapshots from Phase 3 deterministic reconstruction
+    const previewAt0 = (() => {
+      reconstructScenarioAtTime(ctx, 0.0);
+      return snapState();
+    })();
+    const previewAt3 = (() => {
+      reconstructScenarioAtTime(ctx, 3.0);
+      return snapState();
+    })();
+    const previewAt5 = (() => {
+      reconstructScenarioAtTime(ctx, 5.0);
+      return snapState();
+    })();
+    const previewAt75 = (() => {
+      reconstructScenarioAtTime(ctx, 7.5);
+      return snapState();
+    })();
+
+    // Simulate user paused at t = 3.0s before clicking Export
+    reconstructScenarioAtTime(ctx, 3.0);
+    const savedPreviewTime = scenarioEngine.getCurrentTimeSec();
+    const savedPreviewSnap = snapState();
+
+    // Run deterministic 30fps export loop (same exact stepping used by HumanMotionEngine.exportProductionVideo)
+    scenarioEngine.resetTimeline();
+    for (const spec of scenario.players) {
+      actors.find((a) => a.id === spec.id)!.resetToSpec(spec);
+    }
+    ballEngine.reset(
+      scenario.ballStart.x,
+      scenario.ballStart.z,
+      scenario.ballStart.ownerActorId ?? null,
+      ballNode
+    );
+
+    const exportedSnapshots = new Map<number, ReturnType<typeof snapState>>();
+    let simStepsExecuted = 0;
+
+    for (let frameIndex = 0; frameIndex < schedule.totalFrames; frameIndex++) {
+      const frameTimeSec = frameIndex / schedule.fps;
+      if (frameIndex === 0) {
+        stepScenarioSubstep(ctx, 0, { allowLoop: false, deterministicReplay: true });
+      } else {
+        const targetSteps = Math.round(frameTimeSec / FIXED_SCENARIO_STEP_DT_SEC);
+        while (simStepsExecuted < targetSteps) {
+          stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+            allowLoop: false,
+            deterministicReplay: true,
+          });
+          simStepsExecuted += 1;
+        }
+        scenarioEngine.setExactTimeSec(frameTimeSec);
+      }
+
+      for (const actor of actors) {
+        actor.syncAnchorTransform();
+        actor.animationController.syncAnimationGroupsToState(true);
+      }
+
+      // Assert every AnimationGroup is NOT actively playing (frozen) so scene.render() cannot advance via wall-clock!
+      if (frameIndex === 90 || frameIndex === 150) {
+        for (const actor of actors) {
+          const activeName = actor.animationController.getState().activeClipName;
+          const groups = actorGroups.get(actor.id) ?? [];
+          for (const g of groups) {
+            assert.equal(
+              Boolean(g.isPlaying),
+              false,
+              `AnimationGroup ${g.name} must be paused/stopped during export rendering`
+            );
+            if (g.name === activeName) {
+              assert.equal(
+                g.isStarted,
+                true,
+                `Active AnimationGroup ${g.name} must be started at exact targetFrame and paused`
+              );
+            }
+          }
+        }
+      }
+
+      if (frameIndex === 0 || frameIndex === 90 || frameIndex === 150 || frameIndex === 225) {
+        exportedSnapshots.set(frameIndex, snapState());
+      }
+    }
+
+    assert.deepEqual(exportedSnapshots.get(0), previewAt0, 'Export frame 0 (0.0s) must match preview');
+    assert.deepEqual(exportedSnapshots.get(90), previewAt3, 'Export frame 90 (3.0s) must match preview');
+    assert.deepEqual(exportedSnapshots.get(150), previewAt5, 'Export frame 150 (5.0s) must match preview');
+    assert.deepEqual(exportedSnapshots.get(225), previewAt75, 'Export frame 225 (7.5s) must match preview');
+
+    // Verify pass, reception, and shot occurred cleanly across the exported timeline
+    assert.equal(exportedSnapshots.get(90)!.ball.ownerActorId, 'att_rw');
+    assert.equal(exportedSnapshots.get(225)!.ball.lastTouchActorId, 'att_st');
+    assert.equal(exportedSnapshots.get(225)!.ball.possessionState, 'in-flight');
+
+    // Verify preview restoration (identical for both export completion and export error finally block)
+    reconstructScenarioAtTime(ctx, savedPreviewTime);
+    assert.deepEqual(
+      snapState(),
+      savedPreviewSnap,
+      'Preview state must be restored identically to pre-export timestamp after export finishes or fails'
+    );
+
+    for (const a of actors) a.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 5 — Human motion realism: cornering alignment, genuine arrival braking, phase-continuous gait transitions, and speed-adaptive Foot IK stance locking', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+
+  try {
+    // 1. Sharp 180° recovery reversal must pivot cleanly without sideways sprint skating (> 45° slip at high speed)
+    let defender: ActorAgentState = {
+      id: 'cb_turn',
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 4.5,
+      speedMps: 4.5,
+      headingDeg: 0,
+      turnRateDegPerSec: 0,
+      locomotionState: 'jog',
+      targetX: 0,
+      targetZ: -14,
+      pace: 'sprint',
+      facingOverrideDeg: null,
+      isShielding: false,
+      isIntercepting: false,
+    };
+
+    let sawBrake = false;
+    let maxHighSpeedSlipDeg = 0;
+    for (let i = 0; i < 160; i++) {
+      defender = stepActorAgentLocomotion(defender, FIXED_SCENARIO_STEP_DT_SEC);
+      if (defender.locomotionState === 'brake') sawBrake = true;
+      if (defender.speedMps > 2.5) {
+        const velDeg = (Math.atan2(defender.vx, defender.vz) * 180) / Math.PI;
+        const slip = Math.abs(shortestAngleDeltaDeg(defender.headingDeg, velDeg));
+        if (slip > maxHighSpeedSlipDeg) maxHighSpeedSlipDeg = slip;
+      }
+      assert.notEqual(
+        defender.locomotionState,
+        'turn_left',
+        defender.speedMps > 2.2 ? 'Must not play slow pivot clip while jogging/sprinting' : undefined
+      );
+      if (defender.speedMps > 2.2) {
+        assert.notEqual(defender.locomotionState, 'turn_right');
+      }
+    }
+    assert.equal(sawBrake, true, '180° reversal from jog must engage braking before accelerating out');
+    assert.ok(
+      maxHighSpeedSlipDeg < 35,
+      `Expected high-speed heading-velocity slip < 35°, got ${maxHighSpeedSlipDeg.toFixed(1)}°`
+    );
+    assert.ok(defender.z < -8.0, 'Defender must complete recovery run cleanly after pivoting');
+
+    // 2. High-speed waypoint arrival must engage braking deceleration smoothly
+    let sprinter: ActorAgentState = {
+      id: 'st_arrive',
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 8.0,
+      speedMps: 8.0,
+      headingDeg: 0,
+      turnRateDegPerSec: 0,
+      locomotionState: 'sprint',
+      targetX: 0,
+      targetZ: 5.0,
+      pace: 'sprint',
+      facingOverrideDeg: null,
+      isShielding: false,
+      isIntercepting: false,
+    };
+    let arrivalBrakeFrames = 0;
+    for (let i = 0; i < 120; i++) {
+      sprinter = stepActorAgentLocomotion(sprinter, FIXED_SCENARIO_STEP_DT_SEC);
+      if (sprinter.locomotionState === 'brake') arrivalBrakeFrames += 1;
+    }
+    assert.ok(
+      arrivalBrakeFrames >= 8,
+      `Expected >= 8 frames of arrival braking from 8 m/s sprint, got ${arrivalBrakeFrames}`
+    );
+    assert.ok(sprinter.speedMps < 0.1, 'Sprinter should come to a clean stop at waypoint');
+
+    // 3. AnimationController preserves stride normalized phase across cyclic gait transitions (walk -> jog -> sprint)
+    const ctrl = new AnimationController();
+    const makeLoop = (name: string, frames: number) => {
+      const g = new AnimationGroup(name, scene);
+      const node = new TransformNode(`p5_${name}`, scene);
+      const anim = new Animation(
+        `p5_${name}_y`,
+        'position.y',
+        30,
+        Animation.ANIMATIONTYPE_FLOAT,
+        Animation.ANIMATIONLOOPMODE_CYCLE
+      );
+      anim.setKeys([
+        { frame: 0, value: 0 },
+        { frame: frames, value: 0.05 },
+      ]);
+      g.addTargetedAnimation(anim, node);
+      g.normalize(0, frames);
+      return g;
+    };
+    ctrl.bindAnimationGroups([
+      makeLoop('UAL_Idle_Loop', 30),
+      makeLoop('UAL_Walk_Loop', 30),
+      makeLoop('UAL_Jog_Fwd_Loop', 24),
+      makeLoop('UAL_Sprint_Loop', 18),
+    ]);
+    ctrl.setTargetLocomotionState('walk', true);
+    for (let i = 0; i < 30; i++) {
+      ctrl.update(FIXED_SCENARIO_STEP_DT_SEC, 1.5, { deterministicReplay: true });
+    }
+    const walkPhaseBefore = ctrl.getActiveNormalizedTime();
+    assert.ok(walkPhaseBefore > 0.25 && walkPhaseBefore < 0.9, `Expected mid-stride walk phase, got ${walkPhaseBefore}`);
+    ctrl.setTargetLocomotionState('jog', true);
+    const jogPhaseAfter = ctrl.getActiveNormalizedTime();
+    assert.ok(
+      Math.abs(jogPhaseAfter - walkPhaseBefore) < 0.02,
+      `Expected walk -> jog transition to preserve stride phase (${walkPhaseBefore.toFixed(3)} vs ${jogPhaseAfter.toFixed(3)})`
+    );
+
+    // 4. Speed-adaptive Foot IK locks stance touchdown during jogging/sprinting and releases cleanly when over-stretched
+    const hip = { x: 0.1, y: 0.90, z: 0 };
+    let lock = createInitialFootLockState();
+    // Frame 1: foot descending in late swing phase (above contactEnterBand -> unlocked)
+    lock = updateFootContactLockState({
+      prev: lock,
+      currentAnklePos: { x: 0.1, y: 0.19, z: 0.0 },
+      hipPos: hip,
+      groundY: 0,
+      soleOffsetM: 0.085,
+      maxLegReachM: 0.84,
+      dtSec: 0.016,
+      actorSpeedMps: 6.5,
+    }).next;
+    assert.equal(lock.locked, false, 'Descending swing foot above contact band must start unlocked');
+    // Frame 2: touchdown at y=0.095m with residual world horizontal speed 2.5 m/s (0.04m / 0.016s) during 6.5 m/s sprint
+    const sprintTouchdown = updateFootContactLockState({
+      prev: lock,
+      currentAnklePos: { x: 0.1, y: 0.095, z: 0.04 },
+      hipPos: hip,
+      groundY: 0,
+      soleOffsetM: 0.085,
+      maxLegReachM: 0.84,
+      dtSec: 0.016,
+      actorSpeedMps: 6.5,
+    });
+    assert.equal(
+      sprintTouchdown.next.locked,
+      true,
+      'Speed-adaptive Foot IK must catch stance foot touchdown at sprint speed'
+    );
+    assert.ok(sprintTouchdown.groundBlend > 0.4, 'Stance touchdown must apply positive groundBlend');
+
+    // 5. Multi-player defensive-line-4 & winger-cut-inside-pass maintain zero overlap and low high-speed slip
+    for (const sid of ['defensive-line-4', 'winger-cut-inside-pass']) {
+      const se = new TacticalScenarioEngine(sid);
+      const sc = se.getScenario();
+      const be = new BallInteractionEngine();
+      const bn = new TransformNode(`p5_ball_${sid}`, scene);
+      const actors = sc.players.map((p) => new CharacterActor(p, scene));
+      const ctx = { scenarioEngine: se, actors, ballEngine: be, ballNode: bn };
+      reconstructScenarioAtTime(ctx, 0);
+
+      let minPairDist = Number.POSITIVE_INFINITY;
+      let worstForwardSlip = 0;
+      const totalSteps = Math.floor(sc.durationSec * 60);
+      for (let step = 1; step <= totalSteps; step++) {
+        stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+          allowLoop: false,
+          deterministicReplay: true,
+        });
+        for (let i = 0; i < actors.length; i++) {
+          const a = actors[i]!.getAgentState();
+          if (a.speedMps > 2.2 && a.facingOverrideDeg === null && a.pace !== 'backward' && a.pace !== 'jockey') {
+            const velDeg = (Math.atan2(a.vx, a.vz) * 180) / Math.PI;
+            const slip = Math.abs(shortestAngleDeltaDeg(a.headingDeg, velDeg));
+            if (slip > worstForwardSlip) worstForwardSlip = slip;
+          }
+          for (let j = i + 1; j < actors.length; j++) {
+            const b = actors[j]!.getAgentState();
+            const d = Math.hypot(b.x - a.x, b.z - a.z);
+            if (d < minPairDist) minPairDist = d;
+          }
+        }
+      }
+      assert.ok(minPairDist >= 0.90, `${sid}: expected zero player overlap (>= 0.90m), got ${minPairDist.toFixed(2)}m`);
+      assert.ok(
+        worstForwardSlip < 40,
+        `${sid}: expected forward high-speed heading-velocity slip < 40°, got ${worstForwardSlip.toFixed(1)}°`
+      );
+      for (const a of actors) a.dispose();
+    }
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 6: football actions — discrete stride-synced dribble, cushioned first touch, zero-teleport pass/shot & Foot IK action sync', () => {
+  const dt = 1 / 60;
+
+  // 1. Discrete stride-synced running dribbling (ball bursts ahead then rolls under turf drag, never glued)
+  let dribbleBall = createInitialBallState(0, 0.6, 'dribbler');
+  let playerZ = 0;
+  let minAhead = Number.POSITIVE_INFINITY;
+  let maxAhead = 0;
+  let sawBallFasterThanRunner = false;
+  let sawBallSlowerThanRunner = false;
+  const runnerSpeed = 5.2;
+
+  for (let i = 0; i < 120; i++) {
+    playerZ += runnerSpeed * dt;
+    const stridePhase = (i * dt * 1.65) % 1;
+    dribbleBall = stepBallPhysics(
+      dribbleBall,
+      [
+        {
+          id: 'dribbler',
+          team: 'home',
+          x: 0,
+          z: playerZ,
+          vx: 0,
+          vz: runnerSpeed,
+          headingDeg: 0,
+          turnRateDegPerSec: 0,
+          stridePhase,
+        },
+      ],
+      dt
+    );
+    const ahead = dribbleBall.z - playerZ;
+    if (ahead < minAhead) minAhead = ahead;
+    if (ahead > maxAhead) maxAhead = ahead;
+    const ballSpeed = Math.hypot(dribbleBall.vx, dribbleBall.vz);
+    if (i > 12) {
+      if (ballSpeed > runnerSpeed + 0.35) sawBallFasterThanRunner = true;
+      if (ballSpeed < runnerSpeed - 0.15) sawBallSlowerThanRunner = true;
+    }
+  }
+  assert.ok(minAhead >= 0.40 && maxAhead <= 1.25, `Dribble distance must stay realistic [0.40..1.25m], got [${minAhead.toFixed(2)}, ${maxAhead.toFixed(2)}]`);
+  assert.ok(maxAhead - minAhead >= 0.14, `Ball must oscillate ahead on discrete stride touches (not glued), spread=${(maxAhead - minAhead).toFixed(2)}m`);
+  assert.ok(sawBallFasterThanRunner && sawBallSlowerThanRunner, 'Ball speed must burst above runner speed on boot touch and slow below runner speed on grass between touches');
+
+  // Direction change while dribbling leads cleanly into the cut direction
+  const cutBall = stepBallPhysics(
+    { ...createInitialBallState(0, 0.45, 'dribbler'), vx: 0, vz: 3.5, dribbleTouchCooldownSec: 0 },
+    [
+      {
+        id: 'dribbler',
+        team: 'home',
+        x: 0,
+        z: 0,
+        vx: -1.5,
+        vz: 4.0,
+        headingDeg: -20,
+        turnRateDegPerSec: -95,
+        stridePhase: 0.18,
+      },
+    ],
+    dt
+  );
+  assert.ok(cutBall.vx < -1.5, `Left cut dribble touch must direct ball sharply left (vx < -1.5), got ${cutBall.vx.toFixed(2)}`);
+
+  // 2. Swept anti-tunneling first-touch reception + cushioned roll (fast 14.5 m/s ground pass)
+  let passBall: ReturnType<typeof createInitialBallState> = {
+    ...createInitialBallState(0, -1.8, null),
+    vx: 0,
+    vz: 14.5,
+    possessionState: 'in-flight',
+    lastTouchActorId: 'passer',
+  };
+  const receiverProxy = {
+    id: 'receiver',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 1.8,
+    headingDeg: 15,
+  };
+  let caughtAtStep = -1;
+  let cushionSpeedAtCatch = 0;
+  let distAtCatch = 0;
+  for (let s = 0; s < 25; s++) {
+    passBall = stepBallPhysics(passBall, [receiverProxy], dt);
+    if (passBall.ownerActorId === 'receiver') {
+      caughtAtStep = s;
+      cushionSpeedAtCatch = Math.hypot(passBall.vx, passBall.vz);
+      distAtCatch = Math.hypot(passBall.x - receiverProxy.x, passBall.z - receiverProxy.z);
+      break;
+    }
+  }
+  assert.ok(caughtAtStep >= 0, 'Fast 14.5 m/s ground pass must be caught via swept check without tunneling past foot');
+  assert.ok((passBall.firstTouchCushionSec ?? 0) > 0.2, 'First touch must enter active cushion deceleration window');
+  assert.ok(cushionSpeedAtCatch < 4.5, `First touch must absorb 14.5 m/s pass down cleanly (< 4.5 m/s), got ${cushionSpeedAtCatch.toFixed(2)} m/s`);
+  assert.ok(distAtCatch >= 0.44 && distAtCatch <= 0.82, `First touch contact must sit on foot plane without torso clip, got ${distAtCatch.toFixed(2)}m`);
+
+  // 3. Windup pocket settling + zero-teleport pass release & Foot IK support/strike/receive sync
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    let windupBall = createInitialBallState(0.0, 0.55, 'passer');
+    const passerProxy = {
+      id: 'passer',
+      team: 'home' as const,
+      x: 0,
+      z: 0,
+      vx: 0.4,
+      vz: 1.5,
+      headingDeg: 12,
+      activeAction: 'pass' as const,
+      actionNormalizedTime: 0.25,
+      pendingStrikeTargetX: 2.0,
+      pendingStrikeTargetZ: 10.0,
+    };
+    for (let i = 0; i < 20; i++) {
+      windupBall = stepBallPhysics(windupBall, [passerProxy], dt);
+    }
+    const preReleaseX = windupBall.x;
+    const preReleaseZ = windupBall.z;
+    const releasedBall = applyFootballContactImpulse(windupBall, passerProxy, {
+      id: 'p6_pass',
+      actorId: 'passer',
+      actionType: 'pass',
+      targetX: 2.0,
+      targetZ: 10.0,
+      powerMps: 13.8,
+      loftMps: 0.25,
+      curveSpin: 0,
+      contactNormalizedTime: 0.447,
+      fallbackDurationSec: 1.27,
+      elapsedSec: 0.57,
+      executed: false,
+    });
+    const releaseJumpM = Math.hypot(releasedBall.x - preReleaseX, releasedBall.z - preReleaseZ);
+    assert.ok(releaseJumpM < 0.12, `Pass release must occur right from settled foot pocket (jump < 0.12m), got ${releaseJumpM.toFixed(3)}m`);
+    assert.equal(releasedBall.possessionState, 'in-flight');
+
+    // Foot IK strike separation + procedural receive cushion + pause idempotency
+    const root = new TransformNode('p6_ik_root', scene);
+    const hips = new TransformNode('mixamorig:Hips', scene);
+    hips.parent = root;
+    hips.position.set(0, 0.94, 0);
+    const spine = new TransformNode('mixamorig:Spine1', scene);
+    spine.parent = hips;
+    spine.position.set(0, 0.25, 0);
+    spine.rotationQuaternion = Quaternion.Identity();
+
+    const makeLeg = (prefix: 'Left' | 'Right', xOff: number, liftRight: boolean) => {
+      const hip = new TransformNode(`mixamorig:${prefix}UpLeg`, scene);
+      hip.parent = hips;
+      hip.position.set(xOff, -0.06, 0);
+      hip.rotationQuaternion = Quaternion.Identity();
+      const knee = new TransformNode(`mixamorig:${prefix}Leg`, scene);
+      knee.parent = hip;
+      knee.position.set(0, -0.42, liftRight ? 0.14 : 0.01);
+      knee.rotationQuaternion = Quaternion.Identity();
+      const ankle = new TransformNode(`mixamorig:${prefix}Foot`, scene);
+      ankle.parent = knee;
+      ankle.position.set(0, liftRight ? -0.22 : -0.37, liftRight ? 0.18 : 0);
+      ankle.rotationQuaternion = Quaternion.Identity();
+      return { hip, knee, ankle };
+    };
+    const left = makeLeg('Left', -0.11, false);
+    const right = makeLeg('Right', 0.11, true);
+    const skeleton = new Skeleton('p6_ik_skel', 'p6_ik_skel', scene);
+    for (const n of [hips, spine, left.hip, left.knee, left.ankle, right.hip, right.knee, right.ankle]) {
+      const b = new Bone(n.name, skeleton, null, Matrix.Identity());
+      b.linkTransformNode(n);
+    }
+
+    const solver = new RuntimeFootIKSolver();
+    solver.bindSkeleton(skeleton);
+    right.ankle.computeWorldMatrix(true);
+    const rightYBeforeStrike = right.ankle.getAbsolutePosition().y;
+
+    const strikeDiag = solver.solvePostAnimation({
+      dtSec: dt,
+      headingDeg: 0,
+      speedMps: 2.0,
+      turnRateDegPerSec: 0,
+      isBraking: false,
+      skeleton,
+      actionContext: {
+        activeAction: 'kick',
+        actionNormalizedTime: 0.55,
+        ballPos: { x: 0.12, y: 0.115, z: 0.58 },
+        receiveCushionWeight: 0,
+      },
+    });
+    right.ankle.computeWorldMatrix(true);
+    assert.equal(strikeDiag.rightFootLocked, false, 'Right striking leg must stay unlocked during kick swing');
+    assert.ok(
+      Math.abs(right.ankle.getAbsolutePosition().y - rightYBeforeStrike) < 0.005,
+      'Right kicking ankle must remain undisturbed by Foot IK during CMU kick swing'
+    );
+
+    // Procedural receive cushion idempotency while paused (dtSec = 0)
+    solver.resetState(skeleton);
+    solver.solvePostAnimation({
+      dtSec: 0,
+      headingDeg: 0,
+      speedMps: 0.4,
+      turnRateDegPerSec: 0,
+      isBraking: false,
+      skeleton,
+      actionContext: {
+        activeAction: 'receive',
+        actionNormalizedTime: 0.45,
+        ballPos: { x: 0.15, y: 0.115, z: 0.52 },
+        receiveCushionWeight: 0.9,
+      },
+    });
+    const firstSpine = spine.rotationQuaternion!.clone();
+    for (let i = 0; i < 60; i++) {
+      solver.solvePostAnimation({
+        dtSec: 0,
+        headingDeg: 0,
+        speedMps: 0.4,
+        turnRateDegPerSec: 0,
+        isBraking: false,
+        skeleton,
+        actionContext: {
+          activeAction: 'receive',
+          actionNormalizedTime: 0.45,
+          ballPos: { x: 0.15, y: 0.115, z: 0.52 },
+          receiveCushionWeight: 0.9,
+        },
+      });
+    }
+    assert.ok(
+      Quaternion.Dot(firstSpine, spine.rotationQuaternion!) > 0.99999,
+      'Procedural receive cushion must stay 100% idempotent during pause'
+    );
+
+    // 4. End-to-end multi-player winger-cut-inside-pass action continuity
+    const se = new TacticalScenarioEngine('winger-cut-inside-pass');
+    const sc = se.getScenario();
+    const be = new BallInteractionEngine();
+    const bn = new TransformNode('p6_scenario_ball', scene);
+    const actors = sc.players.map((p) => new CharacterActor(p, scene));
+    const ctx = { scenarioEngine: se, actors, ballEngine: be, ballNode: bn };
+    reconstructScenarioAtTime(ctx, 0);
+
+    let rwMinBallDist = Number.POSITIVE_INFINITY;
+    let rwMaxBallDist = 0;
+    let stReceivedWithCushion = false;
+    let stReceivedBall = false;
+    let stShotBall = false;
+    const totalSteps = Math.floor(8.5 * 60);
+
+    for (let step = 1; step <= totalSteps; step++) {
+      stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+        allowLoop: false,
+        deterministicReplay: true,
+      });
+      const tSec = step * FIXED_SCENARIO_STEP_DT_SEC;
+      const b = be.getState();
+      const rw = actors.find((a) => a.id === 'att_rw')!;
+      const st = actors.find((a) => a.id === 'att_st')!;
+
+      if (tSec >= 0.8 && tSec <= 3.1 && b.ownerActorId === 'att_rw') {
+        const d = Math.hypot(b.x - rw.getAgentState().x, b.z - rw.getAgentState().z);
+        if (d < rwMinBallDist) rwMinBallDist = d;
+        if (d > rwMaxBallDist) rwMaxBallDist = d;
+      }
+      if (tSec >= 3.8 && tSec <= 6.2 && b.ownerActorId === 'att_st') {
+        stReceivedBall = true;
+        if (st.getReceiveCushionWeight() > 0.05) {
+          stReceivedWithCushion = true;
+        }
+      }
+      if (tSec >= 6.4 && b.possessionState === 'in-flight' && b.lastTouchActorId === 'att_st') {
+        stShotBall = true;
+      }
+    }
+
+    assert.ok(
+      rwMinBallDist >= 0.40 && rwMaxBallDist <= 1.25 && rwMaxBallDist - rwMinBallDist >= 0.10,
+      `Winger RW #11 dribble must show realistic stride-touch spacing (not glued), got [${rwMinBallDist.toFixed(2)}, ${rwMaxBallDist.toFixed(2)}]`
+    );
+    assert.equal(stReceivedBall, true, 'Striker ST #9 must cleanly receive RW #11 moving pass');
+    assert.equal(stReceivedWithCushion, true, 'Striker ST #9 must trigger procedural first-touch receive cushion on reception');
+    assert.equal(stShotBall, true, 'Striker ST #9 must connect dribble into final synchronized instep shot');
+
+    for (const a of actors) a.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('MIDAN Character GLB asset, sagittal L/R mocap mirroring, preferred foot strike, and showcase scenario pass validation', () => {
+  // 1. Validate /public/assets/human-motion/midan-player.glb binary & glTF JSON structure
+  const glbPath = join(process.cwd(), 'public', 'assets', 'human-motion', 'midan-player.glb');
+  const glbBytes = readFileSync(glbPath);
+  const headerCheck = validateGlbFileHeader(glbBytes, 'midan-player.glb');
+  assert.equal(headerCheck.valid, true, 'midan-player.glb must have valid glTF 2.0 binary header');
+
+  const jsonChunkLen = glbBytes.readUInt32LE(12);
+  const jsonChunkType = glbBytes.readUInt32LE(16);
+  assert.equal(jsonChunkType, 0x4e4f534a, 'First GLB chunk must be JSON');
+  const gltf = JSON.parse(glbBytes.subarray(20, 20 + jsonChunkLen).toString('utf8')) as {
+    meshes: Array<{ name: string }>;
+    skins: Array<{ joints: number[] }>;
+    materials: Array<{ name: string }>;
+    images: Array<{ mimeType: string }>;
+  };
+  const meshNames = gltf.meshes.map((m) => m.name);
+  for (const requiredMesh of [
+    'MIDAN_Body_Mannequin',
+    'MIDAN_Jersey',
+    'MIDAN_Shorts',
+    'MIDAN_Socks',
+    'MIDAN_Boots',
+  ]) {
+    assert.ok(meshNames.includes(requiredMesh), `Expected mesh ${requiredMesh} in midan-player.glb`);
+  }
+  assert.equal(gltf.skins[0]?.joints.length, 67, 'Expected full 67-bone Mixamo-compatible humanoid skeleton');
+  assert.ok(gltf.materials.some((m) => m.name === 'MIDAN_Body_Porcelain'));
+  assert.ok(gltf.materials.some((m) => m.name === 'MIDAN_Boots_White'));
+  assert.ok(gltf.images.length >= 4 && gltf.images.every((img) => img.mimeType === 'image/png'));
+
+  // 2. Sagittal Left/Right mirroring math is an exact involution & preserves unit quaternion norm
+  assert.equal(mirrorCanonicalBoneSide('LeftUpLeg'), 'RightUpLeg');
+  assert.equal(mirrorCanonicalBoneSide('RightFoot'), 'LeftFoot');
+  assert.equal(mirrorCanonicalBoneSide('Spine1'), 'Spine1');
+
+  const rawQ = bvhEulerChannelsToBabylonQuat(['Zrotation', 'Yrotation', 'Xrotation'], [18, -32, 27], 0, true);
+  const mirroredQ = mirrorQuaternionSagittalX(rawQ);
+  const mirroredTwice = mirrorQuaternionSagittalX(mirroredQ);
+  assert.ok(Math.abs(Math.hypot(mirroredQ.x, mirroredQ.y, mirroredQ.z, mirroredQ.w) - 1) < 1e-5);
+  assert.ok(
+    Math.abs(mirroredTwice.x - rawQ.x) < 1e-6 &&
+      Math.abs(mirroredTwice.y - rawQ.y) < 1e-6 &&
+      Math.abs(mirroredTwice.z - rawQ.z) < 1e-6 &&
+      Math.abs(mirroredTwice.w - rawQ.w) < 1e-6
+  );
+
+  // 3. Preferred strike foot selection + windup pocket placement for Left vs Right strikes
+  assert.equal(selectPreferredStrikeFoot(0, 0, 0, -6, 8), 'left');
+  assert.equal(selectPreferredStrikeFoot(0, 0, 0, 6, 8), 'right');
+  assert.equal(selectPreferredStrikeFoot(0, 0, 0, 0, 8, -0.35, 0.5), 'left');
+
+  const dt = 1 / 60;
+  let leftWindup = createInitialBallState(0, 0.55, 'passer');
+  for (let i = 0; i < 20; i++) {
+    leftWindup = stepBallPhysics(
+      leftWindup,
+      [
+        {
+          id: 'passer',
+          team: 'home',
+          x: 0,
+          z: 0,
+          vx: 0,
+          vz: 0,
+          headingDeg: 0,
+          activeAction: 'pass',
+          strikeFoot: 'left',
+          pendingStrikeTargetX: 0,
+          pendingStrikeTargetZ: 10,
+        },
+      ],
+      dt
+    );
+  }
+  assert.ok(leftWindup.x < -0.05, `Expected left-foot windup pocket at x < -0.05, got ${leftWindup.x.toFixed(3)}`);
+
+  // 4. midan-motion-showcase executes deterministically with L/R passes, shielding, shot, and zero player overlap
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const se = new TacticalScenarioEngine('midan-motion-showcase');
+    const sc = se.getScenario();
+    const be = new BallInteractionEngine();
+    const bn = new TransformNode('midan_showcase_ball', scene);
+    const actors = sc.players.map((p) => new CharacterActor(p, scene));
+    const ctx = { scenarioEngine: se, actors, ballEngine: be, ballNode: bn };
+    reconstructScenarioAtTime(ctx, 0);
+
+    let sawShield = false;
+    let minPairDist = Number.POSITIVE_INFINITY;
+    const steps = Math.floor(sc.durationSec * 60);
+    for (let s = 1; s <= steps; s++) {
+      stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+        allowLoop: false,
+        deterministicReplay: true,
+      });
+      for (let i = 0; i < actors.length; i++) {
+        const a = actors[i]!.getAgentState();
+        if (a.locomotionState === 'shield') sawShield = true;
+        for (let j = i + 1; j < actors.length; j++) {
+          const b = actors[j]!.getAgentState();
+          const d = Math.hypot(b.x - a.x, b.z - a.z);
+          if (d < minPairDist) minPairDist = d;
+        }
+      }
+    }
+    assert.equal(sawShield, true, 'midan-motion-showcase must exercise shield locomotion state');
+    assert.ok(minPairDist >= 0.9, `Expected zero player overlap (>=0.90m), got ${minPairDist.toFixed(2)}m`);
+    assert.equal(be.getState().lastTouchActorId, 'midan_9', 'Final shot must be struck by ST #9');
+    assert.ok(be.getState().z > 16, `Expected final struck ball to enter attacking goal zone, got z=${be.getState().z.toFixed(2)}`);
+
+    for (const a of actors) a.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('CMU BVH world-space retargeting onto midan-player.glb produces forward strikes, non-crossed arms, and exact L/R symmetry', async () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  new FreeCamera('bvh_test_cam', new Vector3(0, 1.5, 4), scene);
+  try {
+    const glbBytes = readFileSync(join(process.cwd(), 'public', 'assets', 'human-motion', 'midan-player.glb'));
+    const container = await LoadAssetContainerAsync(glbBytes, scene, { pluginExtension: '.glb' });
+    container.addAllToScene();
+    for (const ag of container.animationGroups) ag.stop();
+    const skel = container.skeletons[0]!;
+
+    const byCanon = new Map<string, TransformNode>();
+    const restPos = new Map<string, Vector3>();
+    const restRot = new Map<string, Quaternion>();
+    for (const b of skel.bones) {
+      const tn = b._linkedTransformNode;
+      if (tn) {
+        const k = tn.name.replace(/^mixamorig:/, '');
+        byCanon.set(k, tn);
+        restPos.set(k, tn.position.clone());
+        restRot.set(k, tn.rotationQuaternion ? tn.rotationQuaternion.clone() : Quaternion.Identity());
+      }
+    }
+    const resetRest = () => {
+      for (const [k, tn] of byCanon.entries()) {
+        tn.position.copyFrom(restPos.get(k)!);
+        tn.rotationQuaternion = restRot.get(k)!.clone();
+      }
+    };
+    const pos = (k: string) => {
+      const tn = byCanon.get(k)!;
+      tn.computeWorldMatrix(true);
+      return tn.getAbsolutePosition();
+    };
+
+    const kickParsed = parseBvhText(
+      readFileSync(join(process.cwd(), 'public', 'assets', 'human-motion', 'cmu', 'cmu_10_03_soccer_kick.bvh'), 'utf8')
+    );
+    const rightSpec = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Soccer_Kick')!;
+    const leftSpec = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Soccer_Kick_Left')!;
+
+    resetRest();
+    const rRes = retargetParsedBvhToSkeleton({
+      parsed: kickParsed,
+      spec: rightSpec,
+      targetSkeleton: skel,
+      targetRigName: 'midan-player.glb',
+      scene,
+    });
+    rRes.group.start(false, 1, 26, 26, false);
+    rRes.group.goToFrame(26);
+    scene.render();
+    const rFootR = pos('RightFoot');
+    const rHandL = pos('LeftHand');
+    const rHandR = pos('RightHand');
+    assert.ok(rFootR.z > 0.4, `Expected right-foot strike forward (+Z > 0.40), got ${rFootR.z.toFixed(3)}`);
+    assert.ok(rHandL.x < -0.1 && rHandR.x > 0.1, `Expected uncrossed arms at strike, got L=${rHandL.x.toFixed(2)}, R=${rHandR.x.toFixed(2)}`);
+    rRes.group.stop();
+    rRes.group.dispose();
+
+    // Intentionally do NOT call resetRest() before retargeting the next clip:
+    // retargetParsedBvhToSkeleton must isolate itself from prior skeleton poses.
+    const lRes = retargetParsedBvhToSkeleton({
+      parsed: kickParsed,
+      spec: leftSpec,
+      targetSkeleton: skel,
+      targetRigName: 'midan-player.glb',
+      scene,
+    });
+    lRes.group.start(false, 1, 26, 26, false);
+    lRes.group.goToFrame(26);
+    scene.render();
+    const lFootL = pos('LeftFoot');
+    const lHandL = pos('LeftHand');
+    const lHandR = pos('RightHand');
+    assert.ok(lFootL.z > 0.4, `Expected left-foot strike forward (+Z > 0.40), got ${lFootL.z.toFixed(3)}`);
+    assert.ok(Math.abs(lFootL.x + rFootR.x) < 0.03, `Expected sagittal L/R strike symmetry, got L=${lFootL.x.toFixed(3)}, R=${rFootR.x.toFixed(3)}`);
+    assert.ok(lHandL.x < -0.1 && lHandR.x > 0.1, `Expected uncrossed arms on mirrored kick, got L=${lHandL.x.toFixed(2)}, R=${lHandR.x.toFixed(2)}`);
+
+    for (let f = lRes.group.from; f <= lRes.group.to; f += 4) {
+      lRes.group.goToFrame(f, false);
+      const headY = pos('Head').y;
+      assert.ok(
+        pos('LeftHand').y < headY && pos('RightHand').y < headY,
+        `Mirrored kick hands must stay below head at frame ${f}`
+      );
+    }
+
+    lRes.group.stop();
+    lRes.group.dispose();
+    container.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('AnimationController disables Babylon property blending and evaluates single/multi-clip poses synchronously when paused', async () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  new FreeCamera('anim_sync_cam', new Vector3(0, 1.5, 4), scene);
+  try {
+    const glbBytes = readFileSync(join(process.cwd(), 'public', 'assets', 'human-motion', 'midan-player.glb'));
+    const container = await LoadAssetContainerAsync(glbBytes, scene, { pluginExtension: '.glb' });
+    container.addAllToScene();
+    for (const ag of container.animationGroups) ag.stop();
+    const skel = container.skeletons[0]!;
+
+    const byCanon = new Map<string, TransformNode>();
+    for (const b of skel.bones) {
+      const tn = b._linkedTransformNode;
+      if (tn) {
+        byCanon.set(tn.name.replace(/^mixamorig:/, ''), tn);
+      }
+    }
+    const pos = (k: string) => {
+      const tn = byCanon.get(k)!;
+      tn.computeWorldMatrix(true);
+      return tn.getAbsolutePosition().clone();
+    };
+
+    const kickSpec = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Soccer_Kick')!;
+    const brakeSpec = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Run_To_Stop')!;
+    const kickParsed = parseBvhText(
+      readFileSync(join(process.cwd(), 'public', kickSpec.url.replace(/^\/+/, '')), 'utf8')
+    );
+    const brakeParsed = parseBvhText(
+      readFileSync(join(process.cwd(), 'public', brakeSpec.url.replace(/^\/+/, '')), 'utf8')
+    );
+
+    const kickRetarget = retargetParsedBvhToSkeleton({
+      parsed: kickParsed,
+      spec: kickSpec,
+      targetSkeleton: skel,
+      targetRigName: 'midan-player.glb',
+      scene,
+    });
+    const brakeRetarget = retargetParsedBvhToSkeleton({
+      parsed: brakeParsed,
+      spec: brakeSpec,
+      targetSkeleton: skel,
+      targetRigName: 'midan-player.glb',
+      scene,
+    });
+
+    const controller = new AnimationController();
+    controller.bindAnimationGroups(
+      [brakeRetarget.group, kickRetarget.group],
+      [brakeRetarget.provenance, kickRetarget.provenance]
+    );
+
+    // 1. Verify property-level blending is disabled on every AnimationGroup and Animation
+    for (const group of [brakeRetarget.group, kickRetarget.group]) {
+      assert.equal(group.enableBlending, false);
+      for (const ta of group.targetedAnimations) {
+        assert.equal(ta.animation.enableBlending, false);
+      }
+    }
+
+    // 2. While paused, jump deterministically into kick backswing (0.53s) and forward contact (0.87s)
+    controller.setPaused(true);
+    controller.triggerOneShot('kick', true, 'right');
+    for (let i = 0; i < 16; i++) {
+      controller.update(1 / 30, 0, { deterministicReplay: true });
+    }
+    controller.syncAnimationGroupsToState(true);
+    scene.render();
+
+    const backswingFootZ = pos('RightFoot').z;
+    assert.ok(backswingFootZ < -0.15, `Paused sync must evaluate kick backswing (RightFoot.z=${backswingFootZ.toFixed(3)})`);
+
+    for (let i = 0; i < 10; i++) {
+      controller.update(1 / 30, 0, { deterministicReplay: true });
+    }
+    controller.syncAnimationGroupsToState(true);
+    scene.render();
+
+    const singleFootZ = pos('RightFoot').z;
+    const singleHeadY = pos('Head').y;
+    const singleLeftHandY = pos('LeftHand').y;
+    const singleRightHandY = pos('RightHand').y;
+    assert.ok(singleFootZ > 0.25, `Paused sync must evaluate forward kick contact (RightFoot.z=${singleFootZ.toFixed(3)})`);
+    assert.ok(
+      singleLeftHandY < singleHeadY && singleRightHandY < singleHeadY,
+      `Hands must remain below head during kick (L=${singleLeftHandY.toFixed(3)}, R=${singleRightHandY.toFixed(3)}, H=${singleHeadY.toFixed(3)})`
+    );
+
+    // 3. Reconstruct an early cross-fade transition frame where BOTH clips carry non-trivial weights
+    controller.resetForTimeline();
+    controller.setTargetLocomotionState('brake', true);
+    controller.update(0.08, 0, { deterministicReplay: true });
+    controller.triggerOneShot('kick', true, 'right');
+    controller.update(0.05, 0, { deterministicReplay: true });
+    const blendState = controller.getState();
+    const activeWeighted = blendState.clips.filter((c) => c.weight > 0.01);
+    assert.ok(activeWeighted.length >= 2, `Expected multi-clip blend state, got ${activeWeighted.length} clip(s)`);
+
+    controller.syncAnimationGroupsToState(true);
+    scene.render();
+    const blendedRightFootZ = pos('RightFoot').z;
+    assert.ok(Number.isFinite(blendedRightFootZ));
+
+    // Compare pure brake vs pure kick vs blended pose to verify genuine interpolation (not overwrite)
+    const blendedBrake = activeWeighted.find((c) => c.name === 'CMU_Run_To_Stop')!;
+    const pureBrakeFrame =
+      brakeRetarget.group.from +
+      (blendedBrake.normalizedTime ?? 0) * (brakeRetarget.group.to - brakeRetarget.group.from);
+    brakeRetarget.group.goToFrame(pureBrakeFrame, false);
+    const pureBrakeFootZ = pos('RightFoot').z;
+
+    const pureKickFrame =
+      kickRetarget.group.from +
+      controller.getActiveNormalizedTime() * (kickRetarget.group.to - kickRetarget.group.from);
+    kickRetarget.group.goToFrame(pureKickFrame, false);
+    const pureKickFootZ = pos('RightFoot').z;
+
+    const lo = Math.min(pureBrakeFootZ, pureKickFootZ) - 0.02;
+    const hi = Math.max(pureBrakeFootZ, pureKickFootZ) + 0.02;
+    assert.ok(
+      blendedRightFootZ >= lo && blendedRightFootZ <= hi,
+      `Multi-clip sync RightFoot.z=${blendedRightFootZ.toFixed(3)} should interpolate between [${lo.toFixed(3)}, ${hi.toFixed(3)}]`
+    );
+
+    container.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Athlete awareness engine: event reactions, role urgency differentiation, and safe head/neck angle limits', () => {
+  const dt = 1 / 60;
+  const baseActor = {
+    id: 'home_10',
+    team: 'home' as const,
+    role: 'CM' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    speedMps: 0.2,
+    headingDeg: 0,
+    locomotionState: 'idle' as const,
+    targetX: null,
+    targetZ: null,
+    isShielding: false,
+    isIntercepting: false,
+    hasBall: false,
+  };
+
+  // 1) Ball approaching in-flight -> anticipate-pass + head tracks toward incoming ball
+  let state = createInitialAthleteAwarenessState();
+  for (let i = 0; i < 18; i++) {
+    state = stepAthleteAwareness({
+      prev: state,
+      actor: baseActor,
+      peers: [],
+      ball: {
+        ...createInitialBallState(6, 6, null),
+        y: 0.45,
+        vx: -8.0,
+        vz: -8.0,
+        possessionState: 'in-flight',
+        lastTouchActorId: 'home_8',
+      },
+      dtSec: dt,
+    });
+  }
+  assert.equal(state.reactionTag, 'anticipate-pass');
+  assert.ok(state.headYawDeg + state.neckYawDeg > 8, 'Head+neck must rotate toward approaching right-side pass');
+  assert.ok(state.anticipationCrouchM > 0.015, 'Receiving player should lower center of mass slightly');
+
+  // 2) Body feint evasion when ball-carrier at speed faces close pressing defender
+  let feintState = createInitialAthleteAwarenessState();
+  feintState = stepAthleteAwareness({
+    prev: feintState,
+    actor: {
+      ...baseActor,
+      hasBall: true,
+      speedMps: 4.5,
+      vz: 4.5,
+      locomotionState: 'jog',
+    },
+    peers: [
+      {
+        id: 'opp_6',
+        team: 'away',
+        role: 'CDM',
+        x: 1.6,
+        z: 2.1,
+        vx: -1.8,
+        vz: -2.2,
+        speedMps: 2.8,
+        headingDeg: 210,
+      },
+    ],
+    ball: {
+      ...createInitialBallState(0, 0.5, 'home_10'),
+    },
+    dtSec: dt,
+  });
+  assert.equal(feintState.reactionTag, 'feint-evade');
+  for (let i = 0; i < 6; i++) {
+    feintState = stepAthleteAwareness({
+      prev: feintState,
+      actor: { ...baseActor, hasBall: true, speedMps: 4.5, vz: 4.5, locomotionState: 'jog' },
+      peers: [{ id: 'opp_6', team: 'away', role: 'CDM', x: 1.5, z: 1.9, vx: -1.8, vz: -2.2, speedMps: 2.8, headingDeg: 210 }],
+      ball: createInitialBallState(0, 0.5, 'home_10'),
+      dtSec: dt,
+    });
+  }
+  assert.ok(Math.abs(feintState.torsoBankOffsetRad) > 0.01, 'Body feint must induce lateral torso bank');
+
+  // 3) Shielding ball under pressure -> shield-protect with opposite shoulder twist
+  let shieldState = createInitialAthleteAwarenessState();
+  for (let i = 0; i < 15; i++) {
+    shieldState = stepAthleteAwareness({
+      prev: shieldState,
+      actor: { ...baseActor, hasBall: true, isShielding: true, locomotionState: 'shield' },
+      peers: [{ id: 'opp_4', team: 'away', role: 'CB', x: 1.3, z: 0.8, vx: 0, vz: 0, speedMps: 0.4, headingDeg: 240 }],
+      ball: createInitialBallState(0, 0.5, 'home_10'),
+      dtSec: dt,
+    });
+  }
+  assert.equal(shieldState.reactionTag, 'shield-protect');
+  assert.ok(shieldState.torsoTwistOffsetRad < -0.04, 'Shielding against right-side presser should turn left/away shoulder');
+
+  // 4) Opponent sharp directional cut -> defender enters track-cut
+  let cutState = createInitialAthleteAwarenessState();
+  const oppBefore = { id: 'opp_11', team: 'away' as const, role: 'RW' as const, x: 1.5, z: 3.0, vx: 0, vz: -3.5, speedMps: 3.5, headingDeg: 180 };
+  cutState = stepAthleteAwareness({
+    prev: cutState,
+    actor: { ...baseActor, role: 'LB' },
+    peers: [oppBefore],
+    ball: createInitialBallState(1.5, 3.0, 'opp_11'),
+    dtSec: dt,
+  });
+  cutState = stepAthleteAwareness({
+    prev: cutState,
+    actor: { ...baseActor, role: 'LB' },
+    peers: [{ ...oppBefore, headingDeg: 115, vx: 3.0, vz: -1.5 }],
+    ball: createInitialBallState(1.5, 3.0, 'opp_11'),
+    dtSec: dt,
+  });
+  assert.equal(cutState.reactionTag, 'track-cut');
+
+  // 5) Ball deflection -> react-deflection
+  let deflState = createInitialAthleteAwarenessState();
+  deflState = stepAthleteAwareness({
+    prev: deflState,
+    actor: baseActor,
+    peers: [],
+    ball: { ...createInitialBallState(2, 6, null), possessionState: 'in-flight', vx: 0, vz: -9 },
+    dtSec: dt,
+  });
+  deflState = stepAthleteAwareness({
+    prev: deflState,
+    actor: baseActor,
+    peers: [],
+    ball: { ...createInitialBallState(2, 5.5, null), possessionState: 'in-flight', vx: 9, vz: 2 },
+    dtSec: dt,
+  });
+  assert.equal(deflState.reactionTag, 'react-deflection');
+
+  // 6) Turnover role differentiation: CB urgency on lost possession vs ST urgency on won possession
+  let cbPrev = { ...createInitialAthleteAwarenessState(), prevOwnerTeam: 'home' as 'home' | 'away' | null };
+  let stPrev = { ...createInitialAthleteAwarenessState(), prevOwnerTeam: 'away' as 'home' | 'away' | null };
+  const awayCarrier = { id: 'opp_9', team: 'away' as const, role: 'ST' as const, x: 2, z: 4, vx: 0, vz: 4, speedMps: 4, headingDeg: 0 };
+  const homeCarrier = { id: 'home_8', team: 'home' as const, role: 'CM' as const, x: -2, z: 2, vx: 0, vz: 4, speedMps: 4, headingDeg: 0 };
+  for (let i = 0; i < 12; i++) {
+    cbPrev = stepAthleteAwareness({
+      prev: cbPrev,
+      actor: { ...baseActor, role: 'CB' },
+      peers: [awayCarrier],
+      ball: createInitialBallState(2, 4, 'opp_9'),
+      dtSec: dt,
+    });
+    stPrev = stepAthleteAwareness({
+      prev: stPrev,
+      actor: { ...baseActor, role: 'ST' },
+      peers: [homeCarrier],
+      ball: createInitialBallState(-2, 2, 'home_8'),
+      dtSec: dt,
+    });
+  }
+  assert.equal(cbPrev.reactionTag, 'turnover-recover');
+  assert.equal(stPrev.reactionTag, 'turnover-attack');
+  assert.ok(cbPrev.locomotionUrgencyScale > 1.04 && stPrev.locomotionUrgencyScale > 1.04);
+
+  // Bounded head/neck angles and finite outputs
+  for (const s of [state, feintState, shieldState, cutState, deflState, cbPrev, stPrev]) {
+    assert.ok(Math.abs(s.headYawDeg + s.neckYawDeg) <= 35);
+    assert.ok(Number.isFinite(s.headPitchDeg) && Number.isFinite(s.anticipationCrouchM));
+  }
+});
+
+test('MAYDAN ARENA architectural sightlines, presentation modes, performance budgets, and athlete-evolution-showcase', () => {
+  const sightlines = validateMaydanArenaSightlines(MAYDAN_ARENA_DIMENSIONS);
+  assert.equal(sightlines.pitchClearanceValid, true);
+  assert.equal(sightlines.oculusClearsPlayablePitch, true);
+  assert.equal(sightlines.exteriorClearsUpperBowl, true);
+  assert.equal(sightlines.tacticalOverviewUnobstructed, true);
+
+  const cinematic = STADIUM_PRESENTATION_CONFIGS.cinematic;
+  const tactical = STADIUM_PRESENTATION_CONFIGS.tactical;
+  assert.ok(tactical.tacticalGridAlpha > cinematic.tacticalGridAlpha);
+  assert.ok(tactical.crowdVisibilityAlpha < cinematic.crowdVisibilityAlpha);
+  assert.ok(tactical.facadeEmissiveIntensity < cinematic.facadeEmissiveIntensity);
+
+  const mobileBudget = getStadiumDetailBudgets('android-mobile');
+  const highBudget = getStadiumDetailBudgets('high');
+  assert.ok(mobileBudget.ovalSegments < highBudget.ovalSegments);
+  assert.ok(mobileBudget.exteriorRibCount < highBudget.exteriorRibCount);
+  assert.equal(mobileBudget.showRoofTrusses, false);
+  assert.equal(highBudget.showRoofTrusses, true);
+
+  // Verify Scenario G ('athlete-evolution-showcase') runs cleanly at 60Hz with diverse awareness states & zero overlap
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const se = new TacticalScenarioEngine('athlete-evolution-showcase');
+    const sc = se.getScenario();
+    const be = new BallInteractionEngine();
+    const bn = new TransformNode('evo_ball', scene);
+    const actors = sc.players.map((p) => new CharacterActor(p, scene));
+    const ctx = { scenarioEngine: se, actors, ballEngine: be, ballNode: bn };
+    reconstructScenarioAtTime(ctx, 0);
+
+    const seenReactions = new Set<string>();
+    let minPairDist = Infinity;
+    const totalSteps = Math.floor(sc.durationSec * 60);
+    for (let s = 1; s <= totalSteps; s++) {
+      stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+        allowLoop: false,
+        deterministicReplay: true,
+      });
+      for (let i = 0; i < actors.length; i++) {
+        const a = actors[i]!.getAgentState();
+        seenReactions.add(actors[i]!.getAwarenessState().reactionTag);
+        for (let j = i + 1; j < actors.length; j++) {
+          const b = actors[j]!.getAgentState();
+          minPairDist = Math.min(minPairDist, Math.hypot(b.x - a.x, b.z - a.z));
+        }
+      }
+    }
+    assert.ok(seenReactions.size >= 4, `Expected >=4 distinct athlete reactions, saw ${[...seenReactions].join(', ')}`);
+    assert.ok(minPairDist >= 0.85, `Expected clean player separation (>=0.85m), got ${minPairDist.toFixed(2)}m`);
+    assert.ok(be.getState().z > 14, `Expected final strike toward goal end, got z=${be.getState().z.toFixed(2)}`);
+
+    for (const a of actors) a.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+
+
+
+
+
+
