@@ -35,6 +35,7 @@ import { GrowthBrainView } from './GrowthBrainView';
 import { LiveStudioFloor } from './LiveStudioFloor';
 import { createMaydanProjectFromHqProject } from '../../core/project/adapters';
 import { getMaydanProjectRepository } from '../../core/project/projectRepository';
+import type { MaydanProject } from '../../core/project/projectSchema';
 import { CanonicalProjectsView } from './CanonicalProjectsView';
 
 interface MaydanHqWorkspaceProps {
