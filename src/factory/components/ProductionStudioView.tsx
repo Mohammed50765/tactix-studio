@@ -862,6 +862,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                         <input
                           id={`scene-camera-zoom-${scene.id}`}
                           type="range"
+                          dir="ltr"
                           min={0.84}
                           max={1.2}
                           step={0.02}
@@ -888,6 +889,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           </span>
                           <input
                             type="range"
+                            dir="ltr"
                             min={38}
                             max={72}
                             step={1}
@@ -906,6 +908,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           </span>
                           <input
                             type="range"
+                            dir="ltr"
                             min={-16}
                             max={16}
                             step={0.1}
@@ -924,6 +927,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           </span>
                           <input
                             type="range"
+                            dir="ltr"
                             min={-7}
                             max={7}
                             step={0.1}
