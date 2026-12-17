@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:node": "find src -type f -name '*.nodetest.ts' -print0 | xargs -0 tsx --test"
   },
   "dependencies": {
     "@babylonjs/core": "^9.40.0",
