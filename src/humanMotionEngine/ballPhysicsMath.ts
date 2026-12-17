@@ -733,18 +733,45 @@ export function stepBallPhysics(
         }
       }
 
-      // Physical anti-clipping (ball never passes inside runner's shins) & max control leash during sharp cuts
+      // Physical player/ball separation must never teleport the ball. The previous
+      // implementation snapped it directly to the shin radius or dribble leash,
+      // which could move it almost a metre in one 60Hz frame during a body-feint.
+      // Resolve small overlaps with a bounded velocity impulse, and let an overhit
+      // become a loose ball instead of magnetically pulling it backwards.
       const postRelX = nextX - owner.x;
       const postRelZ = nextZ - owner.z;
       const postDist = Math.hypot(postRelX, postRelZ);
       if (postDist < 0.41) {
-        nextX = owner.x + leadX * 0.45 + rightX * tuning.sideBiasM * 0.5;
-        nextZ = owner.z + leadZ * 0.45 + rightZ * tuning.sideBiasM * 0.5;
+        const ux = postDist > 0.01 ? postRelX / postDist : leadX;
+        const uz = postDist > 0.01 ? postRelZ / postDist : leadZ;
+        const separationPenetration = 0.41 - postDist;
+        const separationAcceleration = Math.min(6.0, separationPenetration * 18.0);
+        nextVx += ux * separationAcceleration * dt;
+        nextVz += uz * separationAcceleration * dt;
+      } else if (postDist > tuning.maxLeashM + 0.7) {
+        return {
+          ...prev,
+          x: Math.max(-bounds.halfWidthM, Math.min(bounds.halfWidthM, nextX)),
+          y: BALL_RADIUS_M,
+          z: Math.max(-bounds.halfLengthM, Math.min(bounds.halfLengthM, nextZ)),
+          vx: nextVx,
+          vy: 0,
+          vz: nextVz,
+          spinY: nextSpinY,
+          possessionState: 'free',
+          ownerActorId: null,
+          lastEventLabel: 'Loose touch - ball outside dribble reach',
+          firstTouchCushionSec: 0,
+          dribbleTouchCooldownSec: 0,
+          heavyTouchRecoverySec: 0,
+          activeDribbleStyle: null,
+        };
       } else if (postDist > tuning.maxLeashM) {
         const ux = postRelX / postDist;
         const uz = postRelZ / postDist;
-        nextX = owner.x + ux * tuning.maxLeashM;
-        nextZ = owner.z + uz * tuning.maxLeashM;
+        const recoveryAcceleration = Math.min(4.2, (postDist - tuning.maxLeashM) * 9.0);
+        nextVx -= ux * recoveryAcceleration * dt;
+        nextVz -= uz * recoveryAcceleration * dt;
       }
 
       return {

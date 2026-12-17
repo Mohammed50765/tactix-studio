@@ -1762,6 +1762,41 @@ test('Short aerial cutbacks are drag-compensated to the target distance instead 
   assert.equal(pass.curveSpin, 0);
 });
 
+test('Controlled body-feint leash recovery advances by physical velocity instead of snapping the ball', () => {
+  const initial = {
+    ...createInitialBallState(0, 0, 'home_8'),
+    x: 0,
+    y: 0.115,
+    z: 1.8,
+    vx: 0,
+    vy: 0,
+    vz: 5.0,
+    firstTouchCushionSec: 0,
+    dribbleTouchCooldownSec: 0,
+    heavyTouchRecoverySec: 0,
+    activeDribbleStyle: 'body-feint' as const,
+  };
+  const owner = {
+    id: 'home_8',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 3.45,
+    headingDeg: 0,
+    turnRateDegPerSec: 0,
+    dribbleStyle: 'body-feint' as const,
+    stridePhase: 0.5,
+  };
+  const next = stepBallPhysics(initial, [owner], 1 / 60);
+  const displacement = Math.hypot(next.x - initial.x, next.z - initial.z);
+  assert.ok(
+    displacement <= 0.12,
+    `A controlled dribble may not snap the ball ${displacement.toFixed(2)}m in one 60Hz frame`
+  );
+  assert.ok(Number.isFinite(next.vx) && Number.isFinite(next.vz));
+});
+
 test('Close-range pressing can win a real tackle without teleporting the authoritative ball', () => {
   const liveBall = createInitialBallState(0, 0.56, 'home_8');
   const owner = {
