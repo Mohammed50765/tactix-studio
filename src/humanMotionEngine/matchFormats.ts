@@ -391,10 +391,11 @@ export function buildCustomMatchFormatScenario(params: {
         // Lift the cutback over the screening midfielder; the single ball must descend
         // into the striker's playable control window rather than pass through a body.
         passLoftType: 'loft-cross',
+        desiredApexM: 4.4,
       },
       {
         id: 'match_striker_finish',
-        timeSec: 15.0,
+        timeSec: 16.5,
         actorId: striker.id,
         type: 'shoot',
         targetX: goalTarget.x,
@@ -439,7 +440,7 @@ export function buildCustomMatchFormatScenario(params: {
   }
 
   const wideLabel = wide ? ' + انتقال للطرف وعرضية أرضية' : ' + تمريرة بينية للمهاجم';
-  const durationSec = wide ? 18.0 : 15.8;
+  const durationSec = wide ? 20.0 : 15.8;
   return {
     id: `custom-${params.format}-${homeForm}-vs-${awayForm}`,
     category: 'attacking',
