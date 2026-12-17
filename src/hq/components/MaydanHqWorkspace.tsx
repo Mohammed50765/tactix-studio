@@ -42,6 +42,7 @@ interface MaydanHqWorkspaceProps {
   onLanguageChange?: (lang: HqLanguage) => void;
   onSendProjectTo3D: (project: HqVideoProject) => void;
   onNotify?: (msg: string) => void;
+  onOpenCanonicalProjectIn3D: (project: MaydanProject) => void;
 }
 
 const INITIAL_AGENT_STATUSES: Record<AgentId, AgentStatus> = {
@@ -61,6 +62,7 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
   onLanguageChange,
   onSendProjectTo3D,
   onNotify,
+  onOpenCanonicalProjectIn3D,
 }) => {
   const [lang, setLang] = useState<HqLanguage>(initialLanguage);
   const [subTab, setSubTab] = useState<HqSubTab>('floor');
@@ -602,7 +604,7 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
             isProcessingOrder={isProcessingOrder}
           />
         ) : subTab === 'projects' ? (
-          <CanonicalProjectsView lang={lang} />
+          <CanonicalProjectsView lang={lang} onOpenIn3D={onOpenCanonicalProjectIn3D} />
         ) : subTab === 'growth' ? (
           <GrowthBrainView
             lang={lang}

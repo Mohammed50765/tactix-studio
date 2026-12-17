@@ -1080,6 +1080,7 @@ export const MaydanFactoryShell: React.FC = () => {
                 onLanguageChange={setReelLanguage}
                 onSendProjectTo3D={(proj) => void handleSendHqProjectTo3D(proj)}
                 onNotify={showToast}
+                onOpenCanonicalProjectIn3D={handleOpenCanonicalProjectIn3D}
               />
             ) : activeTab === 'bank' ? (
               <IdeaBankView
