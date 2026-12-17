@@ -221,6 +221,13 @@ export function formatPublishingKitMarkdown(kit: PublishingKit): string {
           '',
         ]).filter((line) => line !== '')
       : ['No scene breakdown generated yet.', '']),
+    '## Publishing Completeness',
+    `- ${kit.audit.score}% complete (${kit.audit.readyCount}/${kit.audit.totalCount})`,
+    ...kit.audit.checks.map((check) => {
+      const label = kit.language === 'ar' ? check.labelAr : check.labelEn;
+      return `- [${check.ready ? 'x' : ' '}] ${label}`;
+    }),
+    '',
     '## Publishing Checklist',
     '- [ ] Review the final 9:16 render and safe areas.',
     '- [ ] Listen to the complete voiceover and effects mix.',
