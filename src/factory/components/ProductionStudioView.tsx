@@ -37,6 +37,7 @@ import {
   normalizeSceneCameraRoll,
   normalizeSceneCameraYaw,
   normalizeSceneCameraZoom,
+  normalizeSceneCameraFocus,
   getSceneCameraDefaults,
 } from '../sceneDirectorControls';
 
@@ -934,6 +935,55 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             aria-label={isEn ? 'Camera roll angle' : 'زاوية ميل الكاميرا'}
                             value={normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg)}
                             onChange={(e) => handleUpdateScene(idx, { cameraRollDeg: normalizeSceneCameraRoll(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Horizontal frame focus' : 'تركيز الكادر أفقياً'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min={0.24}
+                            max={0.76}
+                            step={0.01}
+                            aria-label={isEn ? 'Horizontal camera focus' : 'موضع تركيز الكاميرا أفقياً'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(Number(e.target.value)),
+                                y: normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY),
+                              },
+                            })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Vertical frame focus' : 'تركيز الكادر عمودياً'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min={0.24}
+                            max={0.76}
+                            step={0.01}
+                            aria-label={isEn ? 'Vertical camera focus' : 'موضع تركيز الكاميرا عمودياً'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX),
+                                y: normalizeSceneCameraFocus(Number(e.target.value)),
+                              },
+                            })}
                             className="w-full accent-[#D4AF37]"
                           />
                         </label>
