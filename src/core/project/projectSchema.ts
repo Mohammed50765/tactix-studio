@@ -93,6 +93,23 @@ export const MaydanProjectRevisionSchema = z.object({
   summary: z.string().trim().min(1).max(500),
 });
 
+export const MaydanSimulationSettingsSchema = z.object({
+  fixedStepHz: z.literal(60).default(60),
+  seed: z.number().int().min(0).max(4_294_967_295).default(1),
+  deterministic: z.boolean().default(true),
+  performancePreset: z.enum(['high', 'balanced', 'android-mobile']).default('balanced'),
+});
+
+export const MaydanUserEditSchema = z.object({
+  id: NonEmptyIdSchema,
+  editedAt: SafeTimestampSchema,
+  target: z.enum(['project', 'tactics', 'player', 'ball', 'action', 'camera', 'overlay', 'audio']),
+  operation: z.enum(['create', 'update', 'delete', 'reorder']),
+  summary: z.string().trim().min(1).max(500),
+  beforeHash: z.string().max(160).optional(),
+  afterHash: z.string().max(160).optional(),
+});
+
 type UnknownRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is UnknownRecord {
@@ -270,8 +287,15 @@ export const MaydanProjectSchema = z
       constraints: [],
     }),
     tacticalPlan: MaydanTacticalPlanSchema.optional(),
+    simulation: MaydanSimulationSettingsSchema.default({
+      fixedStepHz: 60,
+      seed: 1,
+      deterministic: true,
+      performancePreset: 'balanced',
+    }),
     sceneGraph: TacticalSceneGraphBoundarySchema.optional(),
     assets: z.array(MaydanAssetReferenceSchema).max(1000).default([]),
+    userEdits: z.array(MaydanUserEditSchema).max(5000).default([]),
     sourceReferences: z.array(MaydanSourceReferenceSchema).max(200).default([]),
     exportSettings: MaydanExportSettingsSchema.default({
       aspect: '9:16',
@@ -292,6 +316,31 @@ export const MaydanProjectSchema = z
         message: 'updatedAt must be greater than or equal to createdAt.',
       });
     }
+
+    const seenSides = new Set<string>();
+    project.teams.forEach((team, index) => {
+      if (seenSides.has(team.side)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['teams', index, 'side'],
+          message: `Only one team snapshot per side is allowed (duplicate: ${team.side}).`,
+        });
+      }
+      seenSides.add(team.side);
+    });
+
+    const seenSources = new Set<string>();
+    project.sourceReferences.forEach((reference, index) => {
+      const key = `${reference.system}::${reference.id}`;
+      if (seenSources.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['sourceReferences', index],
+          message: 'Duplicate source reference.',
+        });
+      }
+      seenSources.add(key);
+    });
   });
 
 export type MaydanProject = z.infer<typeof MaydanProjectSchema>;
