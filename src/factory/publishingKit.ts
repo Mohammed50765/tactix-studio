@@ -74,34 +74,33 @@ export function buildPublishingKit(
         clean(idea.en?.hookPreview, idea.hookPreview),
         clean(idea.en?.problemSummary, idea.problemSummary),
         clean(idea.en?.tacticalSolution, idea.tacticalSolution),
-      ].filter(Boolean).join('\\n')
-    : [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\\n');
-  const voiceoverScript = clean(
-    english?.fullVoiceoverScript,
-    clean(production?.fullVoiceoverScript, fallbackScript)
-  );
-  const hashtagList = normalizeHashtags(
-    english?.captionAndHashtags.hashtags ?? production?.captionAndHashtags.hashtags ?? [],
-    language,
-    idea.pitchFormat
-  );
+      ].filter(Boolean).join('\n')
+    : [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n');
+  const productionScript = language === 'en'
+    ? english?.fullVoiceoverScript
+    : production?.fullVoiceoverScript;
+  const voiceoverScript = clean(productionScript, fallbackScript);
+  const languageHashtags = language === 'en'
+    ? english?.captionAndHashtags.hashtags
+    : production?.captionAndHashtags.hashtags;
+  const hashtagList = normalizeHashtags(languageHashtags ?? [], language, idea.pitchFormat);
   const debateQuestion = clean(
-    english?.debateQuestion5050,
-    clean(production?.debateQuestion5050, language === 'en'
+    language === 'en' ? english?.debateQuestion5050 : production?.debateQuestion5050,
+    language === 'en'
       ? 'Which decision would you choose? Explain your reasoning below.'
-      : 'أي قرار كنت ستختار؟ اكتب السبب بالتعليقات.')
+      : 'أي قرار كنت ستختار؟ اكتب السبب بالتعليقات.'
   );
   const fallbackCaptionBody = language === 'en'
     ? [
         hook,
         clean(idea.en?.problemSummary, idea.problemSummary),
         clean(idea.en?.tacticalSolution, idea.tacticalSolution),
-      ].filter(Boolean).join('\\n\\n')
-    : [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\\n\\n');
-  const captionBody = clean(
-    english?.captionAndHashtags.caption,
-    clean(production?.captionAndHashtags.caption, fallbackCaptionBody)
-  );
+      ].filter(Boolean).join('\n\n')
+    : [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n\n');
+  const productionCaption = language === 'en'
+    ? english?.captionAndHashtags.caption
+    : production?.captionAndHashtags.caption;
+  const captionBody = clean(productionCaption, fallbackCaptionBody);
   const caption = [captionBody, debateQuestion, hashtagList.join(' ')].filter(Boolean).join('\n\n');
   const finalRule = english?.finalRevealAndSaveRule
     ? [english.finalRevealAndSaveRule.ruleLine1, english.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\n')
@@ -126,7 +125,7 @@ export function buildPublishingKit(
     durationSec: production?.totalDurationSec ?? null,
     sceneCount: scenes.length,
     hook,
-    coverTitle: clean(production?.thumbnailConcept.headline, title),
+    coverTitle: clean(language === 'en' ? english?.thumbnailConcept.headline : production?.thumbnailConcept.headline, title),
     audiencePitch: language === 'en'
       ? clean(english?.targetAudienceAndPitch, production?.targetAudienceAndPitch ?? '')
       : production?.targetAudienceAndPitch ?? '',
