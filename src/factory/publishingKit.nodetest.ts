@@ -159,7 +159,7 @@ test('Markdown download contains the publishing copy and a manual pre-publish ch
   assert.ok(markdown.includes('## Production Rundown'));
   assert.ok(markdown.includes('## Publishing Completeness'));
   assert.ok(markdown.includes('- 100% complete (9/9)'));
-  assert.ok(markdown.includes('- [x] Opening hook is ready'));
+  assert.ok(markdown.includes('- [x] الافتتاحية جاهزة'));
   assert.ok(markdown.includes('- [ ] Review the final 9:16 render'));
   assert.ok(markdown.includes('### 1. الافتتاح (0.0–3.0s)'));
 });
