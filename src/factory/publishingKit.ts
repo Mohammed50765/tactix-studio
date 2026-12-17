@@ -10,6 +10,21 @@ export interface PublishingScene {
   onScreenText: string;
 }
 
+export interface PublishingAuditCheck {
+  id: string;
+  ready: boolean;
+  labelAr: string;
+  labelEn: string;
+}
+
+export interface PublishingAudit {
+  score: number;
+  readyCount: number;
+  totalCount: number;
+  complete: boolean;
+  checks: PublishingAuditCheck[];
+}
+
 export interface PublishingKit {
   language: ReelLanguage;
   title: string;
@@ -27,6 +42,7 @@ export interface PublishingKit {
   brandHandle: string;
   brandTagline: string;
   scenes: PublishingScene[];
+  audit: PublishingAudit;
 }
 
 const DEFAULT_TAGS: Record<ReelLanguage, Record<IdeaRecord['pitchFormat'], string[]>> = {
@@ -105,7 +121,11 @@ export function buildPublishingKit(
   const selectedSaveRule = language === 'en'
     ? english?.finalRevealAndSaveRule
     : production?.finalRevealAndSaveRule;
-  const finalRule = [selectedSaveRule?.ruleLine1, selectedSaveRule?.ruleLine2].filter(Boolean).join('\n');
+  const finalRule = selectedSaveRule
+    ? [selectedSaveRule.ruleLine1, selectedSaveRule.ruleLine2].filter(Boolean).join('\n')
+    : language === 'en'
+      ? clean(idea.en?.tacticalSolution)
+      : clean(idea.tacticalSolution);
 
   const scenes: PublishingScene[] = (production?.scenes ?? []).map((scene, index) => ({
     id: scene.id,
@@ -117,14 +137,39 @@ export function buildPublishingKit(
     onScreenText: language === 'en' ? clean(scene.onScreenTextEn, scene.onScreenText) : scene.onScreenText,
   }));
 
+  const durationSec = production?.totalDurationSec ?? null;
+  const coverTitle = clean(
+    language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept?.headline,
+    title
+  );
+  const auditChecks: PublishingAuditCheck[] = [
+    { id: 'hook', ready: Boolean(hook), labelAr: 'الافتتاحية جاهزة', labelEn: 'Opening hook is ready' },
+    { id: 'cover', ready: Boolean(coverTitle), labelAr: 'عنوان الغلاف موجود', labelEn: 'Cover title is present' },
+    { id: 'voiceover', ready: Boolean(voiceoverScript), labelAr: 'نص التعليق الصوتي موجود', labelEn: 'Voiceover script is present' },
+    { id: 'caption', ready: Boolean(captionBody), labelAr: 'وصف المنشور موجود', labelEn: 'Post caption is present' },
+    { id: 'hashtags', ready: hashtagList.length > 0, labelAr: 'وسوم النشر موجودة', labelEn: 'Publishing hashtags are present' },
+    { id: 'discussion', ready: Boolean(debateQuestion), labelAr: 'سؤال التفاعل موجود', labelEn: 'Engagement prompt is present' },
+    { id: 'save-rule', ready: Boolean(finalRule), labelAr: 'قاعدة ختامية للحفظ موجودة', labelEn: 'Final save rule is present' },
+    { id: 'scenes', ready: scenes.length > 0, labelAr: 'خطة المشاهد موجودة', labelEn: 'Scene rundown is present' },
+    { id: 'timing', ready: durationSec !== null && Number.isFinite(durationSec) && durationSec > 0, labelAr: 'مدة الفيديو محددة', labelEn: 'Video duration is set' },
+  ];
+  const readyCount = auditChecks.filter((check) => check.ready).length;
+  const audit: PublishingAudit = {
+    score: Math.round((readyCount / auditChecks.length) * 100),
+    readyCount,
+    totalCount: auditChecks.length,
+    complete: readyCount === auditChecks.length,
+    checks: auditChecks,
+  };
+
   return {
     language,
     title,
     pitchFormat: idea.pitchFormat,
-    durationSec: production?.totalDurationSec ?? null,
+    durationSec,
     sceneCount: scenes.length,
     hook,
-    coverTitle: clean(language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept?.headline, title),
+    coverTitle,
     audiencePitch: language === 'en'
       ? clean(english?.targetAudienceAndPitch, production?.targetAudienceAndPitch ?? '')
       : production?.targetAudienceAndPitch ?? '',
@@ -136,6 +181,7 @@ export function buildPublishingKit(
     brandHandle: brand.handle,
     brandTagline: language === 'en' ? brand.taglineEn : brand.taglineAr,
     scenes,
+    audit,
   };
 }
 
