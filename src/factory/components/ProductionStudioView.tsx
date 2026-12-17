@@ -34,7 +34,11 @@ import {
   CAMERA_FRAMING_PRESETS,
   DEFAULT_CAMERA_ZOOM,
   getCameraFramingPresetId,
+  normalizeSceneCameraPitch,
+  normalizeSceneCameraRoll,
+  normalizeSceneCameraYaw,
   normalizeSceneCameraZoom,
+  getSceneCameraDefaults,
 } from '../sceneDirectorControls';
 
 interface ProductionStudioViewProps {
@@ -834,6 +838,9 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                               onClick={() =>
                                 handleUpdateScene(idx, {
                                   cameraZoom: preset.zoom,
+                                  cameraPitchDeg: preset.pitchDeg,
+                                  cameraYawDeg: preset.yawDeg,
+                                  cameraRollDeg: preset.rollDeg,
                                   cameraNote: isEn ? preset.noteEn : preset.noteAr,
                                 })
                               }
@@ -870,6 +877,93 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                         <output htmlFor={`scene-camera-zoom-${scene.id}`} className="font-mono-tabular text-xs font-bold text-[#D4AF37]">
                           {normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
                         </output>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-3">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Pitch angle' : 'ارتفاع الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraPitch(scene.cameraPitchDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).pitchDeg)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min={38}
+                            max={72}
+                            step={1}
+                            aria-label={isEn ? 'Camera pitch angle' : 'زاوية ارتفاع الكاميرا'}
+                            value={normalizeSceneCameraPitch(scene.cameraPitchDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).pitchDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraPitchDeg: normalizeSceneCameraPitch(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Broadcast swing' : 'دوران الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraYaw(scene.cameraYawDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).yawDeg).toFixed(1)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min={-16}
+                            max={16}
+                            step={0.5}
+                            aria-label={isEn ? 'Camera yaw angle' : 'زاوية دوران الكاميرا'}
+                            value={normalizeSceneCameraYaw(scene.cameraYawDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).yawDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraYawDeg: normalizeSceneCameraYaw(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Camera bank' : 'ميل الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg).toFixed(1)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min={-7}
+                            max={7}
+                            step={0.5}
+                            aria-label={isEn ? 'Camera roll angle' : 'زاوية ميل الكاميرا'}
+                            value={normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraRollDeg: normalizeSceneCameraRoll(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-white/[0.06] pt-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.cameraFollowBall)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraFollowBall: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Track the live ball' : 'تتبّع الكرة بالكاميرا'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.goalImpactShake)}
+                            onChange={(e) => handleUpdateScene(idx, { goalImpactShake: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Goal impact camera shake' : 'اهتزاز خفيف عند اصطدام الكرة بالشباك'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.seamlessLoopOut)}
+                            onChange={(e) => handleUpdateScene(idx, { seamlessLoopOut: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Seamless camera loop-out' : 'عودة الكاميرا بسلاسة لبداية الحلقة'}
+                        </label>
                       </div>
                     </div>
                   </div>
