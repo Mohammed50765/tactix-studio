@@ -132,12 +132,12 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   );
 
   // Beat-level editing controls (synced with activeSceneGraph)
+  const [selectedBeatIdx, setSelectedBeatIdx] = useState<number>(0);
+  const [selectedCameraIdx, setSelectedCameraIdx] = useState<number>(0);
   const activeGraph = snapshot?.activeSceneGraph ?? null;
   const safeSelectedCameraIdx = activeGraph?.cameras.length
     ? Math.min(selectedCameraIdx, activeGraph.cameras.length - 1)
     : 0;
-  const [selectedBeatIdx, setSelectedBeatIdx] = useState<number>(0);
-  const [selectedCameraIdx, setSelectedCameraIdx] = useState<number>(0);
   const [editCaption, setEditCaption] = useState<string>('');
   const [editNarration, setEditNarration] = useState<string>('');
   const [editCamPreset, setEditCamPreset] = useState<CameraPresetId>('broadcast');
