@@ -395,7 +395,8 @@ export function buildCustomMatchFormatScenario(params: {
         // Lift the cutback over the screening midfielder; the single ball must descend
         // into the striker's playable control window rather than pass through a body.
         passLoftType: 'loft-cross',
-        desiredApexM: 4.4,
+        // Higher crossing arc clears the compact 6v6 midfield screen before dropping to a controllable striker touch.
+        desiredApexM: params.format === '6v6' ? 5.8 : 4.4,
         curveSpin: 0,
       },
       {
