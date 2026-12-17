@@ -63,18 +63,25 @@ export const CAMERA_ROLL_MIN = -7;
 export const CAMERA_ROLL_MAX = 7;
 
 export interface SceneCameraDefaults {
+  zoom: number;
   pitchDeg: number;
   yawDeg: number;
   rollDeg: number;
 }
 
 /** Mirrors the broadcast camera defaults used by evaluateFactoryReelFrame. */
-export function getSceneCameraDefaults(index: number, sceneCount: number): SceneCameraDefaults {
+export function getSceneCameraDefaults(
+  index: number,
+  sceneCount: number,
+  hasStarSpec = false
+): SceneCameraDefaults {
   const safeIndex = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0;
   const safeCount = Number.isFinite(sceneCount) ? Math.max(1, Math.floor(sceneCount)) : 1;
   const isLast = safeIndex === safeCount - 1;
+  const isPenult = safeCount >= 4 && safeIndex === safeCount - 2;
 
   return {
+    zoom: safeIndex === 0 ? 1.03 : safeIndex === 1 ? 0.91 : safeIndex === 2 ? 1.02 : isLast ? 0.92 : isPenult && !hasStarSpec ? 0.9 : 0.98,
     pitchDeg: safeIndex === 0 ? 54 : safeIndex === 1 ? 61 : safeIndex === 2 ? 52 : isLast ? 62 : 55,
     yawDeg: safeIndex === 0 ? -2.2 : safeIndex === 1 ? 0.5 : safeIndex === 2 ? 4.2 : isLast ? 0 : -2.6,
     rollDeg: safeIndex === 0 ? -1.1 : safeIndex === 1 ? 0 : safeIndex === 2 ? 2.1 : isLast ? 0 : -1.2,
