@@ -71,7 +71,9 @@ test('missing narration, captions and camera direction are surfaced', () => {
 
 test('gaps and overlaps fail the timeline gate', () => {
   const input = completeInput();
-  input.scenes[1] = { ...input.scenes[1]!, startSec: 3.5 };
+  input.scenes = input.scenes.map((scene, index) =>
+    index === 1 ? { ...scene, startSec: 3.5 } : scene
+  );
   const report = analyzeProductionReadiness(input);
   assert.equal(report.checks.find((check) => check.id === 'timeline')?.passed, false);
   assert.equal(report.ready, false);
