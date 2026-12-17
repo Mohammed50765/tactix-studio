@@ -750,7 +750,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
         );
         assert.ok(
           ballStepM <= 0.85,
-          `${scenario.id}: ball jumped ${ballStepM.toFixed(2)}m in one 60Hz frame (possible teleport/duplicate-ball symptom)`
+          `${scenario.id}: ball jumped ${ballStepM.toFixed(2)}m at frame ${step}; from=(${previousBall.x.toFixed(2)},${previousBall.y.toFixed(2)},${previousBall.z.toFixed(2)}) owner=${previousBall.ownerActorId ?? 'free'} event=${previousBall.lastEventLabel}; to=(${ball.x.toFixed(2)},${ball.y.toFixed(2)},${ball.z.toFixed(2)}) owner=${ball.ownerActorId ?? 'free'} event=${ball.lastEventLabel}`
         );
         if (ball.ownerActorId !== null) {
           assert.ok(actorIds.has(ball.ownerActorId), `${scenario.id}: ball owner must be a real player`);
