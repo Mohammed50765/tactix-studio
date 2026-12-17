@@ -1041,20 +1041,33 @@ export function stepActorAgentLocomotion(
  */
 export function resolveActorSeparations<T extends { x: number; z: number; vx?: number; vz?: number }>(
   actors: T[],
-  minSeparationM = 0.92,
+  minSeparationM = 1.02,
   bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
 ): void {
-  for (let i = 0; i < actors.length; i++) {
-    for (let j = i + 1; j < actors.length; j++) {
-      const a = actors[i]!;
-      const b = actors[j]!;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < minSeparationM) {
-        const nx = dist > 0.001 ? dx / dist : 1;
+  if (actors.length < 2) return;
+
+  // Several Jacobi-like pairwise sweeps are required: resolving one pair can create
+  // a fresh overlap with a third player in a crowded box. Fixed iteration count keeps
+  // live playback, seeking and MP4 export deterministic.
+  const iterations = Math.min(10, Math.max(5, actors.length));
+  for (let pass = 0; pass < iterations; pass++) {
+    let maxPenetration = 0;
+    for (let i = 0; i < actors.length; i++) {
+      for (let j = i + 1; j < actors.length; j++) {
+        const a = actors[i]!;
+        const b = actors[j]!;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= minSeparationM) continue;
+
+        const nx = dist > 0.001 ? dx / dist : ((i + j) % 2 === 0 ? 1 : -1);
         const nz = dist > 0.001 ? dz / dist : 0;
-        const push = (minSeparationM - dist) * 0.52;
+        const penetration = minSeparationM - dist;
+        maxPenetration = Math.max(maxPenetration, penetration);
+
+        // Split the correction evenly, then clamp to the playable surface.
+        const push = penetration * 0.52;
         const posA = clampToPitchBounds(a.x - nx * push, a.z - nz * push, bounds);
         const posB = clampToPitchBounds(b.x + nx * push, b.z + nz * push, bounds);
         a.x = posA.x;
@@ -1062,7 +1075,7 @@ export function resolveActorSeparations<T extends { x: number; z: number; vx?: n
         b.x = posB.x;
         b.z = posB.z;
 
-        // Damp closing normal velocity if velocity fields are attached so players glide around each other
+        // Remove only the velocity component that is driving the bodies into one another.
         if (
           a.vx !== undefined &&
           a.vz !== undefined &&
@@ -1080,6 +1093,7 @@ export function resolveActorSeparations<T extends { x: number; z: number; vx?: n
         }
       }
     }
+    if (maxPenetration < 0.004) break;
   }
 }
 

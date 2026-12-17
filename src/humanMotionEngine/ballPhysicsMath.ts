@@ -152,6 +152,41 @@ export function shouldExecuteContactAction(
 }
 
 /**
+ * A football contact is only legal when the single authoritative ball is physically
+ * within the actor's playable reach. Strike actions additionally require possession.
+ * This prevents scripted non-owners from spawning a second-looking ball at their feet.
+ */
+export function canExecuteFootballContact(
+  ball: BallStateSnapshot,
+  actor: BallActorProxy,
+  action: PendingFootballContactAction,
+  maxContactDistanceM = 1.35
+): boolean {
+  if (action.actorId !== actor.id) return false;
+  const distance = Math.hypot(ball.x - actor.x, ball.z - actor.z);
+  if (distance > maxContactDistanceM || ball.y > 1.8) return false;
+
+  const strikeAction =
+    action.actionType === 'pass' ||
+    action.actionType === 'shoot' ||
+    action.actionType === 'clear';
+  if (strikeAction) {
+    return ball.ownerActorId === actor.id && ball.possessionState === 'controlled';
+  }
+
+  if (
+    action.actionType === 'receive' ||
+    action.actionType === 'trap' ||
+    action.actionType === 'intercept' ||
+    action.actionType === 'deflect'
+  ) {
+    return ball.ownerActorId === null;
+  }
+
+  return ball.ownerActorId === actor.id;
+}
+
+/**
  * Applies the physical ball impulse or velocity absorption at the exact foot-contact moment.
  */
 export function applyFootballContactImpulse(
@@ -159,6 +194,8 @@ export function applyFootballContactImpulse(
   actor: BallActorProxy,
   action: PendingFootballContactAction
 ): BallStateSnapshot {
+  if (!canExecuteFootballContact(ball, actor, action)) return ball;
+
   const headingRad = (actor.headingDeg * Math.PI) / 180;
   let dirX = Math.sin(headingRad);
   let dirZ = Math.cos(headingRad);

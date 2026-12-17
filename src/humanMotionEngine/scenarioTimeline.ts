@@ -168,6 +168,18 @@ export function executeScenarioCommandOnActors(
       isIntercepting: true,
     });
   } else if (cmd.type === 'pass' || cmd.type === 'shoot') {
+    const liveBall = ballEngine.getState();
+    const carrierState = actor.getAgentState();
+    const carrierDistance = Math.hypot(liveBall.x - carrierState.x, liveBall.z - carrierState.z);
+    if (
+      liveBall.ownerActorId !== actor.id ||
+      liveBall.possessionState !== 'controlled' ||
+      carrierDistance > 1.45
+    ) {
+      // Timeline commands are choreography hints, not permission to create a ball at
+      // an arbitrary player's feet. Ignore stale passes/shots and let real possession win.
+      return;
+    }
     if (coopState) {
       coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 0.65);
       if (cmd.type === 'pass') {
@@ -186,7 +198,15 @@ export function executeScenarioCommandOnActors(
     if (cmd.type === 'pass') {
       // Resolve moving receiver proxy if passing near a teammate
       let receiverProxy: { x: number; z: number; vx: number; vz: number } | null = null;
-      if (cmd.targetX !== undefined && cmd.targetZ !== undefined) {
+      if (cmd.targetActorId) {
+        const namedReceiver = actors.find(
+          (peer) => peer.id === cmd.targetActorId && peer.id !== actor.id && peer.team === actor.team
+        );
+        if (namedReceiver) {
+          const pst = namedReceiver.getAgentState();
+          receiverProxy = { x: pst.x, z: pst.z, vx: pst.vx, vz: pst.vz };
+        }
+      } else if (cmd.targetX !== undefined && cmd.targetZ !== undefined) {
         let bestDist = 4.2;
         for (const peer of actors) {
           if (peer.id === actor.id || peer.team !== actor.team) continue;
@@ -201,6 +221,7 @@ export function executeScenarioCommandOnActors(
 
       if (
         cmd.passLoftType ||
+        cmd.targetActorId ||
         cmd.desiredApexM !== undefined ||
         cmd.powerMps === undefined
       ) {
@@ -281,6 +302,13 @@ export function executeScenarioCommandOnActors(
       fallbackDurationSec: triggerInfo.durationSec,
     });
   } else if (cmd.type === 'receive') {
+    const liveBall = ballEngine.getState();
+    const receiverState = actor.getAgentState();
+    const receiverDistance = Math.hypot(liveBall.x - receiverState.x, liveBall.z - receiverState.z);
+    if (liveBall.ownerActorId !== null || receiverDistance > 1.55 || liveBall.y > 1.8) {
+      // A receive animation may cushion a real arriving ball; it may not summon one.
+      return;
+    }
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 0.5);
     const triggerInfo = actor.animationController.triggerOneShot('receive', deterministicReplay);
     actor.triggerProceduralReceiveCue(Math.max(0.36, triggerInfo.durationSec));
@@ -395,7 +423,7 @@ export function stepScenarioSubstep(
         const st = a.getAgentState();
         return { x: st.x, z: st.z, vx: st.vx, vz: st.vz };
       });
-      resolveActorSeparations(bodies, 0.94, bounds);
+      resolveActorSeparations(bodies, 1.02, bounds);
       ctx.actors.forEach((a, idx) => {
         const b = bodies[idx];
         if (b) a.applySeparationPosition(b.x, b.z, b.vx, b.vz);

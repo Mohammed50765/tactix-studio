@@ -5,6 +5,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import {
   applyFootballContactImpulse,
   BallActorProxy,
+  canExecuteFootballContact,
   createInitialBallState,
   PendingFootballContactAction,
   shouldExecuteContactAction,
@@ -99,6 +100,15 @@ export class BallInteractionEngine {
       elapsedSec: 0,
       executed: false,
     };
+    const isStrike =
+      action.actionType === 'pass' ||
+      action.actionType === 'shoot' ||
+      action.actionType === 'clear';
+    if (isStrike && this.state.ownerActorId !== action.actorId) {
+      action.executed = true;
+      return action;
+    }
+
     this.pendingActions.push(action);
     return action;
   }
@@ -115,8 +125,15 @@ export class BallInteractionEngine {
     const actor = actors.find((a) => a.id === actorId);
     if (!actor) return false;
 
+    if (!canExecuteFootballContact(this.state, actor, action)) {
+      action.executed = true;
+      this.pendingActions = this.pendingActions.filter((pending) => pending.id !== action.id);
+      return false;
+    }
+
     action.executed = true;
     this.state = applyFootballContactImpulse(this.state, actor, action);
+    this.pendingActions = this.pendingActions.filter((pending) => pending.id !== action.id);
     return true;
   }
 
@@ -134,11 +151,27 @@ export class BallInteractionEngine {
       // Evaluate pending contact actions against each actor's active clip normalized time
       for (const action of this.pendingActions) {
         if (action.executed) continue;
+        const actor = actors.find((a) => a.id === action.actorId);
+        if (!actor) {
+          action.executed = true;
+          continue;
+        }
+
+        const isStrike =
+          action.actionType === 'pass' ||
+          action.actionType === 'shoot' ||
+          action.actionType === 'clear';
+        // Once possession has changed, the old wind-up is cancelled. It must never
+        // fire from a teammate/opponent's feet after an interception or loose ball.
+        if (isStrike && this.state.ownerActorId !== action.actorId) {
+          action.executed = true;
+          continue;
+        }
+
         const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
         if (shouldExecuteContactAction(action, normTime, dtSec)) {
-          const actor = actors.find((a) => a.id === action.actorId);
-          if (actor) {
-            action.executed = true;
+          action.executed = true;
+          if (canExecuteFootballContact(this.state, actor, action)) {
             this.state = applyFootballContactImpulse(this.state, actor, action);
           }
         } else {

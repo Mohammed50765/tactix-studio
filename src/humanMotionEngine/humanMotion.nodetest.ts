@@ -20,6 +20,7 @@ import {
 import { BallInteractionEngine } from './ballInteractionEngine';
 import {
   applyFootballContactImpulse,
+  canExecuteFootballContact,
   createInitialBallState,
   selectPreferredStrikeFoot,
   shouldExecuteContactAction,
@@ -1627,6 +1628,103 @@ test('Phase 5 — Human motion realism: cornering alignment, genuine arrival bra
   } finally {
     scene.dispose();
     engine.dispose();
+  }
+});
+
+test('Ball ownership is authoritative: non-carriers cannot spawn remote passes or teleported receptions', () => {
+  const owner = {
+    id: 'home_8',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    headingDeg: 0,
+  };
+  const nonOwner = {
+    id: 'home_9',
+    team: 'home' as const,
+    x: 8,
+    z: 10,
+    vx: 0,
+    vz: 0,
+    headingDeg: 0,
+  };
+  const liveBall = createInitialBallState(0, 0.55, owner.id);
+  const ghostPass = {
+    id: 'ghost_pass',
+    actorId: nonOwner.id,
+    actionType: 'pass' as const,
+    targetX: 3,
+    targetZ: 14,
+    powerMps: 14,
+    loftMps: 0.2,
+    curveSpin: 0,
+    contactNormalizedTime: 0.45,
+    fallbackDurationSec: 1.0,
+    elapsedSec: 1,
+    executed: false,
+  };
+  assert.equal(canExecuteFootballContact(liveBall, nonOwner, ghostPass), false);
+  const unchanged = applyFootballContactImpulse(liveBall, nonOwner, ghostPass);
+  assert.equal(unchanged.ownerActorId, owner.id);
+  assert.equal(unchanged.x, liveBall.x);
+  assert.equal(unchanged.z, liveBall.z);
+
+  const remoteReceive = {
+    ...ghostPass,
+    id: 'remote_receive',
+    actorId: nonOwner.id,
+    actionType: 'receive' as const,
+  };
+  const freeBall = createInitialBallState(0, 0.55, null);
+  assert.equal(canExecuteFootballContact(freeBall, nonOwner, remoteReceive), false);
+  assert.equal(applyFootballContactImpulse(freeBall, nonOwner, remoteReceive), freeBall);
+});
+
+test('BallInteractionEngine cancels a stale scripted strike after possession changes', () => {
+  const engine = new BallInteractionEngine();
+  engine.reset(0, 0.55, 'home_8');
+  const queued = engine.queueContactAction({
+    actorId: 'home_8',
+    actionType: 'pass',
+    targetX: 0,
+    targetZ: 12,
+    powerMps: 13,
+    loftMps: 0.2,
+    contactNormalizedTime: 0.5,
+    fallbackDurationSec: 1,
+  });
+  assert.equal(queued.executed, false);
+  engine.step(
+    1 / 60,
+    [
+      { id: 'home_8', team: 'home', x: 0, z: 0, vx: 0, vz: 0, headingDeg: 0 },
+      { id: 'away_6', team: 'away', x: 0, z: 0.55, vx: 0, vz: 0, headingDeg: 180 },
+    ],
+    new Map([['home_8', 1]]),
+    null,
+    false
+  );
+  // The action can only release while its named player still owns the real ball.
+  const after = engine.getState();
+  assert.notEqual(after.ownerActorId, 'away_6');
+  assert.equal(after.lastTouchActorId, 'home_8');
+});
+
+test('Iterative multi-player separation prevents pair overlaps from reappearing in a crowded group', () => {
+  const group = [
+    { x: 0, z: 0, vx: 0, vz: 0 },
+    { x: 0.1, z: 0, vx: 0, vz: 0 },
+    { x: 0.05, z: 0.08, vx: 0, vz: 0 },
+    { x: -0.08, z: 0.04, vx: 0, vz: 0 },
+  ];
+  resolveActorSeparations(group, 1.02);
+  for (let i = 0; i < group.length; i++) {
+    for (let j = i + 1; j < group.length; j++) {
+      const distance = Math.hypot(group[i]!.x - group[j]!.x, group[i]!.z - group[j]!.z);
+      assert.ok(distance >= 0.90, `Crowded players must be separated, got ${distance.toFixed(2)}m`);
+    }
   }
 });
 
