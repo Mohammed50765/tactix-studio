@@ -194,6 +194,48 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
         </div>
       )}
 
+      <section
+        aria-label={isEn ? 'Publishing readiness audit' : 'فحص اكتمال ملف النشر'}
+        className="rounded-xl border border-white/[0.08] bg-[#12161D] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-sm font-extrabold text-[#F4F5F7]">{isEn ? 'Publishing readiness' : 'اكتمال تجهيز النشر'}</h2>
+            <p className="text-[10px] leading-5 text-[#94A3B8]">
+              {isEn
+                ? 'A completeness check for the handoff file, not a prediction of reach or virality.'
+                : 'هذا فحص لاكتمال ملف التسليم فقط، وليس توقعاً للمشاهدات أو الانتشار.'}
+            </p>
+          </div>
+          <div className="text-end">
+            <strong className="font-mono-tabular text-2xl font-black text-[#F5C518]">{kit.audit.score}%</strong>
+            <p className="text-[10px] text-[#94A3B8]">
+              {kit.audit.readyCount}/{kit.audit.totalCount} {isEn ? 'checks ready' : 'عناصر مكتملة'}
+            </p>
+          </div>
+        </div>
+        <div
+          role="progressbar"
+          aria-label={isEn ? 'Publishing completeness' : 'نسبة اكتمال التجهيز'}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={kit.audit.score}
+          className="h-2 overflow-hidden rounded-full bg-[#090B0E]"
+        >
+          <div className="h-full rounded-full bg-[#F5C518] transition-all" style={{ width: `${kit.audit.score}%` }} />
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {kit.audit.checks.map((check) => (
+            <div key={check.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-white/[0.06] bg-[#090B0E] px-3 py-2.5">
+              <span className={check.ready ? 'text-emerald-400' : 'text-amber-300'} aria-hidden="true">
+                {check.ready ? <Check className="h-3.5 w-3.5" /> : '○'}
+              </span>
+              <span className="min-w-0 text-[11px] leading-5 text-[#CBD5E1]">{isEn ? check.labelEn : check.labelAr}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {card(isEn ? 'Opening hook' : 'الهوك الافتتاحي', kit.hook, isEn ? 'hook' : 'الهوك', <Film className="h-4 w-4 text-[#F5C518]" />)}
         {card(isEn ? 'Cover title' : 'عنوان الغلاف', kit.coverTitle, isEn ? 'cover title' : 'عنوان الغلاف', <FileText className="h-4 w-4 text-[#F5C518]" />)}
