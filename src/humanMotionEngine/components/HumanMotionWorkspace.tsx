@@ -439,15 +439,21 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="pointer-events-auto flex flex-wrap items-center gap-1 bg-[#090B0E]/90 border border-white/[0.1] rounded-lg p-1 max-w-full">
+            <div
+              role="group"
+              aria-label={isEn ? 'Camera, presentation and frame controls' : 'أدوات الكاميرا والعرض وأبعاد الفيديو'}
+              data-testid="human-motion-camera-toolbar"
+              className="pointer-events-auto flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain whitespace-nowrap bg-[#090B0E]/90 border border-white/[0.1] rounded-lg p-1 md:w-auto md:max-w-full md:flex-wrap md:overflow-visible"
+            >
               <Camera className="w-3.5 h-3.5 text-[#F5C518] mx-1 shrink-0" />
               {CAMERA_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
                   data-testid={`camera-preset-${preset.id}`}
+                  aria-pressed={activeCamera === preset.id}
                   onClick={() => engineRef.current?.setCameraPreset(preset.id)}
-                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition-colors ${
+                  className={`shrink-0 px-1.5 py-1 rounded text-[10px] font-bold transition-colors ${
                     activeCamera === preset.id
                       ? 'bg-[#F5C518] text-[#090B0E]'
                       : 'text-[#CBD5E1] hover:bg-white/10'
@@ -456,10 +462,11 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   {isEn ? preset.labelEn : preset.labelAr}
                 </button>
               ))}
-              <div className="w-px h-4 bg-white/15 mx-0.5" />
+              <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
               <button
                 type="button"
                 data-testid="presentation-mode-cinematic"
+                aria-pressed={presentationMode === 'cinematic'}
                 onClick={() => engineRef.current?.setPresentationMode('cinematic')}
                 className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
                   presentationMode === 'cinematic'
@@ -472,6 +479,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="presentation-mode-tactical"
+                aria-pressed={presentationMode === 'tactical'}
                 onClick={() => engineRef.current?.setPresentationMode('tactical')}
                 className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
                   presentationMode === 'tactical'
@@ -485,6 +493,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="aspect-16-9-btn"
+                aria-pressed={aspectMode === '16:9'}
                 onClick={() => engineRef.current?.setAspectMode('16:9')}
                 className={`px-2 py-1 rounded text-[10px] font-mono font-bold ${
                   aspectMode === '16:9' ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#94A3B8] hover:bg-white/10'
@@ -495,6 +504,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="aspect-9-16-btn"
+                aria-pressed={aspectMode === '9:16'}
                 onClick={() => engineRef.current?.setAspectMode('9:16')}
                 className={`px-2 py-1 rounded text-[10px] font-mono font-bold ${
                   aspectMode === '9:16' ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#94A3B8] hover:bg-white/10'
