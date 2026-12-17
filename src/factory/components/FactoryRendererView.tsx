@@ -83,6 +83,7 @@ import {
   normalizeSceneCameraRoll,
   normalizeSceneCameraYaw,
   normalizeSceneCameraZoom,
+  normalizeSceneCameraFocus,
 } from '../sceneDirectorControls';
 import { BilingualToggle } from './BilingualToggle';
 
@@ -1865,6 +1866,57 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         aria-label={isEn ? 'Camera roll' : 'ميل الكاميرا'}
                         value={normalizeSceneCameraRoll(activeScene.cameraRollDeg ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1).rollDeg)}
                         onChange={(e) => handleUpdateActiveScene({ cameraRollDeg: normalizeSceneCameraRoll(Number(e.target.value)) })}
+                        className="w-full accent-[#F5C518]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+                    <label className="block min-w-0 space-y-1">
+                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+                        <span>{isEn ? 'Horizontal frame focus' : 'تركيز الكادر أفقياً'}</span>
+                        <output className="font-mono-tabular text-[#F5C518]">
+                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX).toFixed(2)}
+                        </output>
+                      </span>
+                      <input
+                        type="range"
+                        dir="ltr"
+                        min={0.24}
+                        max={0.76}
+                        step={0.01}
+                        aria-label={isEn ? 'Horizontal camera focus' : 'تركيز الكاميرا أفقياً'}
+                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX)}
+                        onChange={(e) => handleUpdateActiveScene({
+                          cameraFocus: {
+                            x: normalizeSceneCameraFocus(Number(e.target.value)),
+                            y: normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY),
+                          },
+                        })}
+                        className="w-full accent-[#F5C518]"
+                      />
+                    </label>
+                    <label className="block min-w-0 space-y-1">
+                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+                        <span>{isEn ? 'Vertical frame focus' : 'تركيز الكادر عمودياً'}</span>
+                        <output className="font-mono-tabular text-[#F5C518]">
+                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY).toFixed(2)}
+                        </output>
+                      </span>
+                      <input
+                        type="range"
+                        dir="ltr"
+                        min={0.24}
+                        max={0.76}
+                        step={0.01}
+                        aria-label={isEn ? 'Vertical camera focus' : 'تركيز الكاميرا عمودياً'}
+                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY)}
+                        onChange={(e) => handleUpdateActiveScene({
+                          cameraFocus: {
+                            x: normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX),
+                            y: normalizeSceneCameraFocus(Number(e.target.value)),
+                          },
+                        })}
                         className="w-full accent-[#F5C518]"
                       />
                     </label>
