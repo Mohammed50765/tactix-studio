@@ -318,6 +318,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
 
   const handleSaveProject = () => {
     if (!activeGraph) return;
+    if (hasUnappliedEdits) {
+      setStatusMessage(
+        hasUnappliedSourceChanges
+          ? isEn
+            ? 'The source script or language changed. Direct the scene again before saving.'
+            : 'تغيّر السكربت أو لغة الإنتاج. أعد الإخراج قبل حفظ المشروع.'
+          : isEn
+            ? 'Apply editor changes and run QC before saving.'
+            : 'طبّق تعديلات المحرر وأعد فحص الجودة قبل الحفظ.'
+      );
+      return;
+    }
     const next = saveDirectorProject(activeGraph);
     setSavedProjects(next);
     setStage('save');
@@ -392,7 +404,12 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       ? selectedBeat.narrationAr
       : selectedBeat.narrationEn
     : '';
-  const hasUnappliedEdits = Boolean(
+  // Source edits require a fresh directing pass; beat/camera edits can be applied through QC.
+  const hasUnappliedSourceChanges = Boolean(
+    activeGraph &&
+      (script.trim() !== activeGraph.sourceScript.trim() || language !== activeGraph.language)
+  );
+  const hasUnappliedEditorChanges = Boolean(
     activeGraph &&
       (durationSec !== activeGraph.durationSec ||
         aspect !== activeGraph.aspect ||
@@ -402,6 +419,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           (editCamPreset !== selectedCamera.preset ||
             editFocusId !== (selectedCamera.focusActorId ?? 'centroid'))))
   );
+  const hasUnappliedEdits = hasUnappliedSourceChanges || hasUnappliedEditorChanges;
 
   return (
     <section
@@ -722,7 +740,16 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             <button
               type="button"
               data-testid="director-apply-edits-btn"
-              disabled={isDirecting || isApplyingEdits || isExporting}
+              disabled={
+                isDirecting || isApplyingEdits || isExporting || hasUnappliedSourceChanges
+              }
+              title={
+                hasUnappliedSourceChanges
+                  ? isEn
+                    ? 'Direct the updated script before applying timeline edits.'
+                    : 'أعد إخراج السكربت المحدّث قبل تطبيق تعديلات الخط الزمني.'
+                  : undefined
+              }
               onClick={() => void handleApplyEditsAndReVerify()}
               className="w-full px-2.5 py-1.5 rounded-lg bg-[#191F29] hover:bg-[#232B39] disabled:opacity-50 border border-[#F5C518]/45 text-[10px] font-bold text-[#F5C518] inline-flex items-center justify-center gap-1"
             >
@@ -737,7 +764,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
                     : 'تطبيق التعديلات وإعادة فحص الجودة'}
               </span>
             </button>
-            {hasUnappliedEdits && (
+            {hasUnappliedSourceChanges ? (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="director-source-changes-warning"
+                className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200"
+              >
+                {isEn
+                  ? 'The script or production language changed after this scene was generated. Run the director again to update the 3D scene before saving or exporting.'
+                  : 'تغيّر السكربت أو لغة الإنتاج بعد إنشاء هذا المشهد. شغّل المخرج مجدداً لتحديث مشهد 3D قبل الحفظ أو التصدير.'}
+              </p>
+            ) : hasUnappliedEditorChanges ? (
               <p
                 role="status"
                 aria-live="polite"
@@ -745,10 +783,10 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
                 className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200"
               >
                 {isEn
-                  ? 'You have unapplied editor changes. Apply edits and re-run QC before saving this production.'
-                  : 'لديك تعديلات غير مطبّقة. طبّق التعديلات وأعد فحص الجودة قبل حفظ الإنتاج.'}
+                  ? 'You have unapplied timeline, caption, narration, camera, or format changes. Apply edits and re-run QC before saving.'
+                  : 'لديك تعديلات غير مطبّقة على المقاطع أو النص أو التعليق أو الكاميرا أو الأبعاد. طبّق التعديلات وأعد فحص الجودة قبل الحفظ.'}
               </p>
-            )}
+            ) : null}
           </div>
         </div>
       )}
@@ -830,9 +868,13 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             disabled={hasUnappliedEdits || isDirecting || isApplyingEdits || isExporting}
             title={
               hasUnappliedEdits
-                ? isEn
-                  ? 'Apply editor changes before saving'
-                  : 'طبّق تعديلات المحرر قبل الحفظ'
+                ? hasUnappliedSourceChanges
+                  ? isEn
+                    ? 'Direct the updated script before saving'
+                    : 'أعد إخراج السكربت المحدّث قبل الحفظ'
+                  : isEn
+                    ? 'Apply editor changes before saving'
+                    : 'طبّق تعديلات المحرر قبل الحفظ'
                 : undefined
             }
             onClick={handleSaveProject}
