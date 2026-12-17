@@ -20,7 +20,7 @@ jobs:
   quality:
     name: Typecheck, tests, and production build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,8 +36,11 @@ jobs:
       - name: TypeScript validation
         run: bun run typecheck
 
-      - name: Unit tests
+      - name: Unit tests (Vitest)
         run: bun run test
+
+      - name: Motion, director, HoloSim, and integration tests (Node)
+        run: bun run test:node
 
       - name: Production build
         run: bun run build
