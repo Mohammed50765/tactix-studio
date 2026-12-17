@@ -284,19 +284,32 @@ test('Phase 12 End-to-End Acceptance (Unseen Script): Script -> AI/Validator -> 
     reconstructScenarioAtTime(ctx, 0);
     const steps = Math.floor(compiled.durationSec * 60);
     let maxSpeedObserved = 0;
+    const executionTrace: string[] = [];
     for (let i = 0; i < steps; i++) {
-      stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+      const tick = stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
         allowLoop: false,
         deterministicReplay: true,
       });
+      if (tick.triggeredEvents.length) {
+        executionTrace.push(
+          `t=${((i + 1) * FIXED_SCENARIO_STEP_DT_SEC).toFixed(2)} events=${tick.triggeredEvents.map((ev) => ev.id).join(',')}`
+        );
+      }
+      if ((i + 1) % 60 === 0) {
+        const b = ballEngine.getState();
+        executionTrace.push(
+          `t=${((i + 1) * FIXED_SCENARIO_STEP_DT_SEC).toFixed(0)} ball=${b.ownerActorId ?? 'free'}@(${b.x.toFixed(1)},${b.z.toFixed(1)}) ${b.lastEventLabel}`
+        );
+      }
       for (const actor of actors) {
         const st = actor.getAgentState();
         if (st.speedMps > maxSpeedObserved) maxSpeedObserved = st.speedMps;
       }
     }
     const ballEnd = ballEngine.getState();
+    const trace = executionTrace.join(' | ');
     assert.ok(maxSpeedObserved > 3.5, `Expected realistic sprint velocity during overlap, got ${maxSpeedObserved}`);
-    assert.ok(ballEnd.z > 10, `Expected final shot/play near attacking goal area (z > 10), got z=${ballEnd.z.toFixed(2)}`);
+    assert.ok(ballEnd.z > 10, `Expected final shot/play near attacking goal area (z > 10), got z=${ballEnd.z.toFixed(2)} owner=${ballEnd.ownerActorId ?? 'free'} last=${ballEnd.lastEventLabel} trace=${trace}`);
 
     // Deterministic seek parity test: t = 5.5 -> t = 9.0 -> back to t = 5.5
     reconstructScenarioAtTime(ctx, 5.5, FIXED_SCENARIO_STEP_DT_SEC);
