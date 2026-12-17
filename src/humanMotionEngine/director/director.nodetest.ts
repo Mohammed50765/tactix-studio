@@ -121,6 +121,27 @@ test('Phase 9 & 10: Autonomous Director + Cinematic Direction produces verified 
 });
 
 
+test('Instagram 15-second vertical Reel preset keeps cinematic coverage and passes pre-export QC', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'In a 4-3-3, the winger cuts inside while the fullback overlaps down the touchline for a low cutback and finish.',
+    targetDurationSec: 15,
+    language: 'en',
+    aspect: '9:16',
+  });
+  const directed = applyCinematicDirection(buildAutonomousSceneGraph(plan));
+  const qc = runQualityControlAndAutoRepair(directed, 2);
+
+  assert.equal(directed.aspect, '9:16');
+  assert.equal(directed.durationSec, 15);
+  assert.ok(directed.cameras.length >= 4, 'A Reels production should retain multiple action-aware shots');
+  assert.ok(
+    directed.cameras.every((camera, idx, all) => idx === 0 || camera.timeSec > all[idx - 1]!.timeSec),
+    'Reel camera cuts must be strictly time-ordered'
+  );
+  assert.equal(qc.graph.durationSec, 15);
+  assert.equal(qc.report.passed, true, `15-second Reel must pass critical QC: ${JSON.stringify(qc.report.remainingIssues)}`);
+});
+
 test('Dribble actions survive Director -> SceneGraph -> Scenario dispatch and produce controlled stride-synchronized ball touches', () => {
   const plan = analyzeFootballScriptDeterministic({
     script: 'A winger takes on the fullback with a body feint, drives inside, and releases the overlapping runner.',

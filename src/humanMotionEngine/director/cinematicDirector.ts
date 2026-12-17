@@ -257,8 +257,8 @@ export function renderSceneGraphOverlayOnCanvas(
   if (topBanner) {
     const titleText = isRtl ? topBanner.textAr : topBanner.textEn;
     const subText = isRtl ? topBanner.subtextAr : topBanner.subtextEn;
-    const marginX = isPortrait ? 38 : 56;
-    const topY = isPortrait ? 92 : 34;
+    const marginX = isPortrait ? 112 : 56;
+    const topY = isPortrait ? 176 : 34;
     const boxW = width - marginX * 2;
     const boxH = subText ? 68 : 48;
 
@@ -292,7 +292,7 @@ export function renderSceneGraphOverlayOnCanvas(
           ? '#F87171'
           : '#F5C518';
 
-    const marginX = isPortrait ? 34 : 74;
+    const marginX = isPortrait ? 112 : 74;
     const boxW = width - marginX * 2;
     ctx.font = `bold ${isPortrait ? 25 : 22}px sans-serif`;
     const mainLines = wrapTextLines(ctx, mainText, boxW - 40);
@@ -302,7 +302,7 @@ export function renderSceneGraphOverlayOnCanvas(
     const lineHMain = isPortrait ? 30 : 28;
     const lineHSub = 20;
     const boxH = 22 + mainLines.length * lineHMain + (subLines.length > 0 ? 6 + subLines.length * lineHSub : 0);
-    const bottomSafe = isPortrait ? 132 : 56;
+    const bottomSafe = isPortrait ? 290 : 56;
     const boxY = height - bottomSafe - boxH;
 
     drawRoundedPanel(ctx, marginX, boxY, boxW, boxH, 16);
@@ -333,8 +333,8 @@ export function renderSceneGraphOverlayOnCanvas(
   if (activeBeat) {
     const badgeW = 92;
     const badgeH = 28;
-    const bx = isRtl ? width - badgeW - 24 : 24;
-    const by = 24;
+    const bx = isRtl ? 24 : width - badgeW - 24;
+    const by = isPortrait ? 140 : 24;
     drawRoundedPanel(ctx, bx, by, badgeW, badgeH, 10);
     ctx.fillStyle = 'rgba(9, 11, 14, 0.78)';
     ctx.fill();

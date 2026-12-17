@@ -116,7 +116,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
 }) => {
   const [script, setScript] = useState<string>(isEn ? SAMPLE_SCRIPTS.en : SAMPLE_SCRIPTS.ar);
   const [language, setLanguage] = useState<DirectorLanguage>(isEn ? 'en' : 'ar');
-  const [durationSec, setDurationSec] = useState<number>(10);
+  const [durationSec, setDurationSec] = useState<number>(15);
   const [aspect, setAspect] = useState<ProductionViewportAspect>(snapshot?.aspectMode ?? '9:16');
   const [includeVoiceover, setIncludeVoiceover] = useState<boolean>(true);
   const [isDirecting, setIsDirecting] = useState<boolean>(false);
@@ -133,7 +133,11 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
 
   // Beat-level editing controls (synced with activeSceneGraph)
   const activeGraph = snapshot?.activeSceneGraph ?? null;
+  const safeSelectedCameraIdx = activeGraph?.cameras.length
+    ? Math.min(selectedCameraIdx, activeGraph.cameras.length - 1)
+    : 0;
   const [selectedBeatIdx, setSelectedBeatIdx] = useState<number>(0);
+  const [selectedCameraIdx, setSelectedCameraIdx] = useState<number>(0);
   const [editCaption, setEditCaption] = useState<string>('');
   const [editNarration, setEditNarration] = useState<string>('');
   const [editCamPreset, setEditCamPreset] = useState<CameraPresetId>('broadcast');
@@ -142,7 +146,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   useEffect(() => {
     if (!activeGraph) return;
     const beat = activeGraph.beats[selectedBeatIdx] ?? activeGraph.beats[0];
-    const cam = activeGraph.cameras[selectedBeatIdx] ?? activeGraph.cameras[0];
+    const cam = activeGraph.cameras[safeSelectedCameraIdx] ?? activeGraph.cameras[0];
     if (beat) {
       setEditCaption(activeGraph.language === 'ar' ? beat.captionAr : beat.captionEn);
       setEditNarration(activeGraph.language === 'ar' ? beat.narrationAr : beat.narrationEn);
@@ -151,7 +155,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       setEditCamPreset(cam.preset);
       setEditFocusId(cam.focusActorId ?? 'centroid');
     }
-  }, [activeGraph, selectedBeatIdx]);
+  }, [activeGraph, selectedBeatIdx, safeSelectedCameraIdx]);
 
   const handleRunAutonomousDirector = async () => {
     onCanonicalProjectDetached?.();
@@ -204,6 +208,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
         );
       }
       setSelectedBeatIdx(0);
+      setSelectedCameraIdx(0);
 
       setStage('edit');
       setStatusMessage(
@@ -252,7 +257,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       const updatedCameras = activeGraph.cameras.map((c, idx) => {
         const timeSec = Number((c.timeSec * ratio).toFixed(2));
         const shotDur = Number((c.durationSec * ratio).toFixed(2));
-        if (idx !== selectedBeatIdx) {
+        if (idx !== safeSelectedCameraIdx) {
           return { ...c, timeSec, durationSec: shotDur };
         }
         return {
@@ -478,6 +483,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       setLanguage(loaded.language);
       setAspect(loaded.aspect);
       setDurationSec(loaded.durationSec);
+      setSelectedCameraIdx(0);
       setScript(loaded.sourceScript);
       const qc = runQualityControlAndAutoRepair(loaded, 2);
       setQcReport(qc.report);
@@ -521,6 +527,15 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   };
 
   const handleExportClick = async () => {
+    if (exportBlockedByQc) {
+      setStage('qc');
+      setStatusMessage(
+        isEn
+          ? 'Export is blocked until all critical quality issues are repaired.'
+          : 'تم إيقاف التصدير حتى إصلاح جميع مشكلات الجودة الحرجة.'
+      );
+      return;
+    }
     setStage('export');
     try {
       const result = await onExportDirectedVideo(includeVoiceover);
@@ -546,6 +561,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   const approxCount = activeGraph
     ? activeGraph.actions.filter((a) => a.executionSource === 'procedural-approx').length
     : 0;
+  const exportBlockedByQc = Boolean(qcReport && !qcReport.passed);
 
   return (
     <section
@@ -640,6 +656,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
               <option value={8}>8s</option>
               <option value={10}>10s</option>
               <option value={12}>12s</option>
+              <option value={15}>15s · Reel</option>
               <option value={16}>16s</option>
               <option value={30}>30s</option>
               <option value={32}>32s</option>
@@ -793,6 +810,32 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             </div>
           </div>
 
+          <div className="space-y-1">
+            <span className="block text-[9px] font-bold text-[#94A3B8]">
+              {isEn ? 'Camera shot timeline' : 'تسلسل لقطات الكاميرا'}
+            </span>
+            <div data-testid="director-camera-tabs" className="flex flex-wrap gap-1">
+              {activeGraph.cameras.map((camera, idx) => (
+                <button
+                  key={camera.id}
+                  type="button"
+                  data-testid={`director-camera-tab-${idx}`}
+                  aria-label={`Camera shot ${idx + 1} at ${camera.timeSec.toFixed(1)} seconds`}
+                  aria-pressed={safeSelectedCameraIdx === idx}
+                  title={isEn ? camera.labelEn ?? camera.preset : camera.labelAr ?? camera.preset}
+                  onClick={() => setSelectedCameraIdx(idx)}
+                  className={`px-1.5 py-1 rounded text-[9px] font-mono font-bold ${
+                    safeSelectedCameraIdx === idx
+                      ? 'bg-[#F5C518] text-[#090B0E]'
+                      : 'bg-[#191F29] text-[#CBD5E1]'
+                  }`}
+                >
+                  #{idx + 1} · {camera.timeSec.toFixed(1)}s
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <input
               type="text"
@@ -916,13 +959,25 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
         </div>
       )}
 
+      {exportBlockedByQc && (
+        <div
+          role="alert"
+          data-testid="director-export-blocked"
+          className="rounded-lg border border-red-500/35 bg-red-950/25 px-2.5 py-2 text-[10px] text-red-200"
+        >
+          {isEn
+            ? 'Final export is disabled because critical QC issues remain. Repair the scene and run QC again.'
+            : 'زر التصدير النهائي متوقف لوجود مشكلات حرجة لم تُحل. أصلح المشهد وأعد فحص الجودة.'}
+        </div>
+      )}
+
       {/* Step 8 & 9: Final Export & Project Save Library */}
       {activeGraph && (
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             data-testid="director-export-final-btn"
-            disabled={isDirecting || isApplyingEdits || isExporting}
+            disabled={isDirecting || isApplyingEdits || isExporting || exportBlockedByQc}
             onClick={() => void handleExportClick()}
             className="px-2.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 border border-emerald-400/50 text-[10px] font-black text-emerald-300 inline-flex items-center justify-center gap-1"
           >

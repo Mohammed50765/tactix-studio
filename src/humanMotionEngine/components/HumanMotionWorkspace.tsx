@@ -235,6 +235,17 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           activeGraph = qc.graph;
           await engineRef.current.loadSceneGraph(activeGraph);
         }
+        if (!qc.report.passed) {
+          const criticalIssues = qc.report.remainingIssues
+            .filter((issue) => issue.severity === 'critical')
+            .map((issue) => issue.message)
+            .slice(0, 3);
+          throw new Error(
+            isEn
+              ? `Pre-export QC blocked the render: ${criticalIssues.join(' ')}`
+              : `أوقف فحص ما قبل التصدير إخراج الفيديو لوجود مشكلات حرجة: ${criticalIssues.join(' ')}`
+          );
+        }
         const beatNarrationTracks = includeDirectorVoiceover
           ? await fetchDirectorBeatNarrations(activeGraph)
           : [];
