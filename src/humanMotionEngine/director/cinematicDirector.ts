@@ -50,14 +50,14 @@ export function applyCinematicDirection(graph: TacticalSceneGraph): TacticalScen
     };
 
     if (action.type === 'dribble') {
-      push(0.06, 'player_track', action.actorId, 'مرافقة المراوغ وإظهار الخداع والسيطرة', 'Track the dribbler and reveal the skill move', 78);
+      push(0.42, 'player_track', action.actorId, 'مرافقة المراوغ وإظهار الخداع والسيطرة', 'Track the dribbler and reveal the skill move', 78);
     } else if (action.type === 'pass') {
-      push(0.12, 'touchline', 'ball', 'تتبع خط التمرير ومسار الكرة', 'Touchline pass tracking shot', 84);
+      push(0.56, 'touchline', 'ball', 'تتبع خط التمرير ومسار الكرة', 'Touchline pass tracking shot', 84);
     } else if (action.type === 'receive') {
       push(0.08, 'follow', action.actorId, 'لقطة استلام ولمسة أولى', 'Follow the receiver first touch', 86);
     } else if (action.type === 'shoot') {
-      push(0.12, 'low_action', action.actorId, 'زاوية منخفضة تكشف لحظة التسديد', 'Low action angle on the strike', 96);
-      push(0.88, 'follow', 'ball', 'متابعة الكرة باتجاه المرمى', 'Follow the ball toward goal', 98);
+      push(0.35, 'low_action', action.actorId, 'زاوية منخفضة تكشف لحظة التسديد', 'Low action angle on the strike', 96);
+      push(0.95, 'follow', 'ball', 'متابعة الكرة باتجاه المرمى', 'Follow the ball toward goal', 98);
     } else if (action.type === 'intercept' || action.type === 'press') {
       push(0.08, 'three_quarter', action.actorId, 'زاوية ثلاثية الأرباع لإظهار الافتكاك والضغط', 'Three-quarter defensive action shot', 72);
     }
@@ -81,7 +81,7 @@ export function applyCinematicDirection(graph: TacticalSceneGraph): TacticalScen
   // Resolve simultaneous actions deterministically and avoid nervous, overly frequent cuts.
   const selectedCameraCandidates: typeof cameraCandidates = [];
   for (const candidate of [...cameraCandidates].sort((a, b) => b.priority - a.priority || a.timeSec - b.timeSec)) {
-    if (selectedCameraCandidates.some((kept) => Math.abs(kept.timeSec - candidate.timeSec) < 0.58)) continue;
+    if (selectedCameraCandidates.some((kept) => Math.abs(kept.timeSec - candidate.timeSec) < 0.32)) continue;
     selectedCameraCandidates.push(candidate);
   }
   selectedCameraCandidates.sort((a, b) => a.timeSec - b.timeSec);
