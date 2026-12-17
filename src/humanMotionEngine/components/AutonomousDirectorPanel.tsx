@@ -32,6 +32,8 @@ import {
   runQualityControlAndAutoRepair,
 } from '../director/qualityControl';
 import { DirectorLanguage, TacticalSceneGraph } from '../director/sceneGraph';
+import { createMaydanProjectFromSceneGraph } from '../../core/project/adapters';
+import { getMaydanProjectRepository } from '../../core/project/projectRepository';
 
 export interface AutonomousDirectorPanelProps {
   isEn: boolean;
@@ -112,6 +114,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   const [includeVoiceover, setIncludeVoiceover] = useState<boolean>(true);
   const [isDirecting, setIsDirecting] = useState<boolean>(false);
   const [isApplyingEdits, setIsApplyingEdits] = useState<boolean>(false);
+  const [isSavingProject, setIsSavingProject] = useState<boolean>(false);
   const [stage, setStage] = useState<WorkflowStage>('script');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -316,14 +319,57 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
     }
   };
 
-  const handleSaveProject = () => {
-    if (!activeGraph) return;
+  const handleSaveProject = async () => {
+    if (!activeGraph || isSavingProject) return;
+    setIsSavingProject(true);
     const next = saveDirectorProject(activeGraph);
     setSavedProjects(next);
     setStage('save');
     setStatusMessage(
-      isEn ? 'Project saved locally in studio library.' : 'تم حفظ المشروع في مكتبة الاستوديو.'
+      isEn ? 'Saved to the existing studio library. Syncing canonical project...' : 'تم الحفظ في مكتبة الاستوديو الحالية. جارٍ ربط المشروع الموحد...'
     );
+
+    try {
+      const confidence =
+        plan?.interpretationConfidence === 'conservative-fallback'
+          ? 'low'
+          : plan?.interpretationConfidence ?? 'unresolved';
+      const canonicalProject = createMaydanProjectFromSceneGraph(activeGraph, {
+        tacticalConfidence: confidence,
+        uncertainties: plan?.uncertainties ?? [],
+        unsupportedActions: plan?.unsupportedRequests ?? [],
+        sourceReferences: [{ system: 'director-project', id: activeGraph.id }],
+      });
+      await getMaydanProjectRepository().save(canonicalProject);
+      setStatusMessage(
+        isEn
+          ? 'Project saved to both the existing studio library and the canonical MAYDAN project store.'
+          : 'تم حفظ المشروع في مكتبة الاستوديو وربطه بمستودع مشاريع MAYDAN الموحد.'
+      );
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Unknown project storage error.';
+      setStatusMessage(
+        isEn
+          ? `Legacy studio copy is saved, but canonical sync failed: ${detail}`
+          : `تم حفظ نسخة الاستوديو القديمة، لكن فشل الحفظ الموحد: ${detail}`
+      );
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  const handleDeleteSavedProject = (projectId: string) => {
+    setSavedProjects(deleteSavedDirectorProject(projectId));
+    void getMaydanProjectRepository()
+      .delete(projectId)
+      .catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : 'Unknown project storage error.';
+        setStatusMessage(
+          isEn
+            ? `Legacy copy deleted, but canonical cleanup failed: ${detail}`
+            : `تم حذف النسخة القديمة، لكن فشل تنظيف النسخة الموحدة: ${detail}`
+        );
+      });
   };
 
   const handleLoadProject = async (proj: SavedDirectorProject) => {
@@ -342,8 +388,32 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       await waitForPreviewFrameRender();
       setSelectedBeatIdx(0);
       setStage('edit');
+
+      let canonicalSynced = false;
+      try {
+        const createdAt = Date.parse(loaded.createdAtIso);
+        const updatedAt = Date.parse(proj.updatedAtIso);
+        const canonicalProject = createMaydanProjectFromSceneGraph(qc.graph, {
+          id: proj.id,
+          title: proj.title,
+          createdAt: Number.isFinite(createdAt) && createdAt >= 0 ? createdAt : undefined,
+          updatedAt: Number.isFinite(updatedAt) && updatedAt >= 0 ? updatedAt : undefined,
+          sourceReferences: [{ system: 'director-project', id: proj.id }],
+        });
+        await getMaydanProjectRepository().save(canonicalProject);
+        canonicalSynced = true;
+      } catch {
+        // The legacy project is still loaded in the active engine; canonical migration can be retried on save.
+      }
+
       setStatusMessage(
-        isEn ? `Loaded "${proj.title}" — ready for Editing & QC.` : `تم تحميل "${proj.title}" — جاهز للتحرير وفحص الجودة.`
+        canonicalSynced
+          ? isEn
+            ? `Loaded "${proj.title}" and synced it to the canonical MAYDAN project store.`
+            : `تم تحميل "${proj.title}" وربطه بمستودع مشاريع MAYDAN الموحد.`
+          : isEn
+            ? `Loaded "${proj.title}" from the existing studio library; canonical sync will retry on save.`
+            : `تم تحميل "${proj.title}" من المكتبة الحالية؛ ستتم إعادة محاولة ربطه عند الحفظ.`
       );
     } catch (err) {
       setStatusMessage(
@@ -771,11 +841,12 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           <button
             type="button"
             data-testid="director-save-project-btn"
-            onClick={handleSaveProject}
-            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
+            disabled={isSavingProject || isDirecting || isApplyingEdits || isExporting}
+            onClick={() => void handleSaveProject()}
+            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] disabled:opacity-50 border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
           >
             <Bookmark className="w-3.5 h-3.5 text-[#F5C518]" />
-            <span>{isEn ? 'Save Project' : 'حفظ المشروع'}</span>
+            <span>{isSavingProject ? '...' : isEn ? 'Save Project' : 'حفظ المشروع'}</span>
           </button>
         </div>
       )}
@@ -809,7 +880,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
                 <button
                   type="button"
                   aria-label="Delete Saved Project"
-                  onClick={() => setSavedProjects(deleteSavedDirectorProject(p.id))}
+                  onClick={() => handleDeleteSavedProject(p.id)}
                   className="text-[#64748B] hover:text-red-400 shrink-0"
                 >
                   <Trash2 className="w-3 h-3" />
