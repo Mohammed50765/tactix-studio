@@ -97,7 +97,12 @@ test('Phase 9 & 10: Autonomous Director + Cinematic Direction produces verified 
   const rawGraph = buildAutonomousSceneGraph(plan);
   const directed = applyCinematicDirection(rawGraph);
 
-  assert.ok(directed.cameras.length >= 3, 'Multi-beat scene should produce multi-shot camera direction');
+  assert.ok(directed.cameras.length >= 4, 'Action-aware direction should produce multiple cinematic shots');
+  assert.ok(directed.cameras.some((camera) => camera.preset === 'player_track'), 'Dribble should receive a player-tracking shot');
+  assert.ok(directed.cameras.some((camera) => camera.preset === 'touchline' && camera.focusActorId === 'ball'), 'Pass should receive a ball-tracking touchline shot');
+  assert.ok(directed.cameras.some((camera) => camera.preset === 'low_action'), 'Shot should receive a low action angle');
+  assert.ok(directed.cameras.some((camera) => camera.preset === 'follow' && camera.focusActorId === 'ball'), 'Ball flight should receive a follow shot');
+  assert.ok(directed.cameras.every((camera, idx, all) => idx === 0 || camera.timeSec > all[idx - 1]!.timeSec), 'Camera cues must be strictly time-ordered');
   assert.ok(directed.overlays.length >= 4, 'Should include top banner + per-beat captions');
   assert.ok(directed.audioCues.some((c) => c.kind === 'whistle'));
   assert.ok(directed.audioCues.some((c) => c.kind === 'pass-kick'));

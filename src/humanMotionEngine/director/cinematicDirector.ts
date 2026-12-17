@@ -16,67 +16,89 @@ export function applyCinematicDirection(graph: TacticalSceneGraph): TacticalScen
   const isRtl = graph.language === 'ar';
   const sortedBeats = [...graph.beats].sort((a, b) => a.startSec - b.startSec);
 
-  const primaryAttacker =
-    graph.players.find((p) => p.startsWithBall)?.id ??
-    graph.players.find((p) => p.team === 'home')?.id ??
-    'ball';
-  const finisher =
-    graph.actions.find((a) => a.type === 'shoot')?.actorId ??
-    graph.players.find((p) => p.role === 'ST')?.id ??
-    'ball';
-
-  const cameras: SceneGraphCameraShot[] = [];
-  if (sortedBeats.length === 0) {
-    cameras.push({
-      id: 'shot_1',
+  const cameraCandidates: Array<{
+    timeSec: number;
+    preset: SceneGraphCameraShot['preset'];
+    focusActorId: string;
+    labelAr: string;
+    labelEn: string;
+    priority: number;
+  }> = [
+    {
       timeSec: 0,
-      preset: 'broadcast',
+      preset: 'tactical_overview',
       focusActorId: 'centroid',
-      durationSec: duration,
-      transition: 'cut',
-      labelAr: 'لقطة بث تكتيكية',
-      labelEn: 'Tactical Broadcast',
-    });
-  } else {
-    sortedBeats.forEach((beat, idx) => {
-      const shotDur = Number(Math.max(0.5, beat.endSec - beat.startSec).toFixed(2));
-      if (idx === 0) {
-        cameras.push({
-          id: `shot_${idx + 1}`,
-          timeSec: beat.startSec,
-          preset: 'tactical_overview',
-          focusActorId: 'centroid',
-          durationSec: shotDur,
-          transition: 'cut',
-          labelAr: 'تأسيس الشكل التكتيكي',
-          labelEn: 'Establishing Tactical Shape',
-        });
-      } else if (idx === sortedBeats.length - 1) {
-        const hasShot = graph.actions.some((a) => a.type === 'shoot');
-        cameras.push({
-          id: `shot_${idx + 1}`,
-          timeSec: beat.startSec,
-          preset: hasShot ? 'broadcast' : 'three_quarter',
-          focusActorId: hasShot ? 'ball' : 'centroid',
-          durationSec: shotDur,
-          transition: 'smooth',
-          labelAr: hasShot ? 'متابعة الاختراق والتسديد' : 'حسم التحرك النهائي',
-          labelEn: hasShot ? 'Follow Penetration & Strike' : 'Final Tactical Lock',
-        });
-      } else {
-        cameras.push({
-          id: `shot_${idx + 1}`,
-          timeSec: beat.startSec,
-          preset: 'broadcast',
-          focusActorId: graph.ballStart.ownerActorId ? 'ball' : primaryAttacker,
-          durationSec: shotDur,
-          transition: 'smooth',
-          labelAr: 'تتبع الكرة والتحرك',
-          labelEn: 'Dynamic Ball Progression',
-        });
-      }
-    });
+      labelAr: 'لقطة تأسيسية تكشف توزيع الفريقين',
+      labelEn: 'Wide tactical establishing shot',
+      priority: 1000,
+    },
+  ];
+
+  // Direct the camera from the actual football actions, not only from broad story beats.
+  // The same cues are compiled into the deterministic scenario timeline used by MP4 export.
+  for (const action of [...graph.actions].sort((a, b) => a.timeSec - b.timeSec)) {
+    const push = (
+      offset: number,
+      preset: SceneGraphCameraShot['preset'],
+      focusActorId: string,
+      labelAr: string,
+      labelEn: string,
+      priority: number
+    ) => {
+      const timeSec = Number(Math.max(0.08, Math.min(duration - 0.18, action.timeSec + offset)).toFixed(3));
+      cameraCandidates.push({ timeSec, preset, focusActorId, labelAr, labelEn, priority });
+    };
+
+    if (action.type === 'dribble') {
+      push(0.06, 'player_track', action.actorId, 'مرافقة المراوغ وإظهار الخداع والسيطرة', 'Track the dribbler and reveal the skill move', 78);
+    } else if (action.type === 'pass') {
+      push(0.12, 'touchline', 'ball', 'تتبع خط التمرير ومسار الكرة', 'Touchline pass tracking shot', 84);
+    } else if (action.type === 'receive') {
+      push(0.08, 'follow', action.actorId, 'لقطة استلام ولمسة أولى', 'Follow the receiver first touch', 86);
+    } else if (action.type === 'shoot') {
+      push(0.12, 'low_action', action.actorId, 'زاوية منخفضة تكشف لحظة التسديد', 'Low action angle on the strike', 96);
+      push(0.88, 'follow', 'ball', 'متابعة الكرة باتجاه المرمى', 'Follow the ball toward goal', 98);
+    } else if (action.type === 'intercept' || action.type === 'press') {
+      push(0.08, 'three_quarter', action.actorId, 'زاوية ثلاثية الأرباع لإظهار الافتكاك والضغط', 'Three-quarter defensive action shot', 72);
+    }
   }
+
+  // Keep a broadcast reset on story beats that contain no featured ball action.
+  for (const beat of sortedBeats.slice(1)) {
+    const hasNearbyActionShot = cameraCandidates.some((shot) => Math.abs(shot.timeSec - beat.startSec) < 0.65);
+    if (!hasNearbyActionShot) {
+      cameraCandidates.push({
+        timeSec: Number(Math.max(0.08, Math.min(duration - 0.18, beat.startSec)).toFixed(3)),
+        preset: 'broadcast',
+        focusActorId: 'ball',
+        labelAr: 'لقطة بث تتابع تطور اللعب',
+        labelEn: 'Broadcast view of play progression',
+        priority: 45,
+      });
+    }
+  }
+
+  // Resolve simultaneous actions deterministically and avoid nervous, overly frequent cuts.
+  const selectedCameraCandidates: typeof cameraCandidates = [];
+  for (const candidate of [...cameraCandidates].sort((a, b) => b.priority - a.priority || a.timeSec - b.timeSec)) {
+    if (selectedCameraCandidates.some((kept) => Math.abs(kept.timeSec - candidate.timeSec) < 0.58)) continue;
+    selectedCameraCandidates.push(candidate);
+  }
+  selectedCameraCandidates.sort((a, b) => a.timeSec - b.timeSec);
+
+  const cameras: SceneGraphCameraShot[] = selectedCameraCandidates.map((shot, idx) => {
+    const nextTime = selectedCameraCandidates[idx + 1]?.timeSec ?? duration;
+    return {
+      id: `shot_${idx + 1}`,
+      timeSec: shot.timeSec,
+      preset: shot.preset,
+      focusActorId: shot.focusActorId,
+      durationSec: Number(Math.max(0.5, nextTime - shot.timeSec).toFixed(2)),
+      transition: idx === 0 ? 'cut' : 'smooth',
+      labelAr: shot.labelAr,
+      labelEn: shot.labelEn,
+    };
+  });
 
   // Generate RTL/LTR broadcast overlay layers
   const overlays: SceneGraphOverlayCue[] = [];
