@@ -56,9 +56,11 @@ test('invalid camera angles return safe neutral values', () => {
   assert.equal(normalizeSceneCameraRoll(Number.NaN), 0);
 });
 
-test('scene camera defaults match the director broadcast shot sequence', () => {
-  assert.deepEqual(getSceneCameraDefaults(0, 5), { pitchDeg: 54, yawDeg: -2.2, rollDeg: -1.1 });
-  assert.deepEqual(getSceneCameraDefaults(1, 5), { pitchDeg: 61, yawDeg: 0.5, rollDeg: 0 });
-  assert.deepEqual(getSceneCameraDefaults(2, 5), { pitchDeg: 52, yawDeg: 4.2, rollDeg: 2.1 });
-  assert.deepEqual(getSceneCameraDefaults(4, 5), { pitchDeg: 62, yawDeg: 0, rollDeg: 0 });
+test('scene camera defaults mirror the renderer shot sequence, including zoom', () => {
+  assert.deepEqual(getSceneCameraDefaults(0, 5), { zoom: 1.03, pitchDeg: 54, yawDeg: -2.2, rollDeg: -1.1 });
+  assert.deepEqual(getSceneCameraDefaults(1, 5), { zoom: 0.91, pitchDeg: 61, yawDeg: 0.5, rollDeg: 0 });
+  assert.deepEqual(getSceneCameraDefaults(2, 5), { zoom: 1.02, pitchDeg: 52, yawDeg: 4.2, rollDeg: 2.1 });
+  assert.deepEqual(getSceneCameraDefaults(3, 5), { zoom: 0.9, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2 });
+  assert.deepEqual(getSceneCameraDefaults(3, 5, true), { zoom: 0.98, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2 });
+  assert.deepEqual(getSceneCameraDefaults(4, 5), { zoom: 0.92, pitchDeg: 62, yawDeg: 0, rollDeg: 0 });
 });
