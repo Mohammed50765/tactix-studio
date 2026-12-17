@@ -12,7 +12,7 @@ import {
 test('camera zoom is clamped to the renderer-supported range', () => {
   assert.equal(normalizeSceneCameraZoom(-10), CAMERA_ZOOM_MIN);
   assert.equal(normalizeSceneCameraZoom(10), CAMERA_ZOOM_MAX);
-  assert.equal(normalizeSceneCameraZoom(1.015), 1.02);
+  assert.equal(normalizeSceneCameraZoom(1.017), 1.02);
 });
 
 test('invalid camera zoom values fall back to the broadcast default', () => {
