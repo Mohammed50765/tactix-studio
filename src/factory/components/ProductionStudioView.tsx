@@ -468,12 +468,21 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
           {readinessReport && (
             <ProductionReadinessPanel
               report={readinessReport}
-              scenes={pkg.scenes.map((scene) => ({
-                id: scene.id,
-                startSec: scene.startSec,
-                endSec: isEn && typeof scene.endSecEn === 'number' ? scene.endSecEn : scene.endSec,
-                label: isEn ? scene.phaseLabelEn || scene.phaseLabel : scene.phaseLabel,
-              }))}
+              scenes={pkg.scenes.map((scene, sceneIndex) => {
+                const previousScene = pkg.scenes[sceneIndex - 1];
+                return {
+                  id: scene.id,
+                  startSec: isEn
+                    ? sceneIndex === 0
+                      ? 0
+                      : typeof previousScene?.endSecEn === 'number'
+                        ? previousScene.endSecEn
+                        : previousScene?.endSec ?? 0
+                    : scene.startSec,
+                  endSec: isEn && typeof scene.endSecEn === 'number' ? scene.endSecEn : scene.endSec,
+                  label: isEn ? scene.phaseLabelEn || scene.phaseLabel : scene.phaseLabel,
+                };
+              })}
               isEn={isEn}
             />
           )}
