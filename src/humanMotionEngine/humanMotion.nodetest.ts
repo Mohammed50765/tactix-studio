@@ -739,7 +739,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
             })
             .join(';');
           timelineTrace.push(
-            `t=${((step + 1) / 60).toFixed(0)} ball=${ball.ownerActorId ?? 'free'}@${ball.x.toFixed(1)},${ball.z.toFixed(1)} ${ball.lastEventLabel}; home=[${homeState}]`
+            `t=${((step + 1) / 60).toFixed(0)} ball=${ball.ownerActorId ?? 'free'}@${ball.x.toFixed(1)},y${ball.y.toFixed(1)},${ball.z.toFixed(1)} v=${ball.vy.toFixed(1)} ${ball.lastEventLabel}; home=[${homeState}]`
           );
         }
         const ballStepM = Math.hypot(ball.x - previousBall.x, ball.z - previousBall.z);
