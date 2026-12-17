@@ -630,22 +630,42 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             <span className="text-[10px] font-black text-[#F5C518]">
               {isEn ? 'Edit Timeline Beats & Cameras' : 'تحرير المقاطع والكاميرات'}
             </span>
-            <div className="flex gap-1">
-              {activeGraph.beats.map((b, idx) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  data-testid={`director-beat-tab-${idx}`}
-                  onClick={() => setSelectedBeatIdx(idx)}
-                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
-                    selectedBeatIdx === idx
-                      ? 'bg-[#F5C518] text-[#090B0E]'
-                      : 'bg-[#191F29] text-[#CBD5E1]'
-                  }`}
-                >
-                  #{b.order}
-                </button>
-              ))}
+            <div
+              data-testid="director-beat-timeline"
+              aria-label={isEn ? 'Scene beat timeline' : 'الخط الزمني للمقاطع'}
+              className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto pb-1"
+            >
+              {activeGraph.beats.map((b, idx) => {
+                const beatDuration = Math.max(0.25, b.endSec - b.startSec);
+                const beatCaption =
+                  activeGraph.language === 'ar' ? b.captionAr : b.captionEn;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    data-testid={`director-beat-tab-${idx}`}
+                    aria-pressed={selectedBeatIdx === idx}
+                    aria-label={
+                      isEn
+                        ? `Beat ${b.order}, ${b.startSec.toFixed(1)} to ${b.endSec.toFixed(1)} seconds`
+                        : `المقطع ${b.order}، من ${b.startSec.toFixed(1)} إلى ${b.endSec.toFixed(1)} ثانية`
+                    }
+                    title={beatCaption}
+                    onClick={() => setSelectedBeatIdx(idx)}
+                    style={{ flex: `${beatDuration} 0 58px` }}
+                    className={`flex min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-md border px-1.5 py-1 text-center transition-colors ${
+                      selectedBeatIdx === idx
+                        ? 'border-[#F5C518] bg-[#F5C518] text-[#090B0E]'
+                        : 'border-white/[0.08] bg-[#191F29] text-[#CBD5E1] hover:border-[#F5C518]/45'
+                    }`}
+                  >
+                    <span className="text-[9px] font-black">#{b.order}</span>
+                    <span className="whitespace-nowrap font-mono text-[8px] opacity-75">
+                      {b.startSec.toFixed(1)}–{b.endSec.toFixed(1)}s
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
