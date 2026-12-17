@@ -339,7 +339,7 @@ export function buildCustomMatchFormatScenario(params: {
         actorId: carrier.id,
         type: 'move',
         // The first passer must not drift into the diagonal switch lane.
-        targetX: (pivot.startX < 0 ? -1 : 1) * bounds.halfWidthM * 0.72,
+        targetX: Math.sign(wide.startX || 1) * bounds.halfWidthM * 0.72,
         targetZ: pivotCarry.z - 3.0,
         pace: 'sprint',
         facingDeg: pivot.startX < 0 ? -90 : 90,
