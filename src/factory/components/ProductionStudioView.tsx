@@ -32,7 +32,6 @@ import {
 import { BilingualToggle } from './BilingualToggle';
 import {
   CAMERA_FRAMING_PRESETS,
-  DEFAULT_CAMERA_ZOOM,
   getCameraFramingPresetId,
   normalizeSceneCameraPitch,
   normalizeSceneCameraRoll,
@@ -822,14 +821,14 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           {isEn ? 'Cinematic framing controls' : 'التحكم السينمائي بالكادر'}
                         </div>
                         <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
-                          {normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom).toFixed(2)}x
                         </span>
                       </div>
 
                       <div className="flex flex-wrap gap-2">
                         {CAMERA_FRAMING_PRESETS.map((preset) => {
                           const selectedPreset =
-                            getCameraFramingPresetId(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM) === preset.id;
+                            getCameraFramingPresetId(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom) === preset.id;
                           return (
                             <button
                               key={preset.id}
@@ -866,7 +865,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           min={0.84}
                           max={1.2}
                           step={0.02}
-                          value={normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM)}
+                          value={normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom)}
                           onChange={(e) =>
                             handleUpdateScene(idx, {
                               cameraZoom: normalizeSceneCameraZoom(Number(e.target.value)),
@@ -875,7 +874,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                           className="min-w-[130px] flex-1 accent-[#D4AF37]"
                         />
                         <output htmlFor={`scene-camera-zoom-${scene.id}`} className="font-mono-tabular text-xs font-bold text-[#D4AF37]">
-                          {normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom).toFixed(2)}x
                         </output>
                       </div>
 
