@@ -77,7 +77,6 @@ import {
 } from '../types';
 import {
   CAMERA_FRAMING_PRESETS,
-  DEFAULT_CAMERA_ZOOM,
   getCameraFramingPresetId,
   getSceneCameraDefaults,
   normalizeSceneCameraPitch,
@@ -1766,7 +1765,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#F4F5F7]">إخراج الكاميرا السينمائي</span>
                     <span className="font-mono-tabular text-[10px] text-[#F5C518]">
-                      {normalizeSceneCameraZoom(activeScene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                      {normalizeSceneCameraZoom(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom).toFixed(2)}x
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1774,7 +1773,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       <button
                         key={preset.id}
                         type="button"
-                        aria-pressed={getCameraFramingPresetId(activeScene.cameraZoom ?? DEFAULT_CAMERA_ZOOM) === preset.id}
+                        aria-pressed={getCameraFramingPresetId(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom) === preset.id}
                         onClick={() =>
                           handleUpdateActiveScene({
                             cameraZoom: preset.zoom,
@@ -1785,7 +1784,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                           })
                         }
                         className={`rounded-md border px-2.5 py-1.5 text-[10px] font-bold ${
-                          getCameraFramingPresetId(activeScene.cameraZoom ?? DEFAULT_CAMERA_ZOOM) === preset.id
+                          getCameraFramingPresetId(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom) === preset.id
                             ? 'border-[#F5C518] bg-[#F5C518]/15 text-[#F5C518]'
                             : 'border-white/10 bg-[#12161D] text-[#94A3B8] hover:border-[#F5C518]/50'
                         }`}
@@ -1801,12 +1800,12 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       min={0.84}
                       max={1.20}
                       step={0.02}
-                      value={normalizeSceneCameraZoom(activeScene.cameraZoom ?? DEFAULT_CAMERA_ZOOM)}
+                      value={normalizeSceneCameraZoom(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom)}
                       onChange={(e) => handleUpdateActiveScene({ cameraZoom: normalizeSceneCameraZoom(Number(e.target.value)) })}
                       className="min-w-0 flex-1 accent-[#F5C518]"
                     />
                     <span className="w-10 text-right font-mono-tabular text-[#F5C518]">
-                      {normalizeSceneCameraZoom(activeScene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                      {normalizeSceneCameraZoom(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom).toFixed(2)}x
                     </span>
                   </label>
 
