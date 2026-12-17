@@ -98,8 +98,8 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
     }
   };
 
-  const downloadKit = (): void => {
-    if (!selectedIdea || !kit) return;
+  const getExportMarkdown = (): string | null => {
+    if (!selectedIdea || !kit) return null;
     const exportKit = {
       ...kit,
       voiceoverScript: normalizeEscapedLineBreaks(kit.voiceoverScript),
@@ -107,7 +107,18 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
       pinnedComment: normalizeEscapedLineBreaks(kit.pinnedComment),
       finalRule: normalizeEscapedLineBreaks(kit.finalRule),
     };
-    const blob = new Blob([formatPublishingKitMarkdown(exportKit)], { type: 'text/markdown;charset=utf-8' });
+    return formatPublishingKitMarkdown(exportKit);
+  };
+
+  const copyCompleteKit = async (): Promise<void> => {
+    const markdown = getExportMarkdown();
+    if (markdown) await copy(isEn ? 'complete publishing kit' : 'ملف النشر الكامل', markdown);
+  };
+
+  const downloadKit = (): void => {
+    const markdown = getExportMarkdown();
+    if (!selectedIdea || !kit || !markdown) return;
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -174,6 +185,9 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
             </select>
             <button type="button" onClick={downloadKit} className="inline-flex items-center gap-2 rounded-lg bg-[#F5C518] px-3 py-2 text-xs font-black text-[#090B0E] hover:bg-[#E9B90D]">
               <Download className="h-4 w-4" />{isEn ? 'Download kit' : 'تنزيل ملف النشر'}
+            </button>
+            <button type="button" onClick={() => void copyCompleteKit()} className="inline-flex items-center gap-2 rounded-lg border border-[#F5C518]/35 px-3 py-2 text-xs font-bold text-[#F5C518] hover:bg-[#F5C518]/10">
+              <Clipboard className="h-4 w-4" />{isEn ? 'Copy full kit' : 'نسخ ملف النشر كاملاً'}
             </button>
           </div>
         </div>
