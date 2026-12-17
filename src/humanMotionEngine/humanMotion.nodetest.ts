@@ -722,6 +722,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       const realPassContacts = new Set<string>();
       const realShotContacts = new Set<string>();
       const timelineTrace: string[] = [];
+      const cutbackFlightTrace: string[] = [];
       const steps = Math.ceil(scenario.durationSec * 60);
 
       for (let step = 0; step < steps; step++) {
@@ -740,6 +741,11 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
             .join(';');
           timelineTrace.push(
             `t=${((step + 1) / 60).toFixed(0)} ball=${ball.ownerActorId ?? 'free'}@${ball.x.toFixed(1)},y${ball.y.toFixed(1)},${ball.z.toFixed(1)} v=${ball.vy.toFixed(1)} ${ball.lastEventLabel}; home=[${homeState}]`
+          );
+        }
+        if (scenario.matchFormat === '6v6' && step >= 700 && step <= 840 && step % 6 === 0) {
+          cutbackFlightTrace.push(
+            `t=${((step + 1) / 60).toFixed(2)} ball=${ball.ownerActorId ?? 'free'}@(${ball.x.toFixed(2)},${ball.y.toFixed(2)},${ball.z.toFixed(2)}) v=(${ball.vx.toFixed(2)},${ball.vy.toFixed(2)},${ball.vz.toFixed(2)}) ${ball.lastEventLabel}`
           );
         }
         const ballStepM = Math.hypot(ball.x - previousBall.x, ball.z - previousBall.z);
@@ -779,7 +785,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       );
       assert.ok(
         realShotContacts.size >= 1,
-        `${scenario.id}: striker should make at least one real shot contact; passes=${[...realPassContacts].join(' | ')}; shots=${[...realShotContacts].join(' | ')}; trace=${timelineTrace.join(' || ')}`
+        `${scenario.id}: striker should make at least one real shot contact; passes=${[...realPassContacts].join(' | ')}; shots=${[...realShotContacts].join(' | ')}; trace=${timelineTrace.join(' || ')}; cutbackFlight=${cutbackFlightTrace.join(' || ')}`
       );
       assert.ok(
         minActorSeparationM >= 0.78,
