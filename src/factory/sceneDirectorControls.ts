@@ -67,6 +67,8 @@ export interface SceneCameraDefaults {
   pitchDeg: number;
   yawDeg: number;
   rollDeg: number;
+  focusX: number;
+  focusY: number;
 }
 
 /** Mirrors the broadcast camera defaults used by evaluateFactoryReelFrame. */
@@ -85,6 +87,8 @@ export function getSceneCameraDefaults(
     pitchDeg: safeIndex === 0 ? 54 : safeIndex === 1 ? 61 : safeIndex === 2 ? 52 : isLast ? 62 : 55,
     yawDeg: safeIndex === 0 ? -2.2 : safeIndex === 1 ? 0.5 : safeIndex === 2 ? 4.2 : isLast ? 0 : -2.6,
     rollDeg: safeIndex === 0 ? -1.1 : safeIndex === 1 ? 0 : safeIndex === 2 ? 2.1 : isLast ? 0 : -1.2,
+    focusX: 0.5,
+    focusY: isPenult && !hasStarSpec ? 0.58 : 0.52,
   };
 }
 
@@ -104,4 +108,11 @@ export function normalizeSceneCameraYaw(value: number): number {
 
 export function normalizeSceneCameraRoll(value: number): number {
   return clampAndRound(value, CAMERA_ROLL_MIN, CAMERA_ROLL_MAX, 1, 0);
+}
+
+export const CAMERA_FOCUS_MIN = 0.24;
+export const CAMERA_FOCUS_MAX = 0.76;
+
+export function normalizeSceneCameraFocus(value: number): number {
+  return clampAndRound(value, CAMERA_FOCUS_MIN, CAMERA_FOCUS_MAX, 2, 0.5);
 }
