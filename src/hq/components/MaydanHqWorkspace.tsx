@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   Brain,
+  FolderOpen,
   ClipboardCheck,
   Crown,
   Users,
@@ -32,6 +33,7 @@ import { CeoApprovalDesk } from './CeoApprovalDesk';
 import { CompanyMemoryView } from './CompanyMemoryView';
 import { GrowthBrainView } from './GrowthBrainView';
 import { LiveStudioFloor } from './LiveStudioFloor';
+import { CanonicalProjectsView } from './CanonicalProjectsView';
 
 interface MaydanHqWorkspaceProps {
   initialLanguage?: HqLanguage;
@@ -381,6 +383,12 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
       badge: pendingCount,
     },
     {
+      id: 'projects',
+      labelAr: 'مشاريع MAYDAN الموحدة',
+      labelEn: 'Unified Projects',
+      icon: <FolderOpen className="w-4 h-4" />,
+    },
+    {
       id: 'growth',
       labelAr: 'دماغ النمو والإحصاءات',
       labelEn: 'Growth Brain',
@@ -490,7 +498,7 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
         {/* 4 Tablet-First Sub-Tabs */}
         <nav
           aria-label={lang === 'en' ? 'MAYDAN HQ Sections' : 'أقسام مقر الشركة'}
-          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
+          className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5"
         >
           {subTabs.map((tab) => {
             const active = subTab === tab.id;
@@ -560,6 +568,8 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
             onUpdateProject={handleUpdateProject}
             isProcessingOrder={isProcessingOrder}
           />
+        ) : subTab === 'projects' ? (
+          <CanonicalProjectsView lang={lang} />
         ) : subTab === 'growth' ? (
           <GrowthBrainView
             lang={lang}

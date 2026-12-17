@@ -1,6 +1,6 @@
 export type HqLanguage = 'ar' | 'en';
 
-export type HqSubTab = 'floor' | 'desk' | 'growth' | 'memory';
+export type HqSubTab = 'floor' | 'desk' | 'projects' | 'growth' | 'memory';
 
 export type AgentId =
   | 'tariq'
