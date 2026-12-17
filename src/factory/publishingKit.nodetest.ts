@@ -110,6 +110,38 @@ test('idea without a production package still produces a safe draft kit', () => 
   assert.ok(kit.caption.includes('أي قرار كنت ستختار؟'));
 });
 
+test('English draft without an English production pack does not leak Arabic captions or hashtags', () => {
+  const idea = createIdea(false);
+  idea.en = {
+    title: 'The Third-Man Run',
+    hookPreview: 'Watch the third man.',
+    problemSummary: 'The player watches only the ball.',
+    tacticalSolution: 'Scan and move behind the defender.',
+  } as IdeaRecord['en'];
+
+  const kit = buildPublishingKit(idea, 'en', brand);
+
+  assert.equal(kit.title, 'The Third-Man Run');
+  assert.equal(kit.voiceoverScript, [
+    'Watch the third man.',
+    'The player watches only the ball.',
+    'Scan and move behind the defender.',
+  ].join(String.fromCharCode(10)));
+  assert.ok(kit.caption.includes('The player watches only the ball.'));
+  assert.ok(!kit.caption.includes('اللاعب'));
+  assert.ok(kit.hashtags.every((tag) => /^[#a-zA-Z0-9_]+$/.test(tag)));
+});
+
+test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
+  const kit = buildPublishingKit(createIdea(false), 'ar', brand);
+
+  assert.equal(kit.voiceoverScript, [
+    'راقب اللاعب الثالث.',
+    'اللاعب يراقب الكرة فقط.',
+    'امسح الملعب وتحرك خلف كتف المدافع.',
+  ].join(String.fromCharCode(10)));
+});
+
 test('Markdown download contains the publishing copy and a manual pre-publish checklist', () => {
   const markdown = formatPublishingKitMarkdown(buildPublishingKit(createIdea(), 'ar', brand));
 
