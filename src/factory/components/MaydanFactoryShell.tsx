@@ -308,12 +308,9 @@ export const MaydanFactoryShell: React.FC = () => {
   useEffect(() => {
     if (isHydrating || ideas.length === 0 || factoryMigrationStartedRef.current) return;
     factoryMigrationStartedRef.current = true;
-    let cancelled = false;
-
     void (async () => {
       let failedCount = 0;
       for (const idea of ideas) {
-        if (cancelled) return;
         try {
           const canonical = createMaydanProjectFromFactoryIdea(idea, { language: reelLanguage });
           await getMaydanProjectRepository().save(canonical);
@@ -321,7 +318,7 @@ export const MaydanFactoryShell: React.FC = () => {
           failedCount += 1;
         }
       }
-      if (!cancelled && failedCount > 0) {
+      if (failedCount > 0) {
         showToast(
           reelLanguage === 'en'
             ? `Unified registry migration skipped ${failedCount} Factory item(s); the original library is unchanged.`
@@ -329,10 +326,6 @@ export const MaydanFactoryShell: React.FC = () => {
         );
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
   }, [isHydrating, ideas, reelLanguage, showToast]);
 
 
