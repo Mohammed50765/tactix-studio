@@ -167,7 +167,8 @@ export const MaydanFactoryShell: React.FC = () => {
   );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [keysVersion, setKeysVersion] = useState(0);
-  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);\n  const [pendingCanonicalSceneGraph, setPendingCanonicalSceneGraph] = useState<TacticalSceneGraph | null>(null);
+  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
+  const [pendingCanonicalSceneGraph, setPendingCanonicalSceneGraph] = useState<TacticalSceneGraph | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1045,7 +1046,9 @@ export const MaydanFactoryShell: React.FC = () => {
             >
               <LazyHumanMotionWorkspace
                 initialLang={reelLanguage === 'en' ? 'en' : 'ar'}
-                onOpenTacticalDiscStudio={() => setActiveTab('classic')}\n                initialSceneGraph={pendingCanonicalSceneGraph}\n                onInitialSceneGraphLoaded={handleInitialCanonicalSceneLoaded}
+                onOpenTacticalDiscStudio={() => setActiveTab('classic')}
+                initialSceneGraph={pendingCanonicalSceneGraph}
+                onInitialSceneGraphLoaded={handleInitialCanonicalSceneLoaded}
               />
             </Suspense>
           </div>

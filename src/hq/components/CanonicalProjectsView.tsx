@@ -7,6 +7,7 @@ import type { HqLanguage } from '../types';
 
 interface CanonicalProjectsViewProps {
   lang: HqLanguage;
+  onOpenIn3D: (project: MaydanProject) => void;
 }
 
 const STATUS_LABELS: Record<MaydanProject['status'], { ar: string; en: string }> = {
@@ -32,7 +33,9 @@ export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ la
   const isArabic = lang === 'ar';
   const [projects, setProjects] = useState<MaydanProject[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);\n  const [openError, setOpenError] = useState<string | null>(null);\n  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);

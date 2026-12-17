@@ -117,6 +117,8 @@ async function fetchDirectorBeatNarrations(
 export interface HumanMotionWorkspaceProps {
   initialLang?: 'ar' | 'en';
   onOpenTacticalDiscStudio?: () => void;
+  initialSceneGraph?: TacticalSceneGraph | null;
+  onInitialSceneGraphLoaded?: () => void;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; labelAr: string; labelEn: string }> = [
@@ -136,6 +138,8 @@ const SLOW_MO_SPEEDS = [0.25, 0.5, 1.0, 1.5] as const;
 export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   initialLang = 'ar',
   onOpenTacticalDiscStudio,
+  initialSceneGraph,
+  onInitialSceneGraphLoaded,
 }) => {
   const isEn = initialLang === 'en';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
