@@ -235,7 +235,34 @@ export function executeScenarioCommandOnActors(
         );
         if (namedReceiver) {
           const pst = namedReceiver.getAgentState();
-          receiverProxy = { x: pst.x, z: pst.z, vx: pst.vx, vz: pst.vz };
+          const receiveX = cmd.targetX ?? pst.x;
+          const receiveZ = cmd.targetZ ?? pst.z;
+          const receiveDistance = Math.hypot(receiveX - pst.x, receiveZ - pst.z);
+          const receivePace = receiveDistance > 3.5 ? 'sprint' : 'jog';
+          const faceBallDeg = (Math.atan2(st.x - receiveX, st.z - receiveZ) * 180) / Math.PI;
+
+          // A named pass is also an off-ball movement instruction. Do not let the
+          // support AI pull the receiver away from the actual reception corridor.
+          namedReceiver.setMoveCommand({
+            targetX: receiveX,
+            targetZ: receiveZ,
+            pace: receivePace,
+            facingOverrideDeg: faceBallDeg,
+            isShielding: false,
+            isIntercepting: false,
+            dribbleStyle: null,
+          });
+          const approachLockSec = estimateScriptedMovementLockSec(receivePace, receiveDistance);
+          if (coopState) {
+            const previousLock = coopState.commandLockUntilByActor.get(namedReceiver.id) ?? -1;
+            coopState.commandLockUntilByActor.set(
+              namedReceiver.id,
+              Math.max(previousLock, simTimeSec + approachLockSec)
+            );
+          }
+          // The scripted target point is already the pass lead. Avoid adding current
+          // velocity a second time, which can send the ball beyond a receiver who is braking.
+          receiverProxy = { x: receiveX, z: receiveZ, vx: 0, vz: 0 };
         }
       } else if (cmd.targetX !== undefined && cmd.targetZ !== undefined) {
         let bestDist = 4.2;
@@ -281,7 +308,7 @@ export function executeScenarioCommandOnActors(
           const previousLock = coopState.commandLockUntilByActor.get(cmd.targetActorId) ?? -1;
           coopState.commandLockUntilByActor.set(
             cmd.targetActorId,
-            Math.max(previousLock, simTimeSec + sol.flightDurationSec + 0.55)
+            Math.max(previousLock, simTimeSec + sol.flightDurationSec + 0.65)
           );
         }
       }
