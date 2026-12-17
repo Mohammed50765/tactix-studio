@@ -119,7 +119,7 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
     onNotify(isEn ? 'Publishing kit downloaded.' : 'تم تنزيل ملف تجهيز النشر.');
   };
 
-  const card = (title: string, value: string, label: string, icon: React.ReactNode, dir: 'rtl' | 'ltr' = isEn ? 'ltr' : 'rtl') => {
+  const card = (title: string, value: string, label: string, icon: React.ReactNode = null, dir: 'rtl' | 'ltr' = isEn ? 'ltr' : 'rtl') => {
     const normalizedValue = normalizeEscapedLineBreaks(value);
     return (
       <section className="min-w-0 rounded-xl border border-white/[0.08] bg-[#12161D] p-4 space-y-3">
