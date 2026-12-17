@@ -114,7 +114,7 @@ function buildChoreographyForConcept(
         ],
         actions: [
           { id: 'ov_rw_cut', normTime: 0.04, beatIdx: 0, actorId: 'home_rw', type: 'dribble', targetX: 5.0, targetZ: 4.6, pace: 'jog', dribbleStyle: 'body-feint' },
-          { id: 'ov_lb_draw', normTime: 0.07, beatIdx: 0, actorId: 'away_lb', type: 'move', targetX: 6.2, targetZ: 6.2, pace: 'jockey', facingDeg: 170 },
+          { id: 'ov_lb_draw', normTime: 0.07, beatIdx: 0, actorId: 'away_lb', type: 'move', targetX: 3.6, targetZ: 8.0, pace: 'jockey', facingDeg: 170 },
           { id: 'ov_rb_sprint', normTime: 0.14, beatIdx: 0, actorId: 'home_rb', type: 'move', targetX: 11.4, targetZ: 12.4, pace: 'sprint' },
           { id: 'ov_pass_rb', normTime: 0.34, beatIdx: 1, actorId: 'home_rw', type: 'pass', targetX: 11.3, targetZ: 12.3, targetActorId: 'home_rb', powerMps: 14.2, loftMps: 0.2 },
           { id: 'ov_st_box', normTime: 0.38, beatIdx: 1, actorId: 'home_st', type: 'move', targetX: 1.8, targetZ: 15.2, pace: 'sprint' },
