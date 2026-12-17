@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -29,6 +30,12 @@ import {
   TacticalMoveId,
 } from '../types';
 import { BilingualToggle } from './BilingualToggle';
+import {
+  CAMERA_FRAMING_PRESETS,
+  DEFAULT_CAMERA_ZOOM,
+  getCameraFramingPresetId,
+  normalizeSceneCameraZoom,
+} from '../sceneDirectorControls';
 
 interface ProductionStudioViewProps {
   selectedIdea: IdeaRecord | null;
@@ -638,7 +645,8 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                 {pkg.scenes.map((scene, idx) => (
                   <div
                     key={scene.id}
-                    className="p-4 rounded-lg bg-[#0D1015] border border-[#1E242E] space-y-3"
+                    id={`production-scene-${scene.id}`}
+                    className="scroll-mt-24 p-4 rounded-lg bg-[#0D1015] border border-[#1E242E] space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
@@ -714,19 +722,120 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             isEn ? 'text-left' : ''
                           }`}
                         />
-                        <p className="text-[11px] text-[#9CA3AF] pt-1">{scene.visualShiftTrigger}</p>
+                        <input
+                          type="text"
+                          dir={isEn ? 'ltr' : 'rtl'}
+                          aria-label={`سبب التغيير البصري للمشهد ${idx + 1}`}
+                          value={scene.visualShiftTrigger}
+                          onChange={(e) => handleUpdateScene(idx, { visualShiftTrigger: e.target.value })}
+                          placeholder="ما الذي يجب أن يتغير بصرياً في هذه اللحظة؟"
+                          className="w-full rounded-md border border-[#232934] bg-[#0B0D10] px-2.5 py-1.5 text-[11px] text-[#9CA3AF] focus:border-[#D4AF37] focus:outline-none"
+                        />
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px] text-[#9CA3AF] pt-2 border-t border-[#181D26]">
-                      <div>
-                        <strong className="text-[#D1D5DB]">الإخراج البصري:</strong> {scene.visualDirection}
+                    <div className="grid grid-cols-1 gap-3 pt-3 border-t border-[#181D26] sm:grid-cols-2">
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">الإخراج البصري للمشهد</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.visualDirection}
+                          onChange={(e) => handleUpdateScene(idx, { visualDirection: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">توجيه الكاميرا واللقطة</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.cameraNote}
+                          onChange={(e) => handleUpdateScene(idx, { cameraNote: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">الكرة والمساحات التكتيكية</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.ballAndSpaceNotes}
+                          onChange={(e) => handleUpdateScene(idx, { ballAndSpaceNotes: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">تعليمات الانتقال بين اللقطات</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.transitionNote}
+                          onChange={(e) => handleUpdateScene(idx, { transitionNote: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="rounded-lg border border-[#D4AF37]/20 bg-[#121720] p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#E5E7EB]">
+                          <Camera className="h-4 w-4 text-[#D4AF37]" />
+                          {isEn ? 'Cinematic framing controls' : 'التحكم السينمائي بالكادر'}
+                        </div>
+                        <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                        </span>
                       </div>
-                      <div>
-                        <strong className="text-[#D1D5DB]">الكرة والمساحات:</strong> {scene.ballAndSpaceNotes}
+
+                      <div className="flex flex-wrap gap-2">
+                        {CAMERA_FRAMING_PRESETS.map((preset) => {
+                          const selectedPreset =
+                            getCameraFramingPresetId(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM) === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              aria-pressed={selectedPreset}
+                              onClick={() =>
+                                handleUpdateScene(idx, {
+                                  cameraZoom: preset.zoom,
+                                  cameraNote: isEn ? preset.noteEn : preset.noteAr,
+                                })
+                              }
+                              className={`rounded-lg border px-3 py-2 text-[11px] font-bold transition-colors ${
+                                selectedPreset
+                                  ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F5D77A]'
+                                  : 'border-[#2A313D] bg-[#0B0D10] text-[#AEB7C4] hover:border-[#D4AF37]/60 hover:text-[#F3F3EE]'
+                              }`}
+                            >
+                              {isEn ? preset.labelEn : preset.labelAr}
+                            </button>
+                          );
+                        })}
                       </div>
-                      <div>
-                        <strong className="text-[#D1D5DB]">الكاميرا والانتقال:</strong> {scene.cameraNote}
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label htmlFor={`scene-camera-zoom-${scene.id}`} className="text-[11px] font-semibold text-[#AEB7C4]">
+                          {isEn ? 'Camera zoom' : 'مستوى التقريب'}
+                        </label>
+                        <input
+                          id={`scene-camera-zoom-${scene.id}`}
+                          type="range"
+                          min={0.84}
+                          max={1.2}
+                          step={0.02}
+                          value={normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM)}
+                          onChange={(e) =>
+                            handleUpdateScene(idx, {
+                              cameraZoom: normalizeSceneCameraZoom(Number(e.target.value)),
+                            })
+                          }
+                          className="min-w-[130px] flex-1 accent-[#D4AF37]"
+                        />
+                        <output htmlFor={`scene-camera-zoom-${scene.id}`} className="font-mono-tabular text-xs font-bold text-[#D4AF37]">
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? DEFAULT_CAMERA_ZOOM).toFixed(2)}x
+                        </output>
                       </div>
                     </div>
                   </div>
