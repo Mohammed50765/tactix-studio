@@ -54,6 +54,19 @@ export function getCueRatioFromPointer(
   return Math.min(0.95, Math.max(0, ratio));
 }
 
+export function getCueRatioFromKeyboard(
+  currentRatio: number,
+  key: 'ArrowLeft' | 'ArrowRight',
+  shiftKey = false
+): number {
+  const current = Number.isFinite(currentRatio)
+    ? Math.min(0.95, Math.max(0, currentRatio))
+    : 0;
+  const step = shiftKey ? 0.1 : 0.01;
+  const direction = key === 'ArrowLeft' ? 1 : -1;
+  return Math.min(0.95, Math.max(0, current + direction * step));
+}
+
 export const FALLBACK_WAVEFORM: readonly number[] = Object.freeze(
   Array.from({ length: 24 }, (_, index) => 0.12 + ((index * 7) % 5) * 0.04)
 );

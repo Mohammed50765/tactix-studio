@@ -4,6 +4,7 @@ import {
   FALLBACK_WAVEFORM,
   buildSceneTimeline,
   formatTimecode,
+  getCueRatioFromKeyboard,
   getCueRatioFromPointer,
 } from './timelineUtils';
 
@@ -53,6 +54,15 @@ test('getCueRatioFromPointer maps RTL edges and clamps the drag range', () => {
   assert.equal(getCueRatioFromPointer(50, 200, 100), 0.95);
   assert.equal(getCueRatioFromPointer(100, 200, 0), 0.95);
   assert.equal(getCueRatioFromPointer(Number.NaN, 200, 100), 0);
+});
+
+test('keyboard cue adjustments support RTL direction, coarse steps, and bounds', () => {
+  assert.equal(getCueRatioFromKeyboard(0.5, 'ArrowLeft'), 0.51);
+  assert.equal(getCueRatioFromKeyboard(0.5, 'ArrowRight'), 0.49);
+  assert.equal(getCueRatioFromKeyboard(0.5, 'ArrowLeft', true), 0.6);
+  assert.equal(getCueRatioFromKeyboard(0.95, 'ArrowLeft'), 0.95);
+  assert.equal(getCueRatioFromKeyboard(0, 'ArrowRight'), 0);
+  assert.equal(getCueRatioFromKeyboard(Number.NaN, 'ArrowLeft'), 0.01);
 });
 
 test('fallback waveform is immutable and contains 24 bounded peaks', () => {

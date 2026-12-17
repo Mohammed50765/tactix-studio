@@ -17,6 +17,7 @@ import {
   FALLBACK_WAVEFORM,
   buildSceneTimeline,
   formatTimecode,
+  getCueRatioFromKeyboard,
   getCueRatioFromPointer,
 } from './timelineUtils';
 
@@ -203,6 +204,7 @@ export const TimelineBar: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={tapSyncActive}
             onClick={() => {
               if (!tapSyncActive) {
                 tapBeatsRef.current = [];
@@ -272,6 +274,7 @@ export const TimelineBar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => jumpToScene(scene.id)}
+                aria-current={isSelected ? 'step' : undefined}
                 className="flex w-full items-center justify-between gap-1 text-right"
               >
                 <span className="truncate text-xs font-bold text-[#F4F7F5]">
@@ -307,8 +310,14 @@ export const TimelineBar: React.FC = () => {
                     key={ev.id}
                     type="button"
                     onPointerDown={(e) => handlePinPointerDown(e, scene.id, ev.id)}
-                    aria-label={`مؤشر ${ev.type}`}
-                    title={`${ev.type} (${Math.round(ev.startRatio * 100)}%) — اسحب لضبط التوقيت`}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                      event.preventDefault();
+                      moveCuePin(scene.id, ev.id, getCueRatioFromKeyboard(ev.startRatio, event.key, event.shiftKey));
+                    }}
+                    aria-label={`مؤشر ${ev.type}: ${Math.round(ev.startRatio * 100)}%؛ استخدم السهمين لضبط التوقيت`}
+                    aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
+                    title={`${ev.type} (${Math.round(ev.startRatio * 100)}%) — اسحب أو استخدم الأسهم لضبط التوقيت`}
                     className="absolute top-0.5 h-6 w-2 -translate-x-1/2 cursor-ew-resize touch-none rounded-sm bg-white hover:scale-125"
                     style={{ right: `${Math.round(ev.startRatio * 100)}%` }}
                   />
