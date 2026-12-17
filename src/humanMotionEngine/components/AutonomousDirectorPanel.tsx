@@ -644,14 +644,15 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           data-testid="director-editor-section"
           className="bg-[#090B0E] border border-white/[0.08] rounded-lg p-2.5 space-y-2"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black text-[#F5C518]">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <span className="shrink-0 text-[10px] font-black text-[#F5C518]">
               {isEn ? 'Edit Timeline Beats & Cameras' : 'تحرير المقاطع والكاميرات'}
             </span>
             <div
               data-testid="director-beat-timeline"
+              role="group"
               aria-label={isEn ? 'Scene beat timeline' : 'الخط الزمني للمقاطع'}
-              className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto pb-1"
+              className="flex w-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overscroll-x-contain pb-1 sm:w-auto"
             >
               {activeGraph.beats.map((b, idx) => {
                 const beatDuration = Math.max(0.25, b.endSec - b.startSec);
