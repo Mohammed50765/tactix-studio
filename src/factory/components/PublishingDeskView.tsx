@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Clipboard, Download, FileText, Film, MessageCircle, Send, Video } from 'lucide-react';
 import type { BrandPack, IdeaRecord, ReelLanguage } from '../types';
 import { buildPublishingKit, formatPublishingKitMarkdown } from '../publishingKit';
@@ -24,6 +24,25 @@ const CHECKLIST = [
   { id: 'post', ar: 'إضافة الوصف والوسوم والتعليق المثبّت', en: 'Add caption, hashtags, and pinned comment' },
 ] as const;
 
+function getChecklistStorageKey(ideaId: string | undefined): string | null {
+  return ideaId ? 'maydan_publishing_checklist_v1:' + ideaId : null;
+}
+
+function readStoredChecklist(storageKey: string | null): Record<string, boolean> {
+  if (!storageKey || typeof window === 'undefined') return {};
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}');
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+    const stored = raw as Record<string, unknown>;
+    return CHECKLIST.reduce<Record<string, boolean>>((result, item) => {
+      result[item.id] = stored[item.id] === true;
+      return result;
+    }, {});
+  } catch {
+    return {};
+  }
+}
+
 function safeFilename(value: string): string {
   const cleaned = value.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_').slice(0, 60);
   return cleaned || 'maydan_publishing_kit';
@@ -39,8 +58,26 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
   onOpenRenderer,
   onNotify,
 }) => {
-  const [checked, setChecked] = useState<Record<string, boolean>>({});
   const isEn = language === 'en';
+  const checklistKey = getChecklistStorageKey(selectedIdea?.id);
+  const [checklistState, setChecklistState] = useState(() => ({
+    key: checklistKey,
+    values: readStoredChecklist(checklistKey),
+  }));
+  const checked = checklistState.key === checklistKey ? checklistState.values : {};
+
+  useEffect(() => {
+    if (!checklistKey) return;
+    if (checklistState.key !== checklistKey) {
+      setChecklistState({ key: checklistKey, values: readStoredChecklist(checklistKey) });
+      return;
+    }
+    try {
+      window.localStorage.setItem(checklistKey, JSON.stringify(checklistState.values));
+    } catch {
+      // Keep the checklist usable when browser storage is disabled or full.
+    }
+  }, [checklistKey, checklistState]);
   const kit = useMemo(
     () => selectedIdea ? buildPublishingKit(selectedIdea, language, brandPack) : null,
     [selectedIdea, language, brandPack]
@@ -179,13 +216,26 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {CHECKLIST.map((item) => (
             <label key={item.id} className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/[0.06] bg-[#090B0E] p-3 text-xs text-[#CBD5E1]">
-              <input type="checkbox" checked={Boolean(checked[item.id])} onChange={() => setChecked((prev) => ({ ...prev, [item.id]: !prev[item.id] }))} className="mt-0.5 accent-[#F5C518]" />
+              <input
+                type="checkbox"
+                checked={Boolean(checked[item.id])}
+                onChange={() =>
+                  setChecklistState((prev) => ({
+                    key: checklistKey,
+                    values: {
+                      ...(prev.key === checklistKey ? prev.values : checked),
+                      [item.id]: !checked[item.id],
+                    },
+                  }))
+                }
+                className="mt-0.5 accent-[#F5C518]"
+              />
               <span className={checked[item.id] ? 'text-[#94A3B8] line-through' : ''}>{isEn ? item.en : item.ar}</span>
               {checked[item.id] && <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-emerald-400" />}
             </label>
           ))}
         </div>
-        <p className="text-[10px] text-[#64748B]">{isEn ? 'Checklist progress is temporary and resets when this view is reopened.' : 'حالة علامات الإنجاز مؤقتة وتُصفّر عند إعادة فتح هذه المساحة.'}</p>
+        <p className="text-[10px] text-[#64748B]">{isEn ? 'Checklist progress is saved locally for this idea in this browser.' : 'يُحفظ تقدم القائمة محلياً لهذه الفكرة في هذا المتصفح.'}</p>
       </section>
     </div>
   );
