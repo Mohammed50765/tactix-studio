@@ -160,6 +160,12 @@ export function createProceduralFootballerRig(
   matBoot.diffuseColor = Color3.FromHexString('#0F1218');
   matBoot.specularColor = new Color3(0.4, 0.35, 0.2);
 
+  // Subtle cool-toned vascular detail: visible only at close camera distances.
+  const matVein = new StandardMaterial('mat_maydan_vein_detail', scene);
+  matVein.diffuseColor = Color3.FromHexString('#76545D');
+  matVein.specularColor = new Color3(0.08, 0.07, 0.08);
+  matVein.alpha = 0.62;
+
   const meshes: AbstractMesh[] = [];
   const registerMesh = (mesh: AbstractMesh, parent: TransformNode, mat: StandardMaterial) => {
     mesh.parent = parent;
@@ -214,13 +220,33 @@ export function createProceduralFootballerRig(
     sleeve.position.set(0, -0.09, 0);
     registerMesh(sleeve, upperNode, matJersey);
 
-    const upperSkin = MeshBuilder.CreateCylinder(`upper_arm_${side}`, { diameterTop: 0.088, diameterBottom: 0.078, height: 0.12, tessellation: 10 }, scene);
+    const upperSkin = MeshBuilder.CreateCylinder(`upper_arm_${side}`, { diameterTop: 0.088, diameterBottom: 0.078, height: 0.12, tessellation: 14 }, scene);
     upperSkin.position.set(0, -0.22, 0);
     registerMesh(upperSkin, upperNode, matSkin);
 
-    const foreSkin = MeshBuilder.CreateCylinder(`forearm_${side}`, { diameterTop: 0.076, diameterBottom: 0.062, height: 0.23, tessellation: 10 }, scene);
+    // Athletic biceps/brachialis volume, kept proportional to a lean footballer.
+    const biceps = MeshBuilder.CreateSphere(`biceps_volume_${side}`, { diameterX: 0.105, diameterY: 0.205, diameterZ: 0.105, segments: 16 }, scene);
+    biceps.position.set(0, -0.235, 0.006);
+    registerMesh(biceps, upperNode, matSkin);
+
+    const foreSkin = MeshBuilder.CreateCylinder(`forearm_${side}`, { diameterTop: 0.076, diameterBottom: 0.062, height: 0.23, tessellation: 14 }, scene);
     foreSkin.position.set(0, -0.11, 0);
     registerMesh(foreSkin, foreNode, matSkin);
+
+    const forearmMuscle = MeshBuilder.CreateSphere(`forearm_muscle_${side}`, { diameterX: 0.086, diameterY: 0.255, diameterZ: 0.09, segments: 16 }, scene);
+    forearmMuscle.position.set(0, -0.115, 0.004);
+    registerMesh(forearmMuscle, foreNode, matSkin);
+
+    // Fine branching raised veins on the visible forearm surface; intentionally understated.
+    const veinPaths = [
+      [new Vector3(-0.012, -0.025, 0.043), new Vector3(-0.006, -0.075, 0.045), new Vector3(0.008, -0.13, 0.042), new Vector3(0.014, -0.18, 0.035)],
+      [new Vector3(-0.006, -0.075, 0.045), new Vector3(-0.022, -0.105, 0.039), new Vector3(-0.027, -0.145, 0.032)],
+      [new Vector3(0.008, -0.13, 0.042), new Vector3(0.024, -0.155, 0.035), new Vector3(0.026, -0.19, 0.028)],
+    ];
+    veinPaths.forEach((path, index) => {
+      const vein = MeshBuilder.CreateTube(`forearm_vein_${side}_${index}`, { path, radius: 0.0026, tessellation: 6, cap: MeshBuilder.CAP_ALL }, scene);
+      registerMesh(vein, foreNode, matVein);
+    });
 
     const hand = MeshBuilder.CreateBox(`hand_${side}`, { width: 0.055, height: 0.09, depth: 0.07 }, scene);
     hand.position.set(0, -0.25, 0.01);
@@ -235,9 +261,13 @@ export function createProceduralFootballerRig(
     shortLeg.position.set(0, -0.12, 0);
     registerMesh(shortLeg, thighNode, matShorts);
 
-    const thighSkin = MeshBuilder.CreateCylinder(`thigh_skin_${side}`, { diameterTop: 0.12, diameterBottom: 0.105, height: 0.2, tessellation: 12 }, scene);
+    const thighSkin = MeshBuilder.CreateCylinder(`thigh_skin_${side}`, { diameterTop: 0.12, diameterBottom: 0.105, height: 0.2, tessellation: 16 }, scene);
     thighSkin.position.set(0, -0.32, 0);
     registerMesh(thighSkin, thighNode, matSkin);
+
+    const quadricepsVolume = MeshBuilder.CreateSphere(`quadriceps_volume_${side}`, { diameterX: 0.155, diameterY: 0.285, diameterZ: 0.145, segments: 16 }, scene);
+    quadricepsVolume.position.set(0, -0.305, 0.003);
+    registerMesh(quadricepsVolume, thighNode, matSkin);
 
     const sockTop = MeshBuilder.CreateCylinder(`sock_top_${side}`, { diameterTop: 0.108, diameterBottom: 0.104, height: 0.06, tessellation: 12 }, scene);
     sockTop.position.set(0, -0.05, 0);
@@ -246,6 +276,10 @@ export function createProceduralFootballerRig(
     const sockShaft = MeshBuilder.CreateCylinder(`sock_shaft_${side}`, { diameterTop: 0.104, diameterBottom: 0.08, height: 0.34, tessellation: 12 }, scene);
     sockShaft.position.set(0, -0.24, 0);
     registerMesh(sockShaft, shinNode, matShorts);
+
+    const calfVolume = MeshBuilder.CreateSphere(`calf_volume_${side}`, { diameterX: 0.118, diameterY: 0.25, diameterZ: 0.125, segments: 16 }, scene);
+    calfVolume.position.set(0, -0.235, 0.012);
+    registerMesh(calfVolume, shinNode, matSkin);
 
     const bootBody = MeshBuilder.CreateBox(`boot_body_${side}`, { width: 0.095, height: 0.075, depth: 0.24 }, scene);
     bootBody.position.set(0, -0.025, 0.055);
@@ -602,7 +636,7 @@ export function createProceduralFootballerRig(
     ag.stop();
   }
 
-  const materials = [matJersey, matGoldTrim, matShorts, matSkin, matHair, matBoot];
+  const materials = [matJersey, matGoldTrim, matShorts, matSkin, matHair, matBoot, matVein];
 
   const metadata: CharacterAssetMetadata = {
     id: 'builtin_maydan_footballer',
@@ -617,7 +651,7 @@ export function createProceduralFootballerRig(
     animationClipNames: animationGroups.map((g) => g.name),
     characterHeightM: 1.8,
     loadedAt: Date.now(),
-    warnings: ['Fallback procedural mannequin: 28 rigid primitive meshes (unskinned).'],
+    warnings: ['Fallback procedural athlete: articulated unskinned rig with added proportional muscle volumes and subtle forearm vascular detailing.'],
     skinning: {
       isSkinned: false,
       skinnedMeshCount: 0,
