@@ -1378,6 +1378,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
               </div>
             </section>
           </div>
+          </div>
         </>
       )}
     </div>
