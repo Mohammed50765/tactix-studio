@@ -328,7 +328,8 @@ export function buildCustomMatchFormatScenario(params: {
     // Preserve the touchline lane and accelerate beyond the pressing midfielder
     // before delivering the cross; cutting centrally here would pass into the marker.
     const wideCarry = point(
-      wide.startX * 0.65,
+      // Keep the winger outside the defensive midfielder's challenge radius until delivery.
+      wide.startX * 0.88,
       wideReceive.z + bounds.halfLengthM * 0.22
     );
     events.push(
