@@ -88,3 +88,42 @@ test('empty projects fail with an actionable message instead of creating a fabri
     /no usable tactical brief/i
   );
 });
+
+
+test('moderate or uncertain tactical interpretation stays in review even when the 3D geometry passes QC', () => {
+  const generic = createProject({
+    title: 'General attacking movement',
+    description: 'Show footballers attacking quickly without a named tactical pattern.',
+    tacticalBrief: {
+      sourceText: 'Show footballers attacking quickly without a named pattern or formation.',
+      objective: 'Demonstrate an attacking sequence.',
+      context: 'content',
+      constraints: [],
+    },
+  });
+  const result = compileMaydanProjectForHumanMotion(generic);
+
+  assert.equal(result.report.passed, true);
+  assert.equal(result.project.status, 'review');
+  assert.equal(result.project.qualityReport?.passed, false);
+  assert.ok(result.project.qualityReport?.issues.some((issue) => issue.category === 'tactical-completeness'));
+  assert.ok(result.project.tacticalPlan?.uncertainties.length);
+});
+
+test('unsupported mocap requests are explicitly held for review instead of labeled ready to export', () => {
+  const unsupported = createProject({
+    title: 'Press and sliding tackle',
+    description: 'قطع التمريرة مع تدخل زاحف ثم ارتداد هجومي.',
+    tacticalBrief: {
+      sourceText: 'نضغط عالياً لقطع التمريرة ثم تدخل زاحف لاستعادة الكرة والارتداد الهجومي.',
+      objective: 'شرح الضغط وقطع التمريرة.',
+      context: 'content',
+      constraints: [],
+    },
+  });
+  const result = compileMaydanProjectForHumanMotion(unsupported);
+
+  assert.equal(result.project.status, 'review');
+  assert.equal(result.project.qualityReport?.passed, false);
+  assert.ok(result.project.tacticalPlan?.unsupportedActions.some((item) => item.includes('تدخل زاحف')));
+});

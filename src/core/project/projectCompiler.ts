@@ -83,13 +83,33 @@ export function compileMaydanProjectForHumanMotion(
     },
   ].slice(-500);
 
-  const qualityIssues = qc.report.remainingIssues.map((issue) => ({
+  const technicalIssues = qc.report.remainingIssues.map((issue) => ({
     id: issue.id,
     severity: issue.severity,
     category: issue.category,
     message: issue.message,
     repairable: issue.repairable,
   }));
+  const tacticalReviewReasons = plan
+    ? [
+        ...(plan.interpretationConfidence !== 'high'
+          ? ['Tactical interpretation is not high-confidence; a human review is required before export.']
+          : []),
+        ...plan.uncertainties,
+        ...plan.unsupportedRequests,
+      ]
+    : project.tacticalPlan?.confidence === 'unresolved'
+      ? ['The saved scene has no resolved tactical interpretation; review the original source before export.']
+      : [];
+  const tacticalIssues = tacticalReviewReasons.slice(0, 100).map((message, index) => ({
+    id: `compiler_tactical_review_${index + 1}`,
+    severity: 'warning' as const,
+    category: 'tactical-completeness',
+    message: message.slice(0, 1000),
+    repairable: false,
+  }));
+  const qualityIssues = [...technicalIssues, ...tacticalIssues].slice(0, 500);
+  const allGatesPassed = qc.report.passed && tacticalIssues.length === 0;
 
   const tacticalPlan = plan
     ? {
@@ -106,12 +126,12 @@ export function compileMaydanProjectForHumanMotion(
   const updatedProject = MaydanProjectSchema.parse({
     ...project,
     updatedAt: now,
-    status: qc.report.passed ? 'ready-to-export' : 'review',
+    status: allGatesPassed ? 'ready-to-export' : 'review',
     tacticalPlan,
     sceneGraph: qc.graph,
     qualityReport: {
       checkedAt: now,
-      passed: qc.report.passed,
+      passed: allGatesPassed,
       issues: qualityIssues,
     },
     exportSettings: {
