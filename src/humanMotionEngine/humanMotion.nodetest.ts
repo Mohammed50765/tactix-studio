@@ -720,6 +720,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       let minActorSeparationM = Number.POSITIVE_INFINITY;
       const realPassContacts = new Set<string>();
       const realShotContacts = new Set<string>();
+      const timelineTrace: string[] = [];
       const steps = Math.ceil(scenario.durationSec * 60);
 
       for (let step = 0; step < steps; step++) {
@@ -728,6 +729,18 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
           deterministicReplay: true,
         });
         const ball = ballEngine.getState();
+        if ((step + 1) % 60 === 0) {
+          const homeState = actors
+            .filter((actor) => actor.team === 'home' && actor.role !== 'GK')
+            .map((actor) => {
+              const st = actor.getAgentState();
+              return `${actor.id}@${st.x.toFixed(1)},${st.z.toFixed(1)}`;
+            })
+            .join(';');
+          timelineTrace.push(
+            `t=${((step + 1) / 60).toFixed(0)} ball=${ball.ownerActorId ?? 'free'}@${ball.x.toFixed(1)},${ball.z.toFixed(1)} ${ball.lastEventLabel}; home=[${homeState}]`
+          );
+        }
         const ballStepM = Math.hypot(ball.x - previousBall.x, ball.z - previousBall.z);
         maxBallStepM = Math.max(maxBallStepM, ballStepM);
         assert.ok(
@@ -765,7 +778,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       );
       assert.ok(
         realShotContacts.size >= 1,
-        `${scenario.id}: striker should make at least one real shot contact; passes=${[...realPassContacts].join(' | ')}; shots=${[...realShotContacts].join(' | ')}; last=${ballEngine.getState().lastEventLabel}`
+        `${scenario.id}: striker should make at least one real shot contact; passes=${[...realPassContacts].join(' | ')}; shots=${[...realShotContacts].join(' | ')}; trace=${timelineTrace.join(' || ')}`
       );
       assert.ok(
         minActorSeparationM >= 0.78,
