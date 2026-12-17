@@ -86,7 +86,6 @@ import {
   normalizeSceneCameraYaw,
   normalizeSceneCameraFocus,
   normalizeSceneCameraZoom,
-  normalizeSceneCameraFocus,
 } from '../sceneDirectorControls';
 import { BilingualToggle } from './BilingualToggle';
 
