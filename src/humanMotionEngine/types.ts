@@ -363,6 +363,8 @@ export interface ScenarioEventCommand {
   targetZ?: number;
   targetActorId?: string;
   pace?: 'walk' | 'jog' | 'sprint' | 'jockey' | 'backward';
+  /** Optional minimum lock for a scripted off-ball run before team AI may retarget it. */
+  commandLockDurationSec?: number;
   facingDeg?: number;
   powerMps?: number;
   loftMps?: number;

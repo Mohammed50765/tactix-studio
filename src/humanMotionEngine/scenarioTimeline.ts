@@ -131,7 +131,10 @@ export function executeScenarioCommandOnActors(
       const distance = Math.hypot(targetX - current.x, targetZ - current.z);
       coopState.commandLockUntilByActor.set(
         actor.id,
-        simTimeSec + estimateScriptedMovementLockSec(pace, distance)
+        simTimeSec + Math.max(
+          estimateScriptedMovementLockSec(pace, distance),
+          Math.max(0, cmd.commandLockDurationSec ?? 0)
+        )
       );
     }
     actor.setMoveCommand({
@@ -155,7 +158,10 @@ export function executeScenarioCommandOnActors(
       const distance = Math.hypot(targetX - st.x, targetZ - st.z);
       coopState.commandLockUntilByActor.set(
         actor.id,
-        simTimeSec + estimateScriptedMovementLockSec(cmd.pace ?? 'jog', distance)
+        simTimeSec + Math.max(
+          estimateScriptedMovementLockSec(cmd.pace ?? 'jog', distance),
+          Math.max(0, cmd.commandLockDurationSec ?? 0)
+        )
       );
     }
     const dx = targetX - st.x;

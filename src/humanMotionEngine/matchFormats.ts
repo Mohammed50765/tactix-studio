@@ -343,6 +343,7 @@ export function buildCustomMatchFormatScenario(params: {
         targetZ: pivotCarry.z - 3.0,
         pace: 'sprint',
         facingDeg: pivot.startX < 0 ? -90 : 90,
+        commandLockDurationSec: 12.5,
       },
       {
         id: 'match_switch_to_wide',
