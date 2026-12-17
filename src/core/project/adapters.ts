@@ -1,4 +1,5 @@
 import type { HqVideoProject } from '../../hq/types';
+import type { IdeaRecord } from '../../factory/types';
 import type { TacticalSceneGraph } from '../../humanMotionEngine/director/sceneGraph';
 import {
   MaydanProjectSchema,
@@ -214,6 +215,116 @@ export function createMaydanProjectFromHqProject(
       width: 1080,
       height: 1920,
       includeVoiceover: false,
+    },
+    userEdits: [],
+    revisions: [],
+  });
+}
+
+
+/**
+ * Adapter for the Factory idea bank. The complete IdeaRecord (including its
+ * production package, scoring, duplicate analysis and editorial metadata) is
+ * retained as a legacy snapshot. Factory keyframes are not mislabeled as HME
+ * motion: sceneGraph remains absent until a real compiler exists.
+ */
+export function createMaydanProjectFromFactoryIdea(
+  idea: IdeaRecord,
+  options: { language?: 'ar' | 'en' } = {}
+): MaydanProject {
+  const language = options.language ?? 'ar';
+  const production = idea.production;
+  const sceneLines = production?.scenes.flatMap((scene) => [
+    scene.voiceLine,
+    scene.visualDirection,
+    scene.ballAndSpaceNotes,
+  ]) ?? [];
+  const sourceText = [
+    idea.hookPreview,
+    idea.situation,
+    idea.problemSummary,
+    idea.tacticalSolution,
+    production?.fullVoiceoverScript ?? '',
+    ...sceneLines,
+  ].filter((line) => line.trim().length > 0).join('\n').slice(0, 8000);
+  const title = idea.title.trim() || `MAYDAN Factory ${idea.id}`;
+  const createdAt = Number.isFinite(idea.createdAt) && idea.createdAt >= 0
+    ? Math.floor(idea.createdAt)
+    : Date.now();
+  const updatedAt = Math.max(
+    createdAt,
+    Number.isFinite(idea.updatedAt) && idea.updatedAt >= 0
+      ? Math.floor(idea.updatedAt)
+      : createdAt
+  );
+  const status: MaydanProject['status'] =
+    idea.status === 'تم نشره' ? 'exported'
+      : idea.status === 'تم إنتاجه' ? 'review'
+        : idea.status === 'جاهز للإنتاج' ? 'ready-to-export'
+          : idea.status === 'مرفوض' ? 'archived'
+            : 'draft';
+  const durationSec = production?.totalDurationSec;
+  const safeDuration = Number.isFinite(durationSec) && (durationSec ?? 0) > 0
+    ? Math.min(3600, durationSec as number)
+    : 30;
+
+  return MaydanProjectSchema.parse({
+    schemaVersion: 1,
+    id: `factory:${idea.id}`,
+    title,
+    description: idea.problemSummary.slice(0, 2000),
+    createdAt,
+    updatedAt,
+    language,
+    status,
+    matchFormat: idea.pitchFormat,
+    teams: [],
+    tacticalBrief: {
+      sourceText,
+      objective: idea.tacticalSolution.slice(0, 1000),
+      context: 'content',
+      constraints: [
+        `Pillar: ${idea.pillar}`,
+        `Cognitive format: ${idea.cognitiveFormat}`,
+        `Evidence tier: ${idea.demand.evidenceTier}`,
+      ],
+    },
+    tacticalPlan: {
+      conceptId: `factory:${idea.pillar}:${idea.cognitiveFormat}`,
+      confidence: 'unresolved',
+      principles: [
+        idea.tacticalSolution,
+        ...(production?.scenes.map((scene) => scene.visualDirection) ?? []),
+      ].filter((line) => line.trim().length > 0).slice(0, 80),
+      uncertainties: [
+        'Factory production keyframes are preserved in the source snapshot and have not been compiled into an executable HME TacticalSceneGraph.',
+        ...(idea.duplicateCheck.status === 'مشابهة' || idea.duplicateCheck.status === 'مكررة'
+          ? [`Archive similarity status: ${idea.duplicateCheck.status}`]
+          : []),
+      ].slice(0, 80),
+      unsupportedActions: [],
+    },
+    simulation: {
+      fixedStepHz: 60,
+      seed: 1,
+      deterministic: true,
+      performancePreset: 'balanced',
+    },
+    assets: [],
+    sourceReferences: [{ system: 'factory-idea', id: idea.id }],
+    legacySnapshots: [{
+      system: 'factory-idea',
+      id: idea.id,
+      capturedAt: Date.now(),
+      payload: idea as unknown as Record<string, unknown>,
+    }],
+    exportSettings: {
+      aspect: production?.matchCut ? '16:9' : '9:16',
+      fps: 30,
+      durationSec: safeDuration,
+      width: production?.matchCut ? 1920 : 1080,
+      height: production?.matchCut ? 1080 : 1920,
+      includeVoiceover: Boolean(production?.fullVoiceoverScript.trim()),
     },
     userEdits: [],
     revisions: [],

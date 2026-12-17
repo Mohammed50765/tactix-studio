@@ -6,11 +6,13 @@ import {
   validateMaydanProject,
 } from '../core/project/projectSchema';
 import {
+  createMaydanProjectFromFactoryIdea,
   createMaydanProjectFromHqProject,
   createMaydanProjectFromSceneGraph,
 } from '../core/project/adapters';
 import type { TacticalSceneGraph } from '../humanMotionEngine/director/sceneGraph';
 import type { HqVideoProject } from '../hq/types';
+import type { IdeaRecord } from '../factory/types';
 
 function validSceneGraph(): TacticalSceneGraph {
   const players = Array.from({ length: 14 }, (_, index) => {
@@ -320,5 +322,54 @@ describe('MAYDAN HQ source adapter', () => {
     expect(project.legacySnapshots[0]?.payload).toEqual(hqProject);
     expect(project.tacticalPlan?.confidence).toBe('unresolved');
     expect(project.tacticalPlan?.uncertainties[0]).toContain('has not yet been compiled');
+  });
+});
+
+
+describe('MAYDAN Factory idea adapter', () => {
+  it('links a Factory idea and preserves its complete editorial and production record', () => {
+    const idea = {
+      id: 'factory-idea-001',
+      title: 'Third-man escape',
+      pitchFormat: '7v7',
+      pillar: 'off_ball',
+      cognitiveFormat: 'فخ تكتيكي',
+      situation: 'The opponent presses the left side.',
+      problemSummary: 'The ball carrier has no forward lane.',
+      tacticalSolution: 'Use the third player to escape pressure.',
+      hookPreview: 'Why does the press fail here?',
+      status: 'جاهز للإنتاج',
+      demand: { evidenceTier: 'فرضية إبداعية تحتاج اختباراً' },
+      duplicateCheck: { status: 'جديدة' },
+      production: {
+        fullVoiceoverScript: 'Invite pressure, then release the third man.',
+        totalDurationSec: 28,
+        scenes: [{
+          voiceLine: 'Draw the defender.',
+          visualDirection: 'The third player moves into the blind side.',
+          ballAndSpaceNotes: 'Keep the central lane open.',
+        }],
+      },
+      createdAt: 1_800_000_000_000,
+      updatedAt: 1_800_000_000_500,
+    } as unknown as IdeaRecord;
+
+    const project = createMaydanProjectFromFactoryIdea(idea, { language: 'en' });
+
+    expect(project.id).toBe('factory:factory-idea-001');
+    expect(project.matchFormat).toBe('7v7');
+    expect(project.status).toBe('ready-to-export');
+    expect(project.tacticalBrief.sourceText).toContain('Invite pressure');
+    expect(project.tacticalPlan?.confidence).toBe('unresolved');
+    expect(project.sceneGraph).toBeUndefined();
+    expect(project.sourceReferences).toEqual([
+      { system: 'factory-idea', id: idea.id },
+    ]);
+    expect(project.legacySnapshots[0]?.payload).toEqual(idea);
+    expect(project.exportSettings).toMatchObject({
+      durationSec: 28,
+      includeVoiceover: true,
+      aspect: '9:16',
+    });
   });
 });

@@ -62,7 +62,7 @@ import { SettingsModal } from './SettingsModal';
 import { MaydanHqWorkspace } from '../../hq/components/MaydanHqWorkspace';
 import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
 import { HqVideoProject } from '../../hq/types';
-import { createMaydanProjectFromHqProject } from '../../core/project/adapters';
+import { createMaydanProjectFromFactoryIdea, createMaydanProjectFromHqProject } from '../../core/project/adapters';
 import { getMaydanProjectRepository } from '../../core/project/projectRepository';
 
 type WorkspaceTab =
@@ -286,6 +286,22 @@ export const MaydanFactoryShell: React.FC = () => {
 
   const calibratedFromAccountData = performanceLogs.length >= 2;
 
+  const syncFactoryIdeaToCanonical = useCallback(
+    async (idea: IdeaRecord) => {
+      try {
+        const canonical = createMaydanProjectFromFactoryIdea(idea, { language: reelLanguage });
+        await getMaydanProjectRepository().save(canonical);
+      } catch {
+        showToast(
+          reelLanguage === 'en'
+            ? 'Factory save succeeded, but the unified MAYDAN project could not be synchronized.'
+            : 'تم حفظ الفكرة في المصنع، لكن تعذرت مزامنتها مع سجل مشاريع MAYDAN الموحد.'
+        );
+      }
+    },
+    [reelLanguage, showToast]
+  );
+
   const handleAddCustomIdea = useCallback(
     async (input: {
       title: string;
@@ -305,6 +321,7 @@ export const MaydanFactoryShell: React.FC = () => {
         calibratedFromAccountData,
       });
       await store.putIdea(created);
+      await syncFactoryIdeaToCanonical(created);
       setIdeas((prev) => [created, ...prev]);
       setSelectedIdeaId(created.id);
       if (!created.scoring.tacticalGate.passed) {
@@ -315,14 +332,15 @@ export const MaydanFactoryShell: React.FC = () => {
         showToast('تم تقييم الفكرة وحفظها في بنك الأفكار (IndexedDB).');
       }
     },
-    [ideas, settings.scoringWeights, calibratedFromAccountData, showToast]
+    [ideas, settings.scoringWeights, calibratedFromAccountData, showToast, syncFactoryIdeaToCanonical]
   );
 
   const handleUpdateIdea = useCallback(async (updated: IdeaRecord) => {
     const store = storeRef.current!;
     await store.putIdea(updated);
+    await syncFactoryIdeaToCanonical(updated);
     setIdeas((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-  }, []);
+  }, [syncFactoryIdeaToCanonical]);
 
   const handleDeleteIdea = useCallback(
     async (id: string) => {
@@ -345,6 +363,7 @@ export const MaydanFactoryShell: React.FC = () => {
       const store = storeRef.current!;
       const vaultIdea = buildVaultIdeaRecord(entry, ideas, settings);
       await store.putIdea(vaultIdea);
+      await syncFactoryIdeaToCanonical(vaultIdea);
       setIdeas((prev) => [vaultIdea, ...prev]);
       setSelectedIdeaId(vaultIdea.id);
       setActiveTab(targetTab);
@@ -357,7 +376,7 @@ export const MaydanFactoryShell: React.FC = () => {
           : `تم فتح وتشغيل السيناريو: ${entry.titleAr}`
       );
     },
-    [ideas, settings, reelLanguage, showToast]
+    [ideas, settings, reelLanguage, showToast, syncFactoryIdeaToCanonical]
   );
 
   const handlePurgeLegacyRoboticIdeas = useCallback(async () => {
@@ -396,12 +415,13 @@ export const MaydanFactoryShell: React.FC = () => {
           updatedAt: Date.now(),
         };
         await store.putIdea(target);
+        await syncFactoryIdeaToCanonical(target);
         setIdeas((prev) => prev.map((item) => (item.id === target.id ? target : item)));
       }
       setSelectedIdeaId(target.id);
       setActiveTab(targetTab);
     },
-    [settings]
+    [settings, syncFactoryIdeaToCanonical]
   );
 
   const handleSaveProduction = useCallback(
@@ -416,9 +436,10 @@ export const MaydanFactoryShell: React.FC = () => {
         updatedAt: Date.now(),
       };
       await store.putIdea(updated);
+      await syncFactoryIdeaToCanonical(updated);
       setIdeas((prev) => prev.map((item) => (item.id === ideaId ? updated : item)));
     },
-    [ideas]
+    [ideas, syncFactoryIdeaToCanonical]
   );
 
   const handleRegenerateProduction = useCallback(
@@ -485,6 +506,7 @@ export const MaydanFactoryShell: React.FC = () => {
       };
 
       await store.putIdea(savedIdea);
+      await syncFactoryIdeaToCanonical(savedIdea);
       setIdeas((prev) => [savedIdea, ...prev]);
       setSelectedIdeaId(savedIdea.id);
       setActiveTab('renderer');
@@ -662,7 +684,7 @@ export const MaydanFactoryShell: React.FC = () => {
           : `تم بناء ${pkg.scenes.length} مشاهد 3D متزامنة من السكربت وحفظها.`
       );
     },
-    [ideas, settings.scoringWeights, calibratedFromAccountData, reelLanguage, showToast]
+    [ideas, settings.scoringWeights, calibratedFromAccountData, reelLanguage, showToast, syncFactoryIdeaToCanonical]
   );
 
   const handleLaunchDirectorWithScript = useCallback(
@@ -730,6 +752,7 @@ export const MaydanFactoryShell: React.FC = () => {
     async (starIdea: IdeaRecord, targetTab: 'renderer' | 'studio') => {
       const store = storeRef.current!;
       await store.putIdea(starIdea);
+      await syncFactoryIdeaToCanonical(starIdea);
       setIdeas((prev) => [starIdea, ...prev]);
       setSelectedIdeaId(starIdea.id);
       setActiveTab(targetTab);
@@ -739,7 +762,7 @@ export const MaydanFactoryShell: React.FC = () => {
           : `تم تجهيز ريل النجم وحفظه: ${starIdea.title}`
       );
     },
-    [reelLanguage, showToast]
+    [reelLanguage, showToast, syncFactoryIdeaToCanonical]
   );
 
   const handleSendHqProjectTo3D = useCallback(
@@ -747,6 +770,7 @@ export const MaydanFactoryShell: React.FC = () => {
       const store = storeRef.current!;
       const converted = convertHqProjectToFactoryIdea(project, ideas, settings);
       await store.putIdea(converted);
+      await syncFactoryIdeaToCanonical(converted);
       setIdeas((prev) => [converted, ...prev]);
       setSelectedIdeaId(converted.id);
       setActiveTab('renderer');
@@ -773,7 +797,7 @@ export const MaydanFactoryShell: React.FC = () => {
             : `تم إرسال «${project.titleAr}» للاستوديو؛ تعذرت المزامنة الموحدة حالياً.`
       );
     },
-    [ideas, settings, reelLanguage, showToast]
+    [ideas, settings, reelLanguage, showToast, syncFactoryIdeaToCanonical]
   );
 
   const handleExportJson = useCallback(async () => {
