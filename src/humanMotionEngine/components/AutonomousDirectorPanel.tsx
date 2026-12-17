@@ -39,6 +39,7 @@ export interface AutonomousDirectorPanelProps {
   snapshot: HumanMotionEngineStateSnapshot | null;
   isExporting: boolean;
   onExportDirectedVideo: (includeVoiceover: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onUnappliedChangesChange?: (hasChanges: boolean) => void;
 }
 
 async function waitForPreviewFrameRender(): Promise<void> {
@@ -104,6 +105,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   snapshot,
   isExporting,
   onExportDirectedVideo,
+  onUnappliedChangesChange,
 }) => {
   const [script, setScript] = useState<string>(isEn ? SAMPLE_SCRIPTS.en : SAMPLE_SCRIPTS.ar);
   const [language, setLanguage] = useState<DirectorLanguage>(isEn ? 'en' : 'ar');
@@ -365,6 +367,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   };
 
   const handleExportClick = async () => {
+    if (hasUnappliedEdits) {
+      setStatusMessage(
+        hasUnappliedSourceChanges
+          ? isEn
+            ? 'Direct the updated script before exporting.'
+            : 'أعد إخراج السكربت المحدّث قبل التصدير.'
+          : isEn
+            ? 'Apply editor changes and run QC before exporting.'
+            : 'طبّق تعديلات المحرر وأعد فحص الجودة قبل التصدير.'
+      );
+      return;
+    }
     setStage('export');
     try {
       const result = await onExportDirectedVideo(includeVoiceover);
@@ -420,6 +434,11 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             editFocusId !== (selectedCamera.focusActorId ?? 'centroid'))))
   );
   const hasUnappliedEdits = hasUnappliedSourceChanges || hasUnappliedEditorChanges;
+
+  useEffect(() => {
+    onUnappliedChangesChange?.(hasUnappliedEdits);
+    return () => onUnappliedChangesChange?.(false);
+  }, [hasUnappliedEdits, onUnappliedChangesChange]);
 
   return (
     <section
@@ -849,7 +868,14 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           <button
             type="button"
             data-testid="director-export-final-btn"
-            disabled={isDirecting || isApplyingEdits || isExporting}
+            disabled={isDirecting || isApplyingEdits || isExporting || hasUnappliedEdits}
+            title={
+              hasUnappliedEdits
+                ? isEn
+                  ? 'Apply current changes before exporting'
+                  : 'طبّق التعديلات الحالية قبل التصدير'
+                : undefined
+            }
             onClick={() => void handleExportClick()}
             className="px-2.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 border border-emerald-400/50 text-[10px] font-black text-emerald-300 inline-flex items-center justify-center gap-1"
           >
