@@ -5,7 +5,17 @@ import {
   CAMERA_ZOOM_MAX,
   CAMERA_ZOOM_MIN,
   DEFAULT_CAMERA_ZOOM,
+  CAMERA_PITCH_MAX,
+  CAMERA_PITCH_MIN,
+  CAMERA_YAW_MAX,
+  CAMERA_YAW_MIN,
+  CAMERA_ROLL_MAX,
+  CAMERA_ROLL_MIN,
   getCameraFramingPresetId,
+  getSceneCameraDefaults,
+  normalizeSceneCameraPitch,
+  normalizeSceneCameraYaw,
+  normalizeSceneCameraRoll,
   normalizeSceneCameraZoom,
 } from './sceneDirectorControls';
 
@@ -29,4 +39,26 @@ test('each one-click framing preset resolves to its own preset ID', () => {
 test('custom zoom values remain unclassified instead of pretending to be a preset', () => {
   assert.equal(getCameraFramingPresetId(1.0), null);
   assert.equal(getCameraFramingPresetId(0.94), 'broadcast');
+});
+
+test('camera angle values clamp to the exact limits supported by the 3D director', () => {
+  assert.equal(normalizeSceneCameraPitch(-100), CAMERA_PITCH_MIN);
+  assert.equal(normalizeSceneCameraPitch(100), CAMERA_PITCH_MAX);
+  assert.equal(normalizeSceneCameraYaw(-100), CAMERA_YAW_MIN);
+  assert.equal(normalizeSceneCameraYaw(100), CAMERA_YAW_MAX);
+  assert.equal(normalizeSceneCameraRoll(-100), CAMERA_ROLL_MIN);
+  assert.equal(normalizeSceneCameraRoll(100), CAMERA_ROLL_MAX);
+});
+
+test('invalid camera angles return safe neutral values', () => {
+  assert.equal(normalizeSceneCameraPitch(Number.NaN), 55);
+  assert.equal(normalizeSceneCameraYaw(Number.POSITIVE_INFINITY), 0);
+  assert.equal(normalizeSceneCameraRoll(Number.NaN), 0);
+});
+
+test('scene camera defaults match the director broadcast shot sequence', () => {
+  assert.deepEqual(getSceneCameraDefaults(0, 5), { pitchDeg: 54, yawDeg: -2.2, rollDeg: -1.1 });
+  assert.deepEqual(getSceneCameraDefaults(1, 5), { pitchDeg: 61, yawDeg: 0.5, rollDeg: 0 });
+  assert.deepEqual(getSceneCameraDefaults(2, 5), { pitchDeg: 52, yawDeg: 4.2, rollDeg: 2.1 });
+  assert.deepEqual(getSceneCameraDefaults(4, 5), { pitchDeg: 62, yawDeg: 0, rollDeg: 0 });
 });
