@@ -386,9 +386,9 @@ export function buildCustomMatchFormatScenario(params: {
         targetX: strikerReceive.x,
         targetZ: strikerReceive.z,
         targetActorId: striker.id,
-        passLoftType: 'ground-medium',
-        powerMps: 13.4,
-        loftMps: 0.16,
+        // Lift the cutback over the screening midfielder; the single ball must descend
+        // into the striker's playable control window rather than pass through a body.
+        passLoftType: 'loft-cross',
       },
       {
         id: 'match_striker_finish',
