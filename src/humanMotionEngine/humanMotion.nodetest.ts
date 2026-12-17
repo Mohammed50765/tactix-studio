@@ -91,7 +91,7 @@ import {
   canonicalizeHumanoidBoneName,
   computeCadenceSpeedRatio,
 } from './retargetingMath';
-import { reconstructScenarioAtTime, stepScenarioSubstep } from './scenarioTimeline';
+import { createScenarioCoopRuntimeState, reconstructScenarioAtTime, stepScenarioSubstep } from './scenarioTimeline';
 import {
   getStadiumDetailBudgets,
   MAYDAN_ARENA_DIMENSIONS,
@@ -687,6 +687,96 @@ test('Tactical Scenario Engine exposes only full-sided 5v5/6v6/7v7 matches plus 
     const seekRes = engine.seekTo(midMarker.timeSec);
     assert.ok(seekRes.replayEvents.length >= 1);
     assert.equal(engine.getPlaybackState().currentTimeSec, midMarker.timeSec);
+  }
+});
+
+test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without teleporting the ball or overlapping players', () => {
+  const matchScenarios = TACTICAL_SCENARIOS.filter((scenario) => scenario.matchFormat);
+  assert.equal(matchScenarios.length, 3);
+
+  for (const scenario of matchScenarios) {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const scenarioEngine = new TacticalScenarioEngine('single-player-lab');
+    scenarioEngine.loadScenarioDefinition(scenario);
+    const ballEngine = new BallInteractionEngine();
+    const ballNode = new TransformNode(`match_ball_${scenario.id}`, scene);
+    const actors = scenario.players.map((spec) => new CharacterActor(spec, scene));
+    const actorIds = new Set(actors.map((actor) => actor.id));
+    const ctx = {
+      scenarioEngine,
+      actors,
+      ballEngine,
+      ballNode,
+      bounds: scenario.pitchBounds,
+      coopState: createScenarioCoopRuntimeState(),
+    };
+
+    try {
+      reconstructScenarioAtTime(ctx, 0);
+      let previousBall = ballEngine.getState();
+      let previousLabel = previousBall.lastEventLabel;
+      let maxBallStepM = 0;
+      let minActorSeparationM = Number.POSITIVE_INFINITY;
+      const realPassContacts = new Set<string>();
+      const realShotContacts = new Set<string>();
+      const steps = Math.ceil(scenario.durationSec * 60);
+
+      for (let step = 0; step < steps; step++) {
+        stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+          allowLoop: false,
+          deterministicReplay: true,
+        });
+        const ball = ballEngine.getState();
+        const ballStepM = Math.hypot(ball.x - previousBall.x, ball.z - previousBall.z);
+        maxBallStepM = Math.max(maxBallStepM, ballStepM);
+        assert.ok(
+          Number.isFinite(ball.x) && Number.isFinite(ball.y) && Number.isFinite(ball.z),
+          `${scenario.id}: authoritative ball must remain finite at frame ${step}`
+        );
+        assert.ok(
+          ballStepM <= 0.85,
+          `${scenario.id}: ball jumped ${ballStepM.toFixed(2)}m in one 60Hz frame (possible teleport/duplicate-ball symptom)`
+        );
+        if (ball.ownerActorId !== null) {
+          assert.ok(actorIds.has(ball.ownerActorId), `${scenario.id}: ball owner must be a real player`);
+        }
+        if (ball.lastEventLabel !== previousLabel) {
+          if (ball.lastEventLabel.startsWith('PASS')) realPassContacts.add(ball.lastEventLabel);
+          if (ball.lastEventLabel.startsWith('SHOOT')) realShotContacts.add(ball.lastEventLabel);
+        }
+        previousLabel = ball.lastEventLabel;
+        previousBall = ball;
+
+        for (let i = 0; i < actors.length; i++) {
+          const a = actors[i]!.getAgentState();
+          assert.ok(Number.isFinite(a.x) && Number.isFinite(a.z), `${scenario.id}: player ${actors[i]!.id} position must remain finite`);
+          for (let j = i + 1; j < actors.length; j++) {
+            const b = actors[j]!.getAgentState();
+            minActorSeparationM = Math.min(minActorSeparationM, Math.hypot(b.x - a.x, b.z - a.z));
+          }
+        }
+      }
+
+      const expectedPassContacts = scenario.matchFormat === '5v5' ? 1 : 2;
+      assert.ok(
+        realPassContacts.size >= expectedPassContacts,
+        `${scenario.id}: expected at least ${expectedPassContacts} real ball pass contacts, got ${realPassContacts.size}; last=${ballEngine.getState().lastEventLabel}`
+      );
+      assert.ok(
+        realShotContacts.size >= 1,
+        `${scenario.id}: striker should make at least one real shot contact; last=${ballEngine.getState().lastEventLabel}`
+      );
+      assert.ok(
+        minActorSeparationM >= 0.78,
+        `${scenario.id}: player centers came within ${minActorSeparationM.toFixed(2)}m`
+      );
+      assert.ok(maxBallStepM <= 0.85);
+    } finally {
+      for (const actor of actors) actor.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
   }
 });
 

@@ -41,6 +41,7 @@ export interface QualityControlReport {
   metrics: {
     playerCount: number;
     minPlayerSeparationM: number;
+    maxBallStepM: number;
     passesAttempted: number;
     passesCompletedOrIntercepted: number;
     shotsFired: number;
@@ -144,6 +145,7 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
   const engine = new NullEngine();
   const scene = new Scene(engine);
   let minPairDist = Number.POSITIVE_INFINITY;
+  let maxBallStepM = 0;
   let passesAttempted = 0;
   let passesCompletedOrIntercepted = 0;
   let shotsFired = 0;
@@ -157,6 +159,8 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
     const ctx = { scenarioEngine, actors, ballEngine, ballNode };
     reconstructScenarioAtTime(ctx, 0);
 
+    let previousBallX = ballEngine.getState().x;
+    let previousBallZ = ballEngine.getState().z;
     let activePassId: string | null = null;
     let activePassOriginId: string | null = null;
     let activePassConnected = false;
@@ -180,6 +184,10 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
       }
 
       const b = ballEngine.getState();
+      const ballStepM = Math.hypot(b.x - previousBallX, b.z - previousBallZ);
+      maxBallStepM = Math.max(maxBallStepM, ballStepM);
+      previousBallX = b.x;
+      previousBallZ = b.z;
       if (activePassId && b.ownerActorId && b.ownerActorId !== activePassOriginId) {
         if (!activePassConnected) {
           passesCompletedOrIntercepted += 1;
@@ -203,13 +211,31 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
     engine.dispose();
   }
 
-  if (minPairDist < 0.88) {
+  if (minPairDist < 0.72) {
+    issues.push({
+      id: 'qc_runtime_overlap_critical',
+      category: 'tactical-completeness',
+      severity: 'critical',
+      repairable: false,
+      message: `Runtime player centers penetrated to ${minPairDist.toFixed(2)}m (< 0.72m); export is blocked.`,
+    });
+  } else if (minPairDist < 0.95) {
     issues.push({
       id: 'qc_runtime_overlap',
       category: 'tactical-completeness',
       severity: 'warning',
       repairable: true,
-      message: `Runtime separation dipped to ${minPairDist.toFixed(2)}m (< 0.88m).`,
+      message: `Runtime player spacing tightened to ${minPairDist.toFixed(2)}m (< 0.95m).`,
+    });
+  }
+
+  if (maxBallStepM > 0.85) {
+    issues.push({
+      id: 'qc_ball_teleport',
+      category: 'ball-and-possession',
+      severity: 'critical',
+      repairable: false,
+      message: `Authoritative ball moved ${maxBallStepM.toFixed(2)}m in one 60Hz frame (> 0.85m); export is blocked.`,
     });
   }
 
@@ -307,6 +333,7 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
     metrics: {
       playerCount: graph.players.length,
       minPlayerSeparationM: Number.isFinite(minPairDist) ? Number(minPairDist.toFixed(2)) : 0,
+      maxBallStepM: Number(maxBallStepM.toFixed(3)),
       passesAttempted,
       passesCompletedOrIntercepted,
       shotsFired,
