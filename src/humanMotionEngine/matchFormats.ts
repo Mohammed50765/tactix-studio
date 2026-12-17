@@ -399,7 +399,9 @@ export function buildCustomMatchFormatScenario(params: {
         // into the striker's playable control window rather than pass through a body.
         passLoftType: 'loft-cross',
         // Higher crossing arc clears the compact 6v6 midfield screen before dropping to a controllable striker touch.
-        desiredApexM: params.format === '6v6' ? 5.8 : 4.4,
+        desiredApexM: params.format === '6v6' ? 6.0 : 4.4,
+        // Explicit vertical release velocity removes any ambiguity in the 6v6 aerial delivery.
+        loftMps: params.format === '6v6' ? 10.8 : undefined,
         curveSpin: 0,
       },
       {
