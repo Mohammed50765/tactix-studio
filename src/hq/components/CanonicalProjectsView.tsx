@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, FolderOpen, AlertTriangle } from 'lucide-react';
 import { getMaydanProjectRepository } from '../../core/project/projectRepository';
+import { compileMaydanProjectForHumanMotion } from '../../core/project/projectCompiler';
 import type { MaydanProject } from '../../core/project/projectSchema';
 import type { HqLanguage } from '../types';
 
@@ -27,11 +28,11 @@ const SOURCE_LABELS: Record<string, { ar: string; en: string }> = {
   'tactics-project': { ar: 'الاستوديو التكتيكي', en: 'Tactical Studio' },
 };
 
-export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ lang }) => {
+export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ lang, onOpenIn3D }) => {
   const isArabic = lang === 'ar';
   const [projects, setProjects] = useState<MaydanProject[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);\n  const [openError, setOpenError] = useState<string | null>(null);\n  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -49,6 +50,25 @@ export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ la
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const handleOpenIn3D = useCallback(async (project: MaydanProject) => {
+    setOpeningProjectId(project.id);
+    setOpenError(null);
+    try {
+      const result = compileMaydanProjectForHumanMotion(project);
+      const saved = await getMaydanProjectRepository().save(result.project);
+      setProjects((current) => [
+        saved,
+        ...current.filter((item) => item.id !== saved.id),
+      ].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)));
+      onOpenIn3D(saved);
+    } catch (cause) {
+      setOpenError(cause instanceof Error ? cause.message : 'Could not compile this project into a 3D scene.');
+    } finally {
+      setOpeningProjectId(null);
+    }
+  }, [onOpenIn3D]);
+
 
   return (
     <section className="space-y-4" data-testid="canonical-projects-view">
@@ -78,6 +98,12 @@ export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ la
           {isArabic ? 'تحديث السجل' : 'Refresh registry'}
         </button>
       </header>
+
+      {openError && (
+        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-xs text-red-200">
+          {openError}
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-200">
@@ -139,6 +165,43 @@ export const CanonicalProjectsView: React.FC<CanonicalProjectsViewProps> = ({ la
                   {confidence && (
                     <span className="rounded-md bg-white/5 px-2 py-1">
                       {isArabic ? 'الثقة التكتيكية' : 'Tactical confidence'}: {confidence}
+                    </span>
+                  )}
+                </div>
+                {project.sceneGraph && (
+                  <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-[#9AA4B2]">
+                    <span className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1 text-emerald-300">
+                      {project.sceneGraph.players.length} {isArabic ? 'لاعبين في مشهد 3D' : '3D actors'}
+                    </span>
+                    {project.qualityReport && (
+                      <span className={`rounded-md border px-2 py-1 ${project.qualityReport.passed ? 'border-emerald-500/20 text-emerald-300' : 'border-amber-500/20 text-amber-300'}`}>
+                        {project.qualityReport.passed ? (isArabic ? 'فحص الجودة ناجح' : 'QC passed') : (isArabic ? 'يحتاج مراجعة' : 'Needs review')}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    data-testid={`open-canonical-project-${project.id}`}
+                    onClick={() => void handleOpenIn3D(project)}
+                    disabled={openingProjectId !== null}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#D4AF37]/45 bg-[#D4AF37]/10 px-4 text-xs font-extrabold text-[#F3D878] transition hover:bg-[#D4AF37]/20 disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {openingProjectId === project.id ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FolderOpen className="h-4 w-4" />
+                    )}
+                    {openingProjectId === project.id
+                      ? (isArabic ? 'جاري تجهيز المشهد...' : 'Preparing scene...')
+                      : project.sceneGraph
+                        ? (isArabic ? 'افتح المشهد في 3D' : 'Open scene in 3D')
+                        : (isArabic ? 'ابنِ المشهد وافتحه في 3D' : 'Build scene & open in 3D')}
+                  </button>
+                  {project.sceneGraph && (
+                    <span className="text-[10px] text-[#818B99]">
+                      {project.sceneGraph.actions.length} {isArabic ? 'حركة' : 'actions'}
                     </span>
                   )}
                 </div>

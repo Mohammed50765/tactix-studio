@@ -64,6 +64,8 @@ import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
 import { HqVideoProject } from '../../hq/types';
 import { createMaydanProjectFromFactoryIdea, createMaydanProjectFromHqProject } from '../../core/project/adapters';
 import { getMaydanProjectRepository } from '../../core/project/projectRepository';
+import type { MaydanProject } from '../../core/project/projectSchema';
+import type { TacticalSceneGraph } from '../../humanMotionEngine/director/sceneGraph';
 
 type WorkspaceTab =
   | 'hq'
@@ -165,10 +167,24 @@ export const MaydanFactoryShell: React.FC = () => {
   );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [keysVersion, setKeysVersion] = useState(0);
-  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
+  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);\n  const [pendingCanonicalSceneGraph, setPendingCanonicalSceneGraph] = useState<TacticalSceneGraph | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
+  }, []);
+
+  const handleOpenCanonicalProjectIn3D = useCallback((project: MaydanProject) => {
+    if (!project.sceneGraph) {
+      showToast(reelLanguage === 'en' ? 'This project has no compiled 3D scene.' : 'هذا المشروع لا يحتوي على مشهد 3D جاهز.');
+      return;
+    }
+    setPendingCanonicalSceneGraph(project.sceneGraph);
+    setActiveTab('human_motion');
+    showToast(reelLanguage === 'en' ? `Opening ${project.title} in Human Motion 3D.` : `جاري فتح «${project.title}» في محرك الحركة البشرية 3D.`);
+  }, [reelLanguage, showToast]);
+
+  const handleInitialCanonicalSceneLoaded = useCallback(() => {
+    setPendingCanonicalSceneGraph(null);
   }, []);
 
   useEffect(() => {
@@ -1029,7 +1045,7 @@ export const MaydanFactoryShell: React.FC = () => {
             >
               <LazyHumanMotionWorkspace
                 initialLang={reelLanguage === 'en' ? 'en' : 'ar'}
-                onOpenTacticalDiscStudio={() => setActiveTab('classic')}
+                onOpenTacticalDiscStudio={() => setActiveTab('classic')}\n                initialSceneGraph={pendingCanonicalSceneGraph}\n                onInitialSceneGraphLoaded={handleInitialCanonicalSceneLoaded}
               />
             </Suspense>
           </div>

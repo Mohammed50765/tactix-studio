@@ -166,6 +166,32 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!initialSceneGraph || !engine) return;
+    let active = true;
+    setUploadError(null);
+
+    // loadSceneGraph advances the engine's load generation, so this import
+    // safely supersedes the workspace's default single-player bootstrap load.
+    void engine.loadSceneGraph(initialSceneGraph).then(() => {
+      if (active) onInitialSceneGraphLoaded?.();
+    }).catch((cause) => {
+      if (!active) return;
+      setUploadError(
+        cause instanceof Error
+          ? cause.message
+          : isEn
+            ? 'Could not open the canonical project in Human Motion.'
+            : 'تعذر فتح المشروع الموحد داخل محرك الحركة البشرية.'
+      );
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [initialSceneGraph, isEn, onInitialSceneGraphLoaded]);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
