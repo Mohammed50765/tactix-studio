@@ -69,9 +69,16 @@ export function buildPublishingKit(
   const english = language === 'en' ? production?.en : undefined;
   const title = clean(english?.title, clean(idea.en?.title, production?.title ?? idea.title));
   const hook = clean(english?.selectedHook, clean(idea.en?.hookPreview, production?.selectedHook ?? idea.hookPreview));
+  const fallbackScript = language === 'en'
+    ? [
+        clean(idea.en?.hookPreview, idea.hookPreview),
+        clean(idea.en?.problemSummary, idea.problemSummary),
+        clean(idea.en?.tacticalSolution, idea.tacticalSolution),
+      ].filter(Boolean).join('\\n')
+    : [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\\n');
   const voiceoverScript = clean(
     english?.fullVoiceoverScript,
-    clean(idea.en?.hookPreview, production?.fullVoiceoverScript ?? [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].join('\n'))
+    clean(production?.fullVoiceoverScript, fallbackScript)
   );
   const hashtagList = normalizeHashtags(
     english?.captionAndHashtags.hashtags ?? production?.captionAndHashtags.hashtags ?? [],
@@ -84,9 +91,16 @@ export function buildPublishingKit(
       ? 'Which decision would you choose? Explain your reasoning below.'
       : 'أي قرار كنت ستختار؟ اكتب السبب بالتعليقات.')
   );
+  const fallbackCaptionBody = language === 'en'
+    ? [
+        hook,
+        clean(idea.en?.problemSummary, idea.problemSummary),
+        clean(idea.en?.tacticalSolution, idea.tacticalSolution),
+      ].filter(Boolean).join('\\n\\n')
+    : [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\\n\\n');
   const captionBody = clean(
     english?.captionAndHashtags.caption,
-    clean(production?.captionAndHashtags.caption, [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n\n'))
+    clean(production?.captionAndHashtags.caption, fallbackCaptionBody)
   );
   const caption = [captionBody, debateQuestion, hashtagList.join(' ')].filter(Boolean).join('\n\n');
   const finalRule = english?.finalRevealAndSaveRule
