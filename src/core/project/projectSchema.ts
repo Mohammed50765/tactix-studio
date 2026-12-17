@@ -107,10 +107,6 @@ function hasFiniteNumber(value: UnknownRecord, key: string): boolean {
   return typeof value[key] === 'number' && Number.isFinite(value[key]);
 }
 
-function hasArray(value: UnknownRecord, key: string): value is UnknownRecord & Record<string, unknown[]> {
-  return Array.isArray(value[key]);
-}
-
 function isScenePlayer(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return (
@@ -219,7 +215,8 @@ export function isTacticalSceneGraph(value: unknown): value is TacticalSceneGrap
     hasString(value, 'teachingObjectiveEn') &&
     hasString(value, 'homeFormation') &&
     hasString(value, 'awayFormation') &&
-    hasFiniteNumber(value, 'durationSec') &&
+    typeof value.durationSec === 'number' &&
+    Number.isFinite(value.durationSec) &&
     value.durationSec > 0 &&
     typeof value.loop === 'boolean' &&
     isRecord(ballStart) &&
@@ -227,17 +224,17 @@ export function isTacticalSceneGraph(value: unknown): value is TacticalSceneGrap
     hasFiniteNumber(ballStart, 'y') &&
     hasFiniteNumber(ballStart, 'z') &&
     (ballStart.ownerActorId === null || typeof ballStart.ownerActorId === 'string') &&
-    hasArray(value, 'players') &&
+    Array.isArray(value.players) &&
     value.players.every(isScenePlayer) &&
-    hasArray(value, 'beats') &&
+    Array.isArray(value.beats) &&
     value.beats.every(isSceneBeat) &&
-    hasArray(value, 'actions') &&
+    Array.isArray(value.actions) &&
     value.actions.every(isSceneAction) &&
-    hasArray(value, 'cameras') &&
+    Array.isArray(value.cameras) &&
     value.cameras.every(isSceneCamera) &&
-    hasArray(value, 'overlays') &&
+    Array.isArray(value.overlays) &&
     value.overlays.every(isSceneOverlay) &&
-    hasArray(value, 'audioCues') &&
+    Array.isArray(value.audioCues) &&
     value.audioCues.every(isSceneAudioCue)
   );
 }
