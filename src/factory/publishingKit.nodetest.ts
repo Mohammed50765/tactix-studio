@@ -176,16 +176,16 @@ test('English draft does not fill missing English fields with Arabic summary val
 
 test('English scene rundown omits untranslated Arabic fields instead of mixing languages', () => {
   const idea = createIdea(true);
-  const scene = idea.production!.scenes[0];
+  const scene = idea.production!.scenes[0]!;
   scene.phaseLabelEn = '';
   scene.voiceLineEn = '';
   scene.onScreenTextEn = '';
 
   const kit = buildPublishingKit(idea, 'en', brand);
 
-  assert.equal(kit.scenes[0].phase, '');
-  assert.equal(kit.scenes[0].narration, '');
-  assert.equal(kit.scenes[0].onScreenText, '');
+  assert.equal(kit.scenes[0]!.phase, '');
+  assert.equal(kit.scenes[0]!.narration, '');
+  assert.equal(kit.scenes[0]!.onScreenText, '');
 });
 
 test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
