@@ -87,6 +87,8 @@ test('Arabic publishing kit preserves the production script, scene order, and un
   assert.deepEqual(kit.hashtags, ['#تكتيك', '#كرة_قدم']);
   assert.ok(kit.caption.includes('هل كنت ستلعبها من لمسة؟'));
   assert.ok(kit.voiceoverScript.includes('هو من يفتح خط التمرير.'));
+  assert.equal(kit.audit.score, 100);
+  assert.equal(kit.audit.complete, true);
 });
 
 test('English publishing kit uses the English production channel and normalizes tags', () => {
@@ -99,6 +101,8 @@ test('English publishing kit uses the English production channel and normalizes 
   assert.deepEqual(kit.hashtags, ['#7v7', '#FootballTactics']);
   assert.equal(kit.pinnedComment, 'Would you play this first-time?');
   assert.ok(kit.finalRule.includes('Scan before receiving.'));
+  assert.equal(kit.audit.score, 100);
+  assert.equal(kit.audit.complete, true);
 });
 
 test('idea without a production package still produces a safe draft kit', () => {
@@ -109,6 +113,8 @@ test('idea without a production package still produces a safe draft kit', () => 
   assert.ok(kit.voiceoverScript.includes('اللاعب يراقب الكرة فقط.'));
   assert.deepEqual(kit.hashtags, ['#كرة_سباعية', '#تكتيك_سباعي', '#كرة_القدم']);
   assert.ok(kit.caption.includes('أي قرار كنت ستختار؟'));
+  assert.equal(kit.audit.complete, false);
+  assert.ok(kit.audit.checks.some((check) => check.id === 'scenes' && !check.ready));
 });
 
 test('English draft without an English production pack does not leak Arabic captions or hashtags', () => {
@@ -131,6 +137,8 @@ test('English draft without an English production pack does not leak Arabic capt
   assert.ok(kit.caption.includes('The player watches only the ball.'));
   assert.ok(!kit.caption.includes('اللاعب'));
   assert.ok(kit.hashtags.every((tag) => /^[#a-zA-Z0-9_]+$/.test(tag)));
+  assert.equal(kit.finalRule, 'Scan and move behind the defender.');
+  assert.equal(kit.audit.complete, false);
 });
 
 test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
@@ -149,6 +157,9 @@ test('Markdown download contains the publishing copy and a manual pre-publish ch
   assert.ok(markdown.includes('# MAYDAN — Publishing Kit'));
   assert.ok(markdown.includes('## Instagram Caption'));
   assert.ok(markdown.includes('## Production Rundown'));
+  assert.ok(markdown.includes('## Publishing Completeness'));
+  assert.ok(markdown.includes('- 100% complete (9/9)'));
+  assert.ok(markdown.includes('- [x] Opening hook is ready'));
   assert.ok(markdown.includes('- [ ] Review the final 9:16 render'));
   assert.ok(markdown.includes('### 1. الافتتاح (0.0–3.0s)'));
 });
