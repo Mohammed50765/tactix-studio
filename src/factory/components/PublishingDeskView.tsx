@@ -197,10 +197,10 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {card(isEn ? 'Opening hook' : 'الهوك الافتتاحي', kit.hook, isEn ? 'hook' : 'الهوك', <Film className="h-4 w-4 text-[#F5C518]" />)}
         {card(isEn ? 'Cover title' : 'عنوان الغلاف', kit.coverTitle, isEn ? 'cover title' : 'عنوان الغلاف', <FileText className="h-4 w-4 text-[#F5C518]" />)}
-        {card(isEn ? 'Voiceover script' : 'نص التعليق الصوتي', kit.voiceoverScript, isEn ? 'voiceover script' : 'السكربت')}
-        {card(isEn ? 'Instagram caption' : 'وصف إنستغرام', kit.caption, isEn ? 'caption' : 'الوصف')}
+        {card(isEn ? 'Voiceover script' : 'نص التعليق الصوتي', kit.voiceoverScript, isEn ? 'voiceover script' : 'السكربت', <FileText className="h-4 w-4 text-[#F5C518]" />)}
+        {card(isEn ? 'Instagram caption' : 'وصف إنستغرام', kit.caption, isEn ? 'caption' : 'الوصف', <MessageCircle className="h-4 w-4 text-[#F5C518]" />)}
         {card(isEn ? 'Pinned comment' : 'التعليق المثبّت', kit.pinnedComment, isEn ? 'pinned comment' : 'التعليق المثبّت', <MessageCircle className="h-4 w-4 text-[#F5C518]" />)}
-        {card(isEn ? 'Final save rule' : 'قاعدة الحفظ الختامية', kit.finalRule, isEn ? 'final rule' : 'قاعدة الحفظ')}
+        {card(isEn ? 'Final save rule' : 'قاعدة الحفظ الختامية', kit.finalRule, isEn ? 'final rule' : 'قاعدة الحفظ', <Check className="h-4 w-4 text-[#F5C518]" />)}
       </div>
 
       {kit.scenes.length > 0 && (
