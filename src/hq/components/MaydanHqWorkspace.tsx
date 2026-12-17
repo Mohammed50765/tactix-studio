@@ -33,6 +33,8 @@ import { CeoApprovalDesk } from './CeoApprovalDesk';
 import { CompanyMemoryView } from './CompanyMemoryView';
 import { GrowthBrainView } from './GrowthBrainView';
 import { LiveStudioFloor } from './LiveStudioFloor';
+import { createMaydanProjectFromHqProject } from '../../core/project/adapters';
+import { getMaydanProjectRepository } from '../../core/project/projectRepository';
 import { CanonicalProjectsView } from './CanonicalProjectsView';
 
 interface MaydanHqWorkspaceProps {
@@ -85,12 +87,43 @@ export const MaydanHqWorkspace: React.FC<MaydanHqWorkspaceProps> = ({
   const pausedRef = useRef(false);
   const resumeResolverRef = useRef<((keepGoing: boolean) => void) | null>(null);
   const hqStateRef = useRef(hqState);
+  const canonicalMigrationStartedRef = useRef(false);
   hqStateRef.current = hqState;
 
   // Auto-persist every company state update to localStorage immediately
   useEffect(() => {
     saveHqStateToStorage(hqState);
   }, [hqState]);
+
+  // Import pre-existing HQ projects once so the unified registry is complete
+  // even when a project has never been sent to the 3D workspace.
+  useEffect(() => {
+    if (canonicalMigrationStartedRef.current || hqState.projects.length === 0) return;
+    canonicalMigrationStartedRef.current = true;
+
+    void (async () => {
+      let failedCount = 0;
+      for (const project of hqState.projects) {
+        try {
+          const canonical = createMaydanProjectFromHqProject(project, { language: lang });
+          await getMaydanProjectRepository().save({
+            ...canonical,
+            status: project.status === 'rejected' ? 'archived' : canonical.status,
+          });
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (failedCount > 0) {
+        onNotify?.(
+          lang === 'en'
+            ? `Unified registry migration skipped ${failedCount} HQ project(s); the HQ archive is unchanged.`
+            : `تعذرت مزامنة ${failedCount} مشروعاً قديماً من HQ؛ أرشيف HQ الأصلي لم يتغير.`
+        );
+      }
+    })();
+  }, [hqState.projects, lang, onNotify]);
+
 
   const handleSetLang = (next: HqLanguage) => {
     setLang(next);
