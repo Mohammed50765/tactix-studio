@@ -58,6 +58,7 @@ import { IdeaBankView } from './IdeaBankView';
 import { PerformanceView } from './PerformanceView';
 import { PlayerBlueprintsView } from './PlayerBlueprintsView';
 import { ProductionStudioView } from './ProductionStudioView';
+import { PublishingDeskView } from './PublishingDeskView';
 import { SettingsModal } from './SettingsModal';
 import { MaydanHqWorkspace } from '../../hq/components/MaydanHqWorkspace';
 import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
@@ -67,6 +68,7 @@ type WorkspaceTab =
   | 'hq'
   | 'bank'
   | 'studio'
+  | 'publishing'
   | 'renderer'
   | 'brand_packs'
   | 'players'
@@ -81,6 +83,7 @@ function buildNavTabs(lang: ReelLanguage): Array<{ id: WorkspaceTab; label: stri
     { id: 'renderer', label: lang === 'en' ? 'One-Script 3D Studio' : 'المخرج الواحد 3D' },
     { id: 'players', label: lang === 'en' ? 'Player Blueprints' : 'نجوم التكتيك' },
     { id: 'studio', label: lang === 'en' ? 'Script Studio (18)' : 'استوديو الإخراج' },
+    { id: 'publishing', label: lang === 'en' ? 'Publishing Desk' : 'مركز النشر' },
     { id: 'brand_packs', label: lang === 'en' ? 'Brand Packs' : 'هويات العرض' },
     { id: 'performance', label: lang === 'en' ? 'Performance Memory' : 'ذاكرة الأداء' },
     { id: 'hq', label: lang === 'en' ? 'MAYDAN HQ' : 'MAYDAN HQ | مقر الشركة' },
@@ -97,6 +100,7 @@ function getInitialTab(): WorkspaceTab {
   if (tab === 'human_motion' || params.has('human_motion')) return 'human_motion';
   if (tab === 'holosim' || params.has('holosim')) return 'holosim';
   if (tab === 'studio') return 'studio';
+  if (tab === 'publishing') return 'publishing';
   if (tab === 'renderer') return 'renderer';
   if (tab === 'hq') return 'hq';
   if (tab === 'classic' || params.has('preset')) return 'classic';
@@ -1045,6 +1049,17 @@ export const MaydanFactoryShell: React.FC = () => {
                 onSaveProduction={(ideaId, prod) => void handleSaveProduction(ideaId, prod)}
                 onCreateFromRawScript={(script, fmt) => void handleCreateFromRawScript(script, fmt)}
                 onCreateProductionFromDirector={handleCreateProductionFromDirector}
+              />
+            ) : activeTab === 'publishing' ? (
+              <PublishingDeskView
+                ideas={ideas}
+                selectedIdea={selectedIdea}
+                brandPack={activeBrandPack}
+                language={reelLanguage}
+                onSelectIdea={(idea) => setSelectedIdeaId(idea.id)}
+                onOpenStudio={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
+                onOpenRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
+                onNotify={showToast}
               />
             ) : activeTab === 'brand_packs' ? (
               <BrandPacksView
