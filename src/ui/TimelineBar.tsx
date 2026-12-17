@@ -110,7 +110,6 @@ export const TimelineBar: React.FC = () => {
     eventId: string
   ): void => {
     e.stopPropagation();
-    e.preventDefault();
     const trackEl = e.currentTarget.parentElement;
     if (!trackEl) return;
     const rect = trackEl.getBoundingClientRect();
@@ -121,15 +120,15 @@ export const TimelineBar: React.FC = () => {
       if (ev.pointerId !== pointerId) return;
       moveCuePin(sceneId, eventId, getCueRatioFromPointer(ev.clientX, rect.right, rect.width));
     };
-    const cleanup = (): void => {
+    function cleanup(): void {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onFinish);
       window.removeEventListener('pointercancel', onFinish);
       if (pointerCleanupRef.current === cleanup) pointerCleanupRef.current = null;
-    };
-    const onFinish = (ev: PointerEvent): void => {
+    }
+    function onFinish(ev: PointerEvent): void {
       if (ev.pointerId === pointerId) cleanup();
-    };
+    }
 
     pointerCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
