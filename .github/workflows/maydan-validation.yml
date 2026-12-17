@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: maydan-validation-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve validation runs while agents push parallel commits to this branch.
+  cancel-in-progress: false
 
 jobs:
   validate:
