@@ -16,7 +16,7 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { BALL_RADIUS_M, clampToPitchBounds } from './locomotionMath';
-import { PERFORMANCE_PRESETS, resolveHardwareScalingLevel } from './performanceProfiles';
+import { PERFORMANCE_PRESETS, resolveDefaultPerformancePreset, resolveHardwareScalingLevel } from './performanceProfiles';
 import { buildMaydanArena, MaydanArenaRig } from './stadiumBuilder';
 import { resolveArenaFieldDimensions } from './stadiumSpec';
 import {
@@ -107,20 +107,26 @@ export class SceneManager {
     private readonly canvas: HTMLCanvasElement,
     private readonly callbacks: SceneManagerCallbacks
   ) {
+    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const hasCoarsePointer =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    this.performancePreset = resolveDefaultPerformancePreset(viewportWidth, hasCoarsePointer);
     this.engine = new Engine(canvas, true, {
       preserveDrawingBuffer: true,
       stencil: true,
-      antialias: true,
+      antialias: this.performancePreset !== 'android-mobile',
       powerPreference: 'high-performance',
     });
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel('high', dpr));
+    this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel(this.performancePreset, dpr));
 
     this.scene = new Scene(this.engine);
     this.scene.clearColor = new Color4(0.032, 0.042, 0.058, 1);
     this.scene.ambientColor = new Color3(0.22, 0.25, 0.3);
 
-    // 3-Point Broadcast Stadium Lighting (calibrated for matte porcelain mannequin + obsidian/gold kit)
+    // 3-Point Broadcast Stadium Lighting (calibrated for faceless athlete + obsidian/gold kit)
     this.hemiLight = new HemisphericLight('stadium_ambient', new Vector3(0, 1, 0), this.scene);
     this.hemiLight.intensity = 0.72;
     this.hemiLight.diffuse = new Color3(0.95, 0.97, 1.0);
@@ -151,7 +157,9 @@ export class SceneManager {
     this.rimLight.intensity = 0.54;
     this.rimLight.diffuse = Color3.FromHexString('#FFE69C');
 
-    this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
+    const initialPerformanceConfig = PERFORMANCE_PRESETS[this.performancePreset];
+    this.keyLight.shadowEnabled = initialPerformanceConfig.shadowsEnabled;
+    this.shadowGenerator = new ShadowGenerator(initialPerformanceConfig.shadowMapSize || 256, this.keyLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
     this.shadowGenerator.bias = 0.0005;
 
@@ -321,6 +329,7 @@ export class SceneManager {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel(preset, dpr));
     this.keyLight.shadowEnabled = cfg.shadowsEnabled;
+    this.shadowGenerator.getShadowMap()?.resize(cfg.shadowMapSize || 256);
     this.arenaRig.setPerformancePreset(preset);
   }
 

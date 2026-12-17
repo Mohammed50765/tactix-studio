@@ -44,6 +44,16 @@ export const PERFORMANCE_PRESETS: Record<PerformanceQualityPreset, PerformancePr
   },
 };
 
+export function resolveDefaultPerformancePreset(
+  viewportWidthPx: number,
+  hasCoarsePointer: boolean
+): PerformanceQualityPreset {
+  const width = Number.isFinite(viewportWidthPx) ? Math.max(0, viewportWidthPx) : 1280;
+  if (hasCoarsePointer && width <= 640) return 'android-mobile';
+  if (hasCoarsePointer || width <= 1024) return 'balanced';
+  return 'high';
+}
+
 export function resolveHardwareScalingLevel(
   preset: PerformanceQualityPreset,
   devicePixelRatio = 1

@@ -75,6 +75,7 @@ import {
 import {
   buildPerformanceSnapshot,
   PERFORMANCE_PRESETS,
+  resolveDefaultPerformancePreset,
   resolveHardwareScalingLevel,
 } from './performanceProfiles';
 import {
@@ -693,6 +694,9 @@ test('Production Export dimensions & Android Performance Profiles resolve valid 
   assert.equal(vertical.height % 2, 0);
 
   assert.equal(PERFORMANCE_PRESETS['android-mobile'].shadowsEnabled, false);
+  assert.equal(resolveDefaultPerformancePreset(412, true), 'android-mobile');
+  assert.equal(resolveDefaultPerformancePreset(900, true), 'balanced');
+  assert.equal(resolveDefaultPerformancePreset(1440, false), 'high');
   assert.equal(resolveHardwareScalingLevel('android-mobile', 3), 1);
   assert.equal(resolveHardwareScalingLevel('high', 2), 0.5);
 
