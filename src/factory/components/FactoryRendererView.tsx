@@ -79,13 +79,13 @@ import {
   CAMERA_FRAMING_PRESETS,
   CAMERA_FOCUS_MAX,
   CAMERA_FOCUS_MIN,
-  getCameraFramingPresetId,
+  getSceneCameraFramingPresetId,
   getSceneCameraDefaults,
   normalizeSceneCameraPitch,
   normalizeSceneCameraRoll,
   normalizeSceneCameraYaw,
-  normalizeSceneCameraFocus,
   normalizeSceneCameraZoom,
+  normalizeSceneCameraFocus,
 } from '../sceneDirectorControls';
 import { BilingualToggle } from './BilingualToggle';
 
@@ -1776,7 +1776,15 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       <button
                         key={preset.id}
                         type="button"
-                        aria-pressed={getCameraFramingPresetId(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom) === preset.id}
+                        aria-pressed={getSceneCameraFramingPresetId(
+                          {
+                            zoom: activeScene.cameraZoom,
+                            pitchDeg: activeScene.cameraPitchDeg,
+                            yawDeg: activeScene.cameraYawDeg,
+                            rollDeg: activeScene.cameraRollDeg,
+                          },
+                          getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay))
+                        ) === preset.id}
                         onClick={() =>
                           handleUpdateActiveScene({
                             cameraZoom: preset.zoom,
@@ -1787,7 +1795,15 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                           })
                         }
                         className={`rounded-md border px-2.5 py-1.5 text-[10px] font-bold ${
-                          getCameraFramingPresetId(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom) === preset.id
+                          getSceneCameraFramingPresetId(
+                          {
+                            zoom: activeScene.cameraZoom,
+                            pitchDeg: activeScene.cameraPitchDeg,
+                            yawDeg: activeScene.cameraYawDeg,
+                            rollDeg: activeScene.cameraRollDeg,
+                          },
+                          getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay))
+                        ) === preset.id
                             ? 'border-[#F5C518] bg-[#F5C518]/15 text-[#F5C518]'
                             : 'border-white/10 bg-[#12161D] text-[#94A3B8] hover:border-[#F5C518]/50'
                         }`}
