@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { BrandPack, IdeaRecord, ProductionPackage18 } from './types';
+import { buildPublishingKit, formatPublishingKitMarkdown } from './publishingKit';
+
+const brand = {
+  handle: '@maydan.tactics',
+  taglineAr: 'تحليل تكتيكي واضح',
+  taglineEn: 'Clear tactical breakdowns',
+} as BrandPack;
+
+function createIdea(withProduction = true): IdeaRecord {
+  const production = withProduction
+    ? ({
+        title: 'الرجل الثالث',
+        selectedHook: 'مو كل تمريرة للأمام هي الحل',
+        fullVoiceoverScript: 'راقب تحرك اللاعب الثالث.\\nهو من يفتح خط التمرير.',
+        totalDurationSec: 8,
+        targetAudienceAndPitch: 'للاعبين الذين يريدون قراءة الملعب أسرع.',
+        thumbnailConcept: { headline: 'سر الرجل الثالث', visualComposition: 'لقطة ملعب' },
+        captionAndHashtags: {
+          caption: 'راقب اللاعب الثالث قبل وصول الكرة.',
+          hashtags: ['#تكتيك', '#تكتيك', ' #كرة_قدم '],
+        },
+        debateQuestion5050: 'هل كنت ستلعبها من لمسة؟',
+        finalRevealAndSaveRule: { ruleLine1: 'امسح الملعب قبل الاستلام.', ruleLine2: 'ثم تحرك خلف كتف المدافع.' },
+        scenes: [
+          {
+            id: 'scene-1',
+            phaseLabel: 'الافتتاح',
+            phaseLabelEn: 'Opening',
+            startSec: 0,
+            endSec: 3,
+            endSecEn: 3,
+            voiceLine: 'راقب تحرك اللاعب الثالث.',
+            voiceLineEn: 'Watch the third-man movement.',
+            onScreenText: 'الرجل الثالث',
+            onScreenTextEn: 'Third man',
+          },
+          {
+            id: 'scene-2',
+            phaseLabel: 'الحل',
+            phaseLabelEn: 'Solution',
+            startSec: 3,
+            endSec: 8,
+            endSecEn: 8,
+            voiceLine: 'تحرك خلف كتف المدافع.',
+            voiceLineEn: 'Move behind the defender.',
+            onScreenText: 'تحرك بالتوقيت الصحيح',
+            onScreenTextEn: 'Time the run',
+          },
+        ],
+        en: {
+          title: 'The Third-Man Run',
+          selectedHook: 'The best pass is not always forward.',
+          fullVoiceoverScript: 'Watch the third man.\\nHe opens the passing lane.',
+          targetAudienceAndPitch: 'For players learning to scan before receiving.',
+          captionAndHashtags: {
+            caption: 'Watch the third player before the ball arrives.',
+            hashtags: ['#7v7', '7v7', '#FootballTactics'],
+          },
+          debateQuestion5050: 'Would you play this first-time?',
+          finalRevealAndSaveRule: { ruleLine1: 'Scan before receiving.', ruleLine2: 'Then attack the defender’s blind side.' },
+        },
+      } as unknown as ProductionPackage18)
+    : null;
+
+  return {
+    id: 'idea-1',
+    serialNumber: 1,
+    title: 'الرجل الثالث',
+    pitchFormat: '7v7',
+    hookPreview: 'راقب اللاعب الثالث.',
+    problemSummary: 'اللاعب يراقب الكرة فقط.',
+    tacticalSolution: 'امسح الملعب وتحرك خلف كتف المدافع.',
+    production,
+  } as unknown as IdeaRecord;
+}
+
+test('Arabic publishing kit preserves the production script, scene order, and unique hashtags', () => {
+  const kit = buildPublishingKit(createIdea(), 'ar', brand);
+
+  assert.equal(kit.language, 'ar');
+  assert.equal(kit.hook, 'مو كل تمريرة للأمام هي الحل');
+  assert.equal(kit.sceneCount, 2);
+  assert.deepEqual(kit.scenes.map((scene) => scene.id), ['scene-1', 'scene-2']);
+  assert.deepEqual(kit.hashtags, ['#تكتيك', '#كرة_قدم']);
+  assert.ok(kit.caption.includes('هل كنت ستلعبها من لمسة؟'));
+  assert.ok(kit.voiceoverScript.includes('هو من يفتح خط التمرير.'));
+});
+
+test('English publishing kit uses the English production channel and normalizes tags', () => {
+  const kit = buildPublishingKit(createIdea(), 'en', brand);
+
+  assert.equal(kit.title, 'The Third-Man Run');
+  assert.equal(kit.hook, 'The best pass is not always forward.');
+  assert.equal(kit.voiceoverScript, 'Watch the third man.\\nHe opens the passing lane.');
+  assert.deepEqual(kit.hashtags, ['#7v7', '#FootballTactics']);
+  assert.equal(kit.pinnedComment, 'Would you play this first-time?');
+  assert.ok(kit.finalRule.includes('Scan before receiving.'));
+});
+
+test('idea without a production package still produces a safe draft kit', () => {
+  const kit = buildPublishingKit(createIdea(false), 'ar', brand);
+
+  assert.equal(kit.durationSec, null);
+  assert.equal(kit.sceneCount, 0);
+  assert.ok(kit.voiceoverScript.includes('اللاعب يراقب الكرة فقط.'));
+  assert.deepEqual(kit.hashtags, ['#كرة_سباعية', '#تكتيك_سباعي', '#كرة_القدم']);
+  assert.ok(kit.caption.includes('أي قرار كنت ستختار؟'));
+});
+
+test('Markdown download contains the publishing copy and a manual pre-publish checklist', () => {
+  const markdown = formatPublishingKitMarkdown(buildPublishingKit(createIdea(), 'ar', brand));
+
+  assert.ok(markdown.includes('# MAYDAN — Publishing Kit'));
+  assert.ok(markdown.includes('## Instagram Caption'));
+  assert.ok(markdown.includes('## Production Rundown'));
+  assert.ok(markdown.includes('- [ ] Review the final 9:16 render'));
+  assert.ok(markdown.includes('### 1. الافتتاح (0.0–3.0s)'));
+});
