@@ -379,6 +379,30 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
     ? activeGraph.actions.filter((a) => a.executionSource === 'procedural-approx').length
     : 0;
 
+  // Protect editor drafts from being silently omitted when the user saves a project.
+  const selectedBeat = activeGraph?.beats[selectedBeatIdx] ?? activeGraph?.beats[0] ?? null;
+  const selectedCamera = activeGraph?.cameras[selectedBeatIdx] ?? activeGraph?.cameras[0] ?? null;
+  const persistedCaption = selectedBeat
+    ? activeGraph?.language === 'ar'
+      ? selectedBeat.captionAr
+      : selectedBeat.captionEn
+    : '';
+  const persistedNarration = selectedBeat
+    ? activeGraph?.language === 'ar'
+      ? selectedBeat.narrationAr
+      : selectedBeat.narrationEn
+    : '';
+  const hasUnappliedEdits = Boolean(
+    activeGraph &&
+      (durationSec !== activeGraph.durationSec ||
+        aspect !== activeGraph.aspect ||
+        editCaption !== persistedCaption ||
+        editNarration !== persistedNarration ||
+        (selectedCamera !== null &&
+          (editCamPreset !== selectedCamera.preset ||
+            editFocusId !== (selectedCamera.focusActorId ?? 'centroid'))))
+  );
+
   return (
     <section
       data-testid="autonomous-director-panel"
@@ -693,6 +717,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
                     : 'تطبيق التعديلات وإعادة فحص الجودة'}
               </span>
             </button>
+            {hasUnappliedEdits && (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="director-unsaved-edits-warning"
+                className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200"
+              >
+                {isEn
+                  ? 'You have unapplied editor changes. Apply edits and re-run QC before saving this production.'
+                  : 'لديك تعديلات غير مطبّقة. طبّق التعديلات وأعد فحص الجودة قبل حفظ الإنتاج.'}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -771,8 +807,16 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           <button
             type="button"
             data-testid="director-save-project-btn"
+            disabled={hasUnappliedEdits || isDirecting || isApplyingEdits || isExporting}
+            title={
+              hasUnappliedEdits
+                ? isEn
+                  ? 'Apply editor changes before saving'
+                  : 'طبّق تعديلات المحرر قبل الحفظ'
+                : undefined
+            }
             onClick={handleSaveProject}
-            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
+            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[#191F29] border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
           >
             <Bookmark className="w-3.5 h-3.5 text-[#F5C518]" />
             <span>{isEn ? 'Save Project' : 'حفظ المشروع'}</span>
