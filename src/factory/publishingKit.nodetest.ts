@@ -14,7 +14,7 @@ function createIdea(withProduction = true): IdeaRecord {
     ? ({
         title: 'الرجل الثالث',
         selectedHook: 'مو كل تمريرة للأمام هي الحل',
-        fullVoiceoverScript: 'راقب تحرك اللاعب الثالث.\\nهو من يفتح خط التمرير.',
+        fullVoiceoverScript: ['راقب تحرك اللاعب الثالث.', 'هو من يفتح خط التمرير.'].join(String.fromCharCode(10)),
         totalDurationSec: 8,
         targetAudienceAndPitch: 'للاعبين الذين يريدون قراءة الملعب أسرع.',
         thumbnailConcept: { headline: 'سر الرجل الثالث', visualComposition: 'لقطة ملعب' },
@@ -53,7 +53,7 @@ function createIdea(withProduction = true): IdeaRecord {
         en: {
           title: 'The Third-Man Run',
           selectedHook: 'The best pass is not always forward.',
-          fullVoiceoverScript: 'Watch the third man.\\nHe opens the passing lane.',
+          fullVoiceoverScript: ['Watch the third man.', 'He opens the passing lane.'].join(String.fromCharCode(10)),
           targetAudienceAndPitch: 'For players learning to scan before receiving.',
           captionAndHashtags: {
             caption: 'Watch the third player before the ball arrives.',
@@ -94,7 +94,7 @@ test('English publishing kit uses the English production channel and normalizes 
 
   assert.equal(kit.title, 'The Third-Man Run');
   assert.equal(kit.hook, 'The best pass is not always forward.');
-  assert.equal(kit.voiceoverScript, 'Watch the third man.\\nHe opens the passing lane.');
+  assert.equal(kit.voiceoverScript, ['Watch the third man.', 'He opens the passing lane.'].join(String.fromCharCode(10)));
   assert.deepEqual(kit.hashtags, ['#7v7', '#FootballTactics']);
   assert.equal(kit.pinnedComment, 'Would you play this first-time?');
   assert.ok(kit.finalRule.includes('Scan before receiving.'));
