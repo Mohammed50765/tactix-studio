@@ -330,6 +330,17 @@ export function buildCustomMatchFormatScenario(params: {
         facingDeg: 180,
       },
       {
+        id: 'match_carrier_clear_switch_lane',
+        timeSec: 5.15,
+        actorId: carrier.id,
+        type: 'move',
+        // The first passer must not drift into the diagonal switch lane.
+        targetX: (pivot.startX < 0 ? -1 : 1) * bounds.halfWidthM * 0.72,
+        targetZ: pivotCarry.z - 3.0,
+        pace: 'sprint',
+        facingDeg: pivot.startX < 0 ? -90 : 90,
+      },
+      {
         id: 'match_switch_to_wide',
         timeSec: 7.3,
         actorId: pivot.id,
