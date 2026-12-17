@@ -390,7 +390,7 @@ export function buildCustomMatchFormatScenario(params: {
       },
       {
         id: 'match_cutback_to_striker',
-        timeSec: 12.0,
+        timeSec: params.format === '6v6' ? 10.4 : 12.0,
         actorId: wide.id,
         type: 'pass',
         targetX: strikerReceive.x,
@@ -407,7 +407,7 @@ export function buildCustomMatchFormatScenario(params: {
       },
       {
         id: 'match_striker_shield_cutback',
-        timeSec: 14.2,
+        timeSec: params.format === '6v6' ? 12.8 : 14.2,
         actorId: striker.id,
         type: 'shield',
         targetX: strikerReceive.x,
@@ -417,7 +417,7 @@ export function buildCustomMatchFormatScenario(params: {
       },
       {
         id: 'match_striker_finish',
-        timeSec: 15.0,
+        timeSec: params.format === '6v6' ? 13.6 : 15.0,
         actorId: striker.id,
         type: 'shoot',
         targetX: goalTarget.x,
@@ -462,7 +462,7 @@ export function buildCustomMatchFormatScenario(params: {
   }
 
   const wideLabel = wide ? ' + انتقال للطرف وعرضية أرضية' : ' + تمريرة بينية للمهاجم';
-  const durationSec = wide ? 20.0 : 15.8;
+  const durationSec = wide ? (params.format === '6v6' ? 18.0 : 20.0) : 15.8;
   return {
     id: `custom-${params.format}-${homeForm}-vs-${awayForm}`,
     category: 'attacking',
@@ -496,7 +496,7 @@ export function buildCustomMatchFormatScenario(params: {
       { timeSec: 0.0, labelAr: '1) تنظيم الفريقين وبناء اللعب من الخلف', labelEn: '1) Team Shape & Build-Out' },
       { timeSec: 2.8, labelAr: '2) تمريرة آمنة للاعب المحوري', labelEn: '2) Named Receiver & First Touch' },
       { timeSec: wide ? 7.3 : 8.55, labelAr: wide ? '3) تحويل اللعب للطرف والتحرك بالكرة' : '3) تقدم المحور والتمريرة البينية', labelEn: wide ? '3) Switch to Wide Channel' : '3) Pivot Progression & Through Ball' },
-      { timeSec: wide ? 12.0 : 12.2, labelAr: wide ? '4) عرضية أرضية وإنهاء المهاجم' : '4) تمريرة في العمق وتسديدة المهاجم', labelEn: wide ? '4) Cutback & Striker Finish' : '4) Through Ball & Striker Finish' },
+      { timeSec: wide ? (params.format === '6v6' ? 10.4 : 12.0) : 12.2, labelAr: wide ? '4) عرضية وإنهاء المهاجم' : '4) تمريرة في العمق وتسديدة المهاجم', labelEn: wide ? '4) Cross & Striker Finish' : '4) Through Ball & Striker Finish' },
     ],
   };
 }
