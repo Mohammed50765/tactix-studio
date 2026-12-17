@@ -775,7 +775,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       const expectedPassContacts = scenario.matchFormat === '5v5' ? 1 : 2;
       assert.ok(
         realPassContacts.size >= expectedPassContacts,
-        `${scenario.id}: expected at least ${expectedPassContacts} real ball pass contacts, got ${realPassContacts.size}; last=${ballEngine.getState().lastEventLabel}`
+        `${scenario.id}: expected at least ${expectedPassContacts} real ball pass contacts, got ${realPassContacts.size}; passes=${[...realPassContacts].join(' | ')}; trace=${timelineTrace.join(' || ')}`
       );
       assert.ok(
         realShotContacts.size >= 1,
