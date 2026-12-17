@@ -5,8 +5,12 @@ import {
   TacticalSceneGraphBoundarySchema,
   validateMaydanProject,
 } from '../core/project/projectSchema';
-import { createMaydanProjectFromSceneGraph } from '../core/project/adapters';
+import {
+  createMaydanProjectFromHqProject,
+  createMaydanProjectFromSceneGraph,
+} from '../core/project/adapters';
 import type { TacticalSceneGraph } from '../humanMotionEngine/director/sceneGraph';
+import type { HqVideoProject } from '../hq/types';
 
 function validSceneGraph(): TacticalSceneGraph {
   const players = Array.from({ length: 14 }, (_, index) => {
@@ -243,5 +247,78 @@ describe('TacticalSceneGraph project adapter', () => {
     graph.players = graph.players.slice(0, 13);
     const project = createMaydanProjectFromSceneGraph(graph);
     expect(project.matchFormat).toBe('custom');
+  });
+});
+
+
+describe('MAYDAN HQ source adapter', () => {
+  it('preserves the full HQ project snapshot without pretending it is an HME scene graph', () => {
+    const hqProject = {
+      id: 'hq-project-001',
+      createdAt: 1_800_000_000_000,
+      updatedAt: 1_800_000_000_500,
+      status: 'approved',
+      titleAr: 'الخروج من الضغط',
+      titleEn: 'Press Escape',
+      pitchType: '7v7',
+      format: 'tactical_breakdown',
+      psychologyAngleAr: 'استدراج الخصم',
+      psychologyAngleEn: 'Invite the opponent',
+      tacticalSummaryAr: 'استدرج الضغط ثم انقل اللعب للجهة البعيدة.',
+      tacticalSummaryEn: 'Invite pressure and switch to the far side.',
+      hookCandidatesAr: [],
+      hookCandidatesEn: [],
+      selectedHookAr: 'اسحب الضغط أولاً',
+      selectedHookEn: 'Pull the press first',
+      loopBridgeAr: '',
+      loopBridgeEn: '',
+      qaScore: {
+        skipKiller: 18,
+        humanityAntiAi: 18,
+        visualPacing: 14,
+        tacticalAccuracy: 14,
+        seamlessLoop: 14,
+        shareCommentHook: 14,
+        total: 92,
+      },
+      qaRounds: 0,
+      revisions: [],
+      warRoomLog: [],
+      blueprint: {
+        id: 'blueprint-001',
+        pitchType: '7v7',
+        format: 'tactical_breakdown',
+        durationSec: 24,
+        freezeAtSec: 4,
+        scenes: [],
+      },
+      sfxTimeline: [],
+      publishPack: {
+        coverA_AR: '',
+        coverB_AR: '',
+        coverA_EN: '',
+        coverB_EN: '',
+        captionAR: '',
+        captionEN: '',
+        pinnedCommentAR: '',
+        pinnedCommentEN: '',
+        hashtagsAR: [],
+        hashtagsEN: [],
+      },
+      geometryChecksPassed: true,
+      geometryNotes: [],
+    } as unknown as HqVideoProject;
+
+    const project = createMaydanProjectFromHqProject(hqProject);
+
+    expect(project.id).toBe(hqProject.id);
+    expect(project.matchFormat).toBe('7v7');
+    expect(project.sceneGraph).toBeUndefined();
+    expect(project.sourceReferences).toEqual([
+      { system: 'hq-video-project', id: hqProject.id },
+    ]);
+    expect(project.legacySnapshots[0]?.payload).toEqual(hqProject);
+    expect(project.tacticalPlan?.confidence).toBe('unresolved');
+    expect(project.tacticalPlan?.uncertainties[0]).toContain('has not yet been compiled');
   });
 });

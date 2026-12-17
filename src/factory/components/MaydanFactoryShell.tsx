@@ -62,6 +62,8 @@ import { SettingsModal } from './SettingsModal';
 import { MaydanHqWorkspace } from '../../hq/components/MaydanHqWorkspace';
 import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
 import { HqVideoProject } from '../../hq/types';
+import { createMaydanProjectFromHqProject } from '../../core/project/adapters';
+import { getMaydanProjectRepository } from '../../core/project/projectRepository';
 
 type WorkspaceTab =
   | 'hq'
@@ -748,10 +750,27 @@ export const MaydanFactoryShell: React.FC = () => {
       setIdeas((prev) => [converted, ...prev]);
       setSelectedIdeaId(converted.id);
       setActiveTab('renderer');
+
+      let canonicalSaved = false;
+      try {
+        const canonicalProject = createMaydanProjectFromHqProject(project, {
+          language: reelLanguage,
+        });
+        await getMaydanProjectRepository().save(canonicalProject);
+        canonicalSaved = true;
+      } catch {
+        // Preserve the established HQ-to-Factory transfer even if the new
+        // canonical store is unavailable; the source HQ project remains saved.
+      }
+
       showToast(
-        reelLanguage === 'en'
-          ? `Sent "${project.titleEn}" Blueprint to the 3D Pitch Engine.`
-          : `تم إرسال «${project.titleAr}» إلى محرك الملعب الـ 3D بنجاح.`
+        canonicalSaved
+          ? reelLanguage === 'en'
+            ? `Sent "${project.titleEn}" to the 3D workspace and linked its canonical MAYDAN project.`
+            : `تم إرسال «${project.titleAr}» للاستوديو وربطه بمشروع MAYDAN الموحد.`
+          : reelLanguage === 'en'
+            ? `Sent "${project.titleEn}" to the 3D workspace; canonical sync will retry on the next save.`
+            : `تم إرسال «${project.titleAr}» للاستوديو؛ تعذرت المزامنة الموحدة حالياً.`
       );
     },
     [ideas, settings, reelLanguage, showToast]

@@ -1,3 +1,4 @@
+import type { HqVideoProject } from '../../hq/types';
 import type { TacticalSceneGraph } from '../../humanMotionEngine/director/sceneGraph';
 import {
   MaydanProjectSchema,
@@ -130,6 +131,91 @@ export function createMaydanProjectFromSceneGraph(
       includeVoiceover: false,
       ...options.exportSettings,
     },
+    revisions: [],
+  });
+}
+
+
+/**
+ * Converts an HQ project into the canonical envelope while preserving the
+ * complete original HQ object as a version-independent source snapshot.
+ *
+ * HQ's current blueprint format is not a Human Motion TacticalSceneGraph.
+ * This adapter therefore does NOT manufacture a scene graph or claim that
+ * HQ motion data is already executable by the Babylon.js engine.
+ */
+export function createMaydanProjectFromHqProject(
+  project: HqVideoProject,
+  options: { language?: 'ar' | 'en' } = {}
+): MaydanProject {
+  const language = options.language ?? project.audioLanguageGenerated ?? 'ar';
+  const title =
+    (language === 'ar' ? project.titleAr : project.titleEn).trim() ||
+    `MAYDAN HQ ${project.id}`;
+  const sourceText =
+    project.ceoBrief?.trim() ||
+    (language === 'ar' ? project.tacticalSummaryAr : project.tacticalSummaryEn);
+  const objective =
+    language === 'ar' ? project.tacticalSummaryAr : project.tacticalSummaryEn;
+  const scenePrinciples = project.blueprint.scenes
+    .map((scene) => (language === 'ar' ? scene.tacticalBeatAr : scene.tacticalBeatEn))
+    .filter((line) => line.trim().length > 0)
+    .slice(0, 80);
+  const exportDuration = Math.max(1, Math.min(3600, project.blueprint.durationSec || 30));
+
+  return MaydanProjectSchema.parse({
+    schemaVersion: 1,
+    id: project.id,
+    title,
+    description: objective,
+    createdAt: project.createdAt,
+    updatedAt: project.updatedAt,
+    language,
+    status: 'review',
+    matchFormat: project.pitchType,
+    teams: [
+      { id: 'home', name: 'MAYDAN', side: 'home' },
+      { id: 'away', name: 'Opposition', side: 'away' },
+    ],
+    tacticalBrief: {
+      sourceText,
+      objective,
+      context: 'content',
+      constraints: project.geometryNotes.slice(0, 40),
+    },
+    tacticalPlan: {
+      conceptId: `hq:${project.format}`,
+      confidence: 'unresolved',
+      principles: scenePrinciples,
+      uncertainties: [
+        'HQ blueprint is preserved as a source snapshot and has not yet been compiled into the HME TacticalSceneGraph.',
+        ...project.geometryNotes.slice(0, 79),
+      ],
+      unsupportedActions: [],
+    },
+    simulation: {
+      fixedStepHz: 60,
+      seed: 1,
+      deterministic: true,
+      performancePreset: 'balanced',
+    },
+    assets: [],
+    sourceReferences: [{ system: 'hq-video-project', id: project.id }],
+    legacySnapshots: [{
+      system: 'hq-video-project',
+      id: project.id,
+      capturedAt: Date.now(),
+      payload: project as unknown as Record<string, unknown>,
+    }],
+    exportSettings: {
+      aspect: '9:16',
+      fps: 30,
+      durationSec: exportDuration,
+      width: 1080,
+      height: 1920,
+      includeVoiceover: false,
+    },
+    userEdits: [],
     revisions: [],
   });
 }

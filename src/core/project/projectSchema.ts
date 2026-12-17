@@ -64,6 +64,20 @@ export const MaydanSourceReferenceSchema = z.object({
   id: NonEmptyIdSchema,
 });
 
+export const MaydanLegacySnapshotSchema = z.object({
+  system: z.enum([
+    'reel-project',
+    'hq-video-project',
+    'factory-idea',
+    'director-project',
+    'holosim-project',
+    'tactics-project',
+  ]),
+  id: NonEmptyIdSchema,
+  capturedAt: SafeTimestampSchema,
+  payload: z.record(z.string(), z.unknown()),
+});
+
 export const MaydanExportSettingsSchema = z.object({
   aspect: z.enum(['9:16', '16:9']).default('9:16'),
   fps: z.union([z.literal(30), z.literal(60)]).default(30),
@@ -297,6 +311,7 @@ export const MaydanProjectSchema = z
     assets: z.array(MaydanAssetReferenceSchema).max(1000).default([]),
     userEdits: z.array(MaydanUserEditSchema).max(5000).default([]),
     sourceReferences: z.array(MaydanSourceReferenceSchema).max(200).default([]),
+    legacySnapshots: z.array(MaydanLegacySnapshotSchema).max(100).default([]),
     exportSettings: MaydanExportSettingsSchema.default({
       aspect: '9:16',
       fps: 30,
@@ -340,6 +355,19 @@ export const MaydanProjectSchema = z
         });
       }
       seenSources.add(key);
+    });
+
+    const seenSnapshots = new Set<string>();
+    project.legacySnapshots.forEach((snapshot, index) => {
+      const key = `${snapshot.system}::${snapshot.id}`;
+      if (seenSnapshots.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['legacySnapshots', index],
+          message: 'Duplicate legacy snapshot.',
+        });
+      }
+      seenSnapshots.add(key);
     });
   });
 
