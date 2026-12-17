@@ -641,6 +641,40 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                 </span>
               </div>
 
+              <div className="rounded-lg border border-[#242B36] bg-[#0B0D10] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#D4AF37]">
+                    {isEn ? 'Shot navigator · Select a scene to edit' : 'التنقّل السريع بين اللقطات · اضغط للانتقال إلى التحرير'}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
+                    {pkg.scenes.length} {isEn ? 'scenes' : 'مشاهد'} · {pkg.totalDurationSec.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="flex min-h-[54px] gap-1.5 overflow-x-auto pb-1">
+                  {pkg.scenes.map((scene, sceneIndex) => (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById(`production-scene-${scene.id}`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      }
+                      title={isEn ? 'Jump to scene controls' : 'الانتقال إلى تحكمات هذا المشهد'}
+                      className="flex min-w-[84px] flex-col justify-between rounded-md border border-[#D4AF37]/25 bg-[#171C24] px-2 py-1.5 text-start hover:border-[#D4AF37]/70"
+                      style={{ flexGrow: Math.max(0.35, scene.endSec - scene.startSec), flexBasis: 0 }}
+                    >
+                      <span className="text-[10px] font-bold text-[#D4AF37]">
+                        {isEn ? `Shot ${sceneIndex + 1}` : `لقطة ${sceneIndex + 1}`}
+                      </span>
+                      <span className="font-mono-tabular text-[9px] text-[#94A3B8]" dir="ltr">
+                        {scene.startSec.toFixed(1)}–{scene.endSec.toFixed(1)}s
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-3">
                 {pkg.scenes.map((scene, idx) => (
                   <div
