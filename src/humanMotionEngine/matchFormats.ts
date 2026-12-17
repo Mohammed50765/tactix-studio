@@ -261,7 +261,11 @@ export function buildCustomMatchFormatScenario(params: {
     Math.max(pivot.startZ + 1.0, carrierCarry.z + 1.8)
   );
   const pivotCarry = point(pivotReceive.x * 0.62, pivotReceive.z + bounds.halfLengthM * 0.46);
-  const strikerReceive = point(striker.startX * 0.28, bounds.halfLengthM * 0.58);
+  // When a wide outlet exists, send the striker toward the far-side finishing pocket
+  // rather than into the congested central lane screened by the opposition pivot.
+  const strikerReceive = wide
+    ? point(Math.sign(wide.startX || 1) * bounds.halfWidthM * 0.52, bounds.halfLengthM * 0.65)
+    : point(striker.startX * 0.28, bounds.halfLengthM * 0.58);
   const goalTarget = point(0.55, bounds.halfLengthM - 0.45);
 
   const events: ScenarioEventCommand[] = [
