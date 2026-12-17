@@ -392,6 +392,7 @@ export function buildCustomMatchFormatScenario(params: {
         // into the striker's playable control window rather than pass through a body.
         passLoftType: 'loft-cross',
         desiredApexM: 4.4,
+        curveSpin: 0,
       },
       {
         id: 'match_striker_finish',

@@ -18,6 +18,7 @@ import {
   stepAthleteAwareness,
 } from './athleteReactionMath';
 import { BallInteractionEngine } from './ballInteractionEngine';
+import { solveBallisticPass } from './passingMath';
 import {
   applyFootballContactImpulse,
   canExecuteFootballContact,
@@ -1738,6 +1739,27 @@ test('Phase 5 — Human motion realism: cornering alignment, genuine arrival bra
     scene.dispose();
     engine.dispose();
   }
+});
+
+test('Short aerial cutbacks are drag-compensated to the target distance instead of overshooting', () => {
+  const pass = solveBallisticPass({
+    fromX: 4.5,
+    fromZ: 8.8,
+    targetX: 0,
+    targetZ: 13.6,
+    passLoftType: 'loft-cross',
+    desiredApexM: 4.4,
+    explicitCurveSpin: 0,
+  });
+  const targetDistanceM = Math.hypot(pass.targetX - 4.5, pass.targetZ - 8.8);
+  const dragFactor = (1 - Math.exp(-0.22 * pass.flightDurationSec)) / 0.22;
+  const predictedHorizontalTravelM = pass.powerMps * dragFactor;
+  assert.ok(pass.powerMps < 7.2, 'Short aerial crosses must be slower than the old hard-coded floor');
+  assert.ok(
+    Math.abs(predictedHorizontalTravelM - targetDistanceM) < 0.08,
+    `Expected aerial range ${targetDistanceM.toFixed(2)}m, predicted ${predictedHorizontalTravelM.toFixed(2)}m`
+  );
+  assert.equal(pass.curveSpin, 0);
 });
 
 test('Close-range pressing can win a real tackle without teleporting the authoritative ball', () => {

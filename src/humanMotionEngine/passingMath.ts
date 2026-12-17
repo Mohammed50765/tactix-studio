@@ -139,7 +139,10 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     if (lofted) {
       // Exact exponential air-drag distance integral: D = v0 * (1 - e^{-k T}) / k
       const dragFactor = (1 - Math.exp(-AIR_DRAG_COEFF * estFlightSec)) / AIR_DRAG_COEFF;
-      powerMps = Math.max(7.2, Math.min(27.5, finalDist / Math.max(0.25, dragFactor)));
+      // Short lofted cutbacks must not inherit a fixed high-speed floor: use the
+      // drag-compensated speed for their actual target range, with only a small
+      // playable lower bound for very short technical lobs.
+      powerMps = Math.max(3.5, Math.min(27.5, finalDist / Math.max(0.25, dragFactor)));
     } else {
       // Ground pass rolls under turf drag: choose snappy speed with safe residual arrival energy (~3.5-5 m/s)
       const arrivalResidual = passLoftType === 'through-ball' ? 2.4 : 4.2;
