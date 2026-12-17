@@ -125,7 +125,7 @@ export function buildPublishingKit(
     durationSec: production?.totalDurationSec ?? null,
     sceneCount: scenes.length,
     hook,
-    coverTitle: clean(language === 'en' ? english?.thumbnailConcept.headline : production?.thumbnailConcept.headline, title),
+    coverTitle: clean(language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept.headline, title),
     audiencePitch: language === 'en'
       ? clean(english?.targetAudienceAndPitch, production?.targetAudienceAndPitch ?? '')
       : production?.targetAudienceAndPitch ?? '',
