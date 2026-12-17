@@ -1,4 +1,5 @@
 import { AnalyzedRoleSpec, FootballProductionPlan, TacticalConceptId } from './footballIntelligence';
+import type { DribbleStyle } from '../types';
 import {
   createSceneGraphPlayer,
   inferActionExecutionMetadata,
@@ -27,6 +28,7 @@ interface DirectedConceptChoreography {
     powerMps?: number;
     loftMps?: number;
     curveSpin?: number;
+    dribbleStyle?: DribbleStyle;
     noteAr?: string;
     noteEn?: string;
   }>;
@@ -86,7 +88,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_lb', 6.4, 8.8, 175),
         ],
         actions: [
-          { id: 'tm_cm_adv', normTime: 0.03, beatIdx: 0, actorId: 'home_cm', type: 'move', targetX: -0.6, targetZ: -3.6, pace: 'jog' },
+          { id: 'tm_cm_adv', normTime: 0.03, beatIdx: 0, actorId: 'home_cm', type: 'dribble', targetX: -0.6, targetZ: -3.6, pace: 'jog', dribbleStyle: 'close-control' },
           { id: 'tm_st_chk', normTime: 0.05, beatIdx: 0, actorId: 'home_st', type: 'move', targetX: 0.2, targetZ: 0.8, pace: 'walk', facingDeg: 185 },
           { id: 'tm_cb_pin', normTime: 0.09, beatIdx: 0, actorId: 'away_cb', type: 'move', targetX: 0.8, targetZ: 2.6, pace: 'jockey', facingDeg: 180 },
           { id: 'tm_pass_wall', normTime: 0.28, beatIdx: 1, actorId: 'home_cm', type: 'pass', targetX: 0.2, targetZ: 0.8, targetActorId: 'home_st', powerMps: 12.6, loftMps: 0.15 },
@@ -111,7 +113,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_cb', 2.0, 11.0, 180),
         ],
         actions: [
-          { id: 'ov_rw_cut', normTime: 0.04, beatIdx: 0, actorId: 'home_rw', type: 'move', targetX: 5.0, targetZ: 4.6, pace: 'jog' },
+          { id: 'ov_rw_cut', normTime: 0.04, beatIdx: 0, actorId: 'home_rw', type: 'dribble', targetX: 5.0, targetZ: 4.6, pace: 'jog', dribbleStyle: 'body-feint' },
           { id: 'ov_lb_draw', normTime: 0.07, beatIdx: 0, actorId: 'away_lb', type: 'move', targetX: 6.2, targetZ: 6.2, pace: 'jockey', facingDeg: 170 },
           { id: 'ov_rb_sprint', normTime: 0.14, beatIdx: 0, actorId: 'home_rb', type: 'move', targetX: 11.4, targetZ: 12.4, pace: 'sprint' },
           { id: 'ov_pass_rb', normTime: 0.34, beatIdx: 1, actorId: 'home_rw', type: 'pass', targetX: 11.3, targetZ: 12.3, targetActorId: 'home_rb', powerMps: 14.2, loftMps: 0.2 },
@@ -136,7 +138,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_cam', -1.2, -0.5, 165),
         ],
         actions: [
-          { id: 'pt_opp_adv', normTime: 0.03, beatIdx: 0, actorId: 'away_cm', type: 'move', targetX: 4.1, targetZ: 3.4, pace: 'walk' },
+          { id: 'pt_opp_adv', normTime: 0.03, beatIdx: 0, actorId: 'away_cm', type: 'dribble', targetX: 4.1, targetZ: 3.4, pace: 'walk', dribbleStyle: 'close-control' },
           { id: 'pt_opp_rec', normTime: 0.06, beatIdx: 0, actorId: 'away_cam', type: 'move', targetX: -0.6, targetZ: 0.2, pace: 'jog', facingDeg: 35 },
           { id: 'pt_cdm_press', normTime: 0.08, beatIdx: 0, actorId: 'home_cdm', type: 'press', targetX: 3.7, targetZ: 2.0, pace: 'sprint' },
           { id: 'pt_cb_screen', normTime: 0.11, beatIdx: 0, actorId: 'home_cb', type: 'move', targetX: 1.4, targetZ: -1.4, pace: 'jog', facingDeg: 25 },
@@ -190,7 +192,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_cb', 0.2, 8.8, 178),
         ],
         actions: [
-          { id: 'ot_cm_drib', normTime: 0.04, beatIdx: 0, actorId: 'home_cm', type: 'move', targetX: 2.8, targetZ: -2.2, pace: 'jog' },
+          { id: 'ot_cm_drib', normTime: 0.04, beatIdx: 0, actorId: 'home_cm', type: 'dribble', targetX: 2.8, targetZ: -2.2, pace: 'jog', dribbleStyle: 'beat-defender' },
           { id: 'ot_pass_1', normTime: 0.26, beatIdx: 1, actorId: 'home_cm', type: 'pass', targetX: 5.0, targetZ: 2.0, targetActorId: 'home_st', powerMps: 12.2, loftMps: 0.15 },
           { id: 'ot_cm_go', normTime: 0.34, beatIdx: 1, actorId: 'home_cm', type: 'move', targetX: 1.8, targetZ: 8.8, pace: 'sprint' },
           { id: 'ot_pass_2', normTime: 0.54, beatIdx: 1, actorId: 'home_st', type: 'pass', targetX: 1.8, targetZ: 8.8, targetActorId: 'home_cm', powerMps: 13.0, loftMps: 0.18 },
@@ -212,12 +214,12 @@ function buildChoreographyForConcept(
           playerFromRole('away_cb', -0.2, 11.4, 180),
         ],
         actions: [
-          { id: 'cs_cm_probe', normTime: 0.04, beatIdx: 0, actorId: 'home_cm', type: 'move', targetX: -2.2, targetZ: -1.6, pace: 'walk', facingDeg: 45 },
+          { id: 'cs_cm_probe', normTime: 0.04, beatIdx: 0, actorId: 'home_cm', type: 'dribble', targetX: -2.2, targetZ: -1.6, pace: 'walk', facingDeg: 45, dribbleStyle: 'close-control' },
           { id: 'cs_rw_hold', normTime: 0.08, beatIdx: 0, actorId: 'home_rw', type: 'move', targetX: 10.6, targetZ: 6.2, pace: 'jog' },
           { id: 'cs_st_pin', normTime: 0.12, beatIdx: 0, actorId: 'home_st', type: 'move', targetX: -1.8, targetZ: 11.2, pace: 'jog' },
           { id: 'cs_switch', normTime: 0.30, beatIdx: 1, actorId: 'home_cm', type: 'pass', targetX: 10.4, targetZ: 6.4, targetActorId: 'home_rw', powerMps: 15.8, loftMps: 0.4 },
           { id: 'cs_lb_shift', normTime: 0.34, beatIdx: 1, actorId: 'away_lb', type: 'move', targetX: 7.4, targetZ: 11.4, pace: 'jockey', facingDeg: 155 },
-          { id: 'cs_rw_cut', normTime: 0.56, beatIdx: 2, actorId: 'home_rw', type: 'move', targetX: 4.8, targetZ: 14.8, pace: 'sprint' },
+          { id: 'cs_rw_cut', normTime: 0.56, beatIdx: 2, actorId: 'home_rw', type: 'dribble', targetX: 4.8, targetZ: 14.8, pace: 'sprint', dribbleStyle: 'inside-cut' },
           { id: 'cs_rw_shot', normTime: 0.86, beatIdx: 2, actorId: 'home_rw', type: 'shoot', targetX: -1.4, targetZ: 28.5, powerMps: 23.0, loftMps: 3.3, curveSpin: -2.2 },
         ],
       };
@@ -238,7 +240,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_cm', -5.4, 3.2, 185),
         ],
         actions: [
-          { id: 'pe_lcb_bait', normTime: 0.02, beatIdx: 0, actorId: 'home_lcb', type: 'move', targetX: -3.5, targetZ: -6.4, pace: 'walk' },
+          { id: 'pe_lcb_bait', normTime: 0.02, beatIdx: 0, actorId: 'home_lcb', type: 'dribble', targetX: -3.5, targetZ: -6.4, pace: 'walk', dribbleStyle: 'close-control' },
           { id: 'pe_aw_st_press', normTime: 0.04, beatIdx: 0, actorId: 'away_st', type: 'press', targetX: -3.0, targetZ: -4.4, pace: 'sprint' },
           { id: 'pe_lw_drop', normTime: 0.06, beatIdx: 0, actorId: 'home_lw', type: 'move', targetX: -7.4, targetZ: -2.8, pace: 'jog', facingDeg: 145 },
           { id: 'pe_aw_cm_shift', normTime: 0.08, beatIdx: 0, actorId: 'away_cm', type: 'move', targetX: -5.6, targetZ: -0.6, pace: 'jog', facingDeg: 185 },
@@ -254,12 +256,12 @@ function buildChoreographyForConcept(
           { id: 'pe_rw_stretch', normTime: 0.42, beatIdx: 1, actorId: 'home_rw', type: 'move', targetX: 8.0, targetZ: 5.8, pace: 'sprint', facingDeg: -10 },
 
           { id: 'pe_pass_rcb', normTime: 0.52, beatIdx: 2, actorId: 'home_cdm', type: 'pass', targetX: 4.4, targetZ: -8.2, targetActorId: 'home_rcb', powerMps: 12.4, loftMps: 0.15 },
-          { id: 'pe_rcb_carry', normTime: 0.59, beatIdx: 2, actorId: 'home_rcb', type: 'move', targetX: 5.2, targetZ: -4.8, pace: 'jog' },
+          { id: 'pe_rcb_carry', normTime: 0.59, beatIdx: 2, actorId: 'home_rcb', type: 'dribble', targetX: 5.2, targetZ: -4.8, pace: 'jog', dribbleStyle: 'body-feint' },
           { id: 'pe_st_depth', normTime: 0.60, beatIdx: 2, actorId: 'home_st', type: 'move', targetX: 2.0, targetZ: 12.2, pace: 'sprint' },
           { id: 'pe_aw_cm_recover', normTime: 0.62, beatIdx: 2, actorId: 'away_cm', type: 'move', targetX: 0.2, targetZ: 3.4, pace: 'sprint' },
           { id: 'pe_switch_rw', normTime: 0.69, beatIdx: 2, actorId: 'home_rcb', type: 'pass', targetX: 8.0, targetZ: 5.8, targetActorId: 'home_rw', powerMps: 15.6, loftMps: 0.42 },
 
-          { id: 'pe_rw_drive', normTime: 0.76, beatIdx: 3, actorId: 'home_rw', type: 'move', targetX: 5.4, targetZ: 13.0, pace: 'sprint' },
+          { id: 'pe_rw_drive', normTime: 0.76, beatIdx: 3, actorId: 'home_rw', type: 'dribble', targetX: 5.4, targetZ: 13.0, pace: 'sprint', dribbleStyle: 'inside-cut' },
           { id: 'pe_pass_st', normTime: 0.81, beatIdx: 3, actorId: 'home_rw', type: 'pass', targetX: 2.0, targetZ: 12.2, targetActorId: 'home_st', powerMps: 12.8, loftMps: 0.18 },
           { id: 'pe_st_set', normTime: 0.85, beatIdx: 3, actorId: 'home_st', type: 'move', targetX: 1.4, targetZ: 15.4, pace: 'jog' },
           { id: 'pe_st_shoot', normTime: 0.88, beatIdx: 3, actorId: 'home_st', type: 'shoot', targetX: -0.8, targetZ: 28.5, powerMps: 23.5, loftMps: 3.2, curveSpin: 1.8 },
@@ -279,7 +281,7 @@ function buildChoreographyForConcept(
           playerFromRole('away_cb', 1.2, 8.8, 175),
         ],
         actions: [
-          { id: 'wc_rw_cut', normTime: 0.04, beatIdx: 0, actorId: 'home_rw', type: 'move', targetX: 5.2, targetZ: 6.4, pace: 'jog' },
+          { id: 'wc_rw_cut', normTime: 0.04, beatIdx: 0, actorId: 'home_rw', type: 'dribble', targetX: 5.2, targetZ: 6.4, pace: 'jog', dribbleStyle: 'body-feint' },
           { id: 'wc_lb_trk', normTime: 0.05, beatIdx: 0, actorId: 'away_lb', type: 'move', targetX: 6.2, targetZ: 8.0, pace: 'jockey', facingDeg: 170 },
           { id: 'wc_st_run', normTime: 0.14, beatIdx: 0, actorId: 'home_st', type: 'move', targetX: 0.8, targetZ: 12.2, pace: 'sprint' },
           { id: 'wc_cb_trk', normTime: 0.16, beatIdx: 0, actorId: 'away_cb', type: 'move', targetX: 2.2, targetZ: 12.8, pace: 'jog', facingDeg: 185 },
@@ -329,7 +331,7 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     const meta = inferActionExecutionMetadata({ type: act.type, pace: act.pace });
 
     let facingDeg = act.facingDeg;
-    if (facingDeg === undefined && (act.type === 'pass' || act.type === 'shoot') && act.targetX !== undefined && act.targetZ !== undefined) {
+    if (facingDeg === undefined && (act.type === 'pass' || act.type === 'shoot' || act.type === 'dribble') && act.targetX !== undefined && act.targetZ !== undefined) {
       const actor = choreography.players.find((p) => p.id === act.actorId);
       if (actor) {
         facingDeg = headingBetween(actor.startX, actor.startZ, act.targetX, act.targetZ);
@@ -350,6 +352,7 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
       powerMps: act.powerMps,
       loftMps: act.loftMps,
       curveSpin: act.curveSpin,
+      dribbleStyle: act.dribbleStyle,
       noteAr: act.noteAr,
       noteEn: act.noteEn,
       executionSource: meta.executionSource,

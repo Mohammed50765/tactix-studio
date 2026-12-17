@@ -120,6 +120,12 @@ export function inferActionExecutionMetadata(
   if (cmd.type === 'shoot') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick (@0.634)' };
   }
+  if (cmd.type === 'dribble') {
+    return {
+      executionSource: 'procedural-approx',
+      clipOrMethodLabel: 'Stride-synchronized ball touches + contextual football dribble physics',
+    };
+  }
   if (cmd.type === 'receive') {
     return {
       executionSource: 'procedural-approx',
@@ -189,6 +195,10 @@ export function compileSceneGraphToScenario(
       powerMps: act.powerMps,
       loftMps: act.loftMps,
       curveSpin: act.curveSpin,
+      foot: act.foot,
+      dribbleStyle: act.dribbleStyle,
+      passLoftType: act.passLoftType,
+      desiredApexM: act.desiredApexM,
       noteAr: act.noteAr,
       noteEn: act.noteEn,
     }));

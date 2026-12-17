@@ -356,7 +356,7 @@ export interface ScenarioEventCommand {
   id: string;
   timeSec: number;
   actorId: string;
-  type: 'move' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept';
+  type: 'move' | 'dribble' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept';
   targetX?: number;
   targetZ?: number;
   targetActorId?: string;

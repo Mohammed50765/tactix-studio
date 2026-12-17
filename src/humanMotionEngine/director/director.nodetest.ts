@@ -5,7 +5,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { BallInteractionEngine } from '../ballInteractionEngine';
 import { CharacterActor } from '../characterActor';
-import { reconstructScenarioAtTime, stepScenarioSubstep } from '../scenarioTimeline';
+import { executeScenarioCommandOnActors, reconstructScenarioAtTime, stepScenarioSubstep } from '../scenarioTimeline';
 import { getTacticalScenarioById } from '../tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from '../tacticalScenarioEngine';
 import { buildAutonomousSceneGraph } from './autonomousDirector';
@@ -113,6 +113,64 @@ test('Phase 9 & 10: Autonomous Director + Cinematic Direction produces verified 
     if (abs > maxAmp) maxAmp = abs;
   }
   assert.ok(maxAmp > 0.05, `Expected non-silent SFX waveform amplitude, got ${maxAmp}`);
+});
+
+
+test('Dribble actions survive Director -> SceneGraph -> Scenario dispatch and produce controlled stride-synchronized ball touches', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'A winger takes on the fullback with a body feint, drives inside, and releases the overlapping runner.',
+    targetDurationSec: 12,
+    language: 'en',
+    aspect: '9:16',
+  });
+  const graph = buildAutonomousSceneGraph(plan);
+  const graphDribble = graph.actions.find((action) => action.type === 'dribble');
+  assert.ok(graphDribble, 'Autonomous Director must create an executable dribble action');
+  assert.equal(graphDribble?.dribbleStyle, 'body-feint');
+
+  const scenario = compileSceneGraphToScenario(graph);
+  const dribbleEvent = scenario.events.find((event) => event.type === 'dribble');
+  assert.ok(dribbleEvent, 'SceneGraph compiler must preserve dribble event type');
+  assert.equal(dribbleEvent?.dribbleStyle, 'body-feint');
+
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const player = scenario.players.find((p) => p.id === dribbleEvent!.actorId);
+  assert.ok(player);
+  if (!player || !dribbleEvent) {
+    scene.dispose();
+    engine.dispose();
+    return;
+  }
+
+  const actor = new CharacterActor(player, scene);
+  const ball = new BallInteractionEngine();
+  const heading = (player.startHeadingDeg * Math.PI) / 180;
+  ball.reset(
+    player.startX + Math.sin(heading) * 0.56,
+    player.startZ + Math.cos(heading) * 0.56,
+    player.id
+  );
+
+  try {
+    executeScenarioCommandOnActors(dribbleEvent, [actor], ball, true);
+    assert.equal(actor.getAgentState().dribbleStyle, 'body-feint');
+    const dt = 1 / 60;
+    const seenStyles = new Set<string>();
+    for (let frame = 0; frame < 90; frame++) {
+      actor.stepDeterministicLocomotion(dt);
+      const norm = new Map([[actor.id, actor.animationController.getActiveNormalizedTime()]]);
+      const state = ball.step(dt, [actor.getBallProxy()], norm, null, false);
+      if (state.activeDribbleStyle) seenStyles.add(state.activeDribbleStyle);
+    }
+    assert.ok(actor.getAgentState().z > player.startZ + 0.35, 'Dribble command must move the carrier forward');
+    assert.equal(ball.getState().ownerActorId, actor.id, 'Carrier must retain possession while dribbling');
+    assert.ok(seenStyles.has('body-feint'), 'Ball physics must apply the selected body-feint dribble style');
+  } finally {
+    actor.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
 });
 
 test('Phase 11: Quality Control detects injected defects (OOB spawn, player overlap, bad camera focus, oversized Arabic caption) and repairs cleanly within <= 2 passes', () => {

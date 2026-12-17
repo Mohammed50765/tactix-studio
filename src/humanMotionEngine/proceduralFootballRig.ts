@@ -179,17 +179,17 @@ export function createProceduralFootballerRig(
   };
 
   // Pelvis / Shorts block
-  const pelvis = MeshBuilder.CreateBox('pelvis_mesh', { width: 0.29, height: 0.16, depth: 0.19 }, scene);
+  const pelvis = MeshBuilder.CreateSphere('pelvis_mesh', { diameterX: 0.34, diameterY: 0.18, diameterZ: 0.22, segments: 16 }, scene);
   pelvis.position.set(0, 0.02, 0);
   registerMesh(pelvis, hips.node, matShorts);
 
   // Lower torso
-  const abdomen = MeshBuilder.CreateBox('abdomen_mesh', { width: 0.28, height: 0.24, depth: 0.18 }, scene);
+  const abdomen = MeshBuilder.CreateSphere('abdomen_mesh', { diameterX: 0.31, diameterY: 0.29, diameterZ: 0.205, segments: 18 }, scene);
   abdomen.position.set(0, 0.11, 0);
   registerMesh(abdomen, spine.node, matJersey);
 
   // Chest + Gold shoulder/chest stripes
-  const chestBox = MeshBuilder.CreateBox('chest_mesh', { width: 0.35, height: 0.27, depth: 0.21 }, scene);
+  const chestBox = MeshBuilder.CreateSphere('chest_mesh', { diameterX: 0.39, diameterY: 0.31, diameterZ: 0.235, segments: 18 }, scene);
   chestBox.position.set(0, 0.12, 0);
   registerMesh(chestBox, chest.node, matJersey);
 
@@ -651,7 +651,7 @@ export function createProceduralFootballerRig(
     animationClipNames: animationGroups.map((g) => g.name),
     characterHeightM: 1.8,
     loadedAt: Date.now(),
-    warnings: ['Fallback procedural athlete: articulated unskinned rig with added proportional muscle volumes and subtle forearm vascular detailing.'],
+    warnings: [`Fallback procedural athlete: ${meshes.length} articulated unskinned meshes with proportional muscle volumes and subtle forearm vascular detailing.`],
     skinning: {
       isSkinned: false,
       skinnedMeshCount: 0,

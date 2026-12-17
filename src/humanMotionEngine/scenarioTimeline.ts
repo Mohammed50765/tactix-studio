@@ -118,6 +118,30 @@ export function executeScenarioCommandOnActors(
       isIntercepting: false,
       dribbleStyle: cmd.dribbleStyle ?? null,
     });
+  } else if (cmd.type === 'dribble') {
+    // A dribble is a carrier movement command, not a pass/shot one-shot.
+    // Keep it locked against team-cooperation overrides while the scripted carry is active.
+    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.65);
+    const st = actor.getAgentState();
+    const headingRad = (cmd.facingDeg ?? st.headingDeg) * (Math.PI / 180);
+    const fallbackDistance = cmd.pace === 'sprint' ? 5.2 : cmd.pace === 'walk' ? 2.4 : 3.8;
+    const targetX = cmd.targetX ?? st.x + Math.sin(headingRad) * fallbackDistance;
+    const targetZ = cmd.targetZ ?? st.z + Math.cos(headingRad) * fallbackDistance;
+    const dx = targetX - st.x;
+    const dz = targetZ - st.z;
+    const targetHeadingDeg = Math.hypot(dx, dz) > 0.12
+      ? (Math.atan2(dx, dz) * 180) / Math.PI
+      : st.headingDeg;
+    actor.setMoveCommand({
+      targetX,
+      targetZ,
+      pace: cmd.pace ?? 'jog',
+      facingOverrideDeg: cmd.facingDeg ?? targetHeadingDeg,
+      isShielding: false,
+      isIntercepting: false,
+      // Null lets BallPhysics choose a contextual close-control / cut / beat-defender style.
+      dribbleStyle: cmd.dribbleStyle ?? null,
+    });
   } else if (cmd.type === 'hold_face') {
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.1);
     actor.setMoveCommand({

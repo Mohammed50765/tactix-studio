@@ -32,7 +32,7 @@ export const VERIFIED_CHARACTER_PROFILES: CharacterProfileSpec[] = [
     targetHeightM: 1.8,
     isDefault: true,
     notes:
-      'Matte porcelain faceless athletic mannequin with 5 GPU-skinned meshes (Body, Jersey, Shorts, Socks, Boots), 2K PBR kit textures, and 67-bone Mixamo skeleton.',
+      'Faceless athletic humanoid with 5 GPU-skinned meshes (Body, Jersey, Shorts, Socks, Boots), 2K PBR kit textures, and 67-bone Mixamo skeleton; exposed body finish uses a restrained natural skin tint.',
   },
   {
     id: 'xbot-maydan-skinned',
@@ -74,7 +74,7 @@ export const MAYDAN_TEAM_KITS: Record<TeamSide, TeamKitPalette> = {
 /**
  * Clones and applies team-coded athletic PBR materials so multi-player instances share base geometry
  * while keeping Home (Black/Gold MIDAN) vs Away (Deep Crimson) team differentiation and preserving
- * the smooth matte porcelain faceless body + white boots across all players.
+ * a smooth faceless athletic body finish + white boots across all players.
  */
 export function applyTeamAthleticKitFinish(
   meshes: AbstractMesh[],
@@ -103,10 +103,11 @@ export function applyTeamAthleticKitFinish(
       if (!cloned) {
         cloned = mat.clone(cacheKey) as PBRMaterial;
         if (isPorcelainBody) {
-          cloned.albedoColor = Color3.FromHexString('#ECEFF4');
-          cloned.metallic = 0.03;
-          cloned.roughness = 0.56;
-          cloned.emissiveColor = Color3.FromHexString('#E2E8F0').scale(0.06);
+          // Keep the head fully faceless; give the exposed athletic body a restrained natural skin tone.
+          cloned.albedoColor = Color3.FromHexString('#E8C2A5');
+          cloned.metallic = 0.0;
+          cloned.roughness = 0.62;
+          cloned.emissiveColor = Color3.FromHexString('#79513D').scale(0.018);
         } else if (isBoots) {
           cloned.albedoColor = Color3.FromHexString('#FFFFFF');
           cloned.metallic = 0.14;
