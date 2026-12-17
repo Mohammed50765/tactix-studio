@@ -11,11 +11,14 @@ import {
   CAMERA_YAW_MIN,
   CAMERA_ROLL_MAX,
   CAMERA_ROLL_MIN,
+  CAMERA_FOCUS_MIN,
+  CAMERA_FOCUS_MAX,
   getCameraFramingPresetId,
   getSceneCameraDefaults,
   normalizeSceneCameraPitch,
   normalizeSceneCameraYaw,
   normalizeSceneCameraRoll,
+  normalizeSceneCameraFocus,
   normalizeSceneCameraZoom,
 } from './sceneDirectorControls';
 
@@ -57,10 +60,17 @@ test('invalid camera angles return safe neutral values', () => {
 });
 
 test('scene camera defaults mirror the renderer shot sequence, including zoom', () => {
-  assert.deepEqual(getSceneCameraDefaults(0, 5), { zoom: 1.03, pitchDeg: 54, yawDeg: -2.2, rollDeg: -1.1 });
-  assert.deepEqual(getSceneCameraDefaults(1, 5), { zoom: 0.91, pitchDeg: 61, yawDeg: 0.5, rollDeg: 0 });
-  assert.deepEqual(getSceneCameraDefaults(2, 5), { zoom: 1.02, pitchDeg: 52, yawDeg: 4.2, rollDeg: 2.1 });
-  assert.deepEqual(getSceneCameraDefaults(3, 5), { zoom: 0.9, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2 });
-  assert.deepEqual(getSceneCameraDefaults(3, 5, true), { zoom: 0.98, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2 });
-  assert.deepEqual(getSceneCameraDefaults(4, 5), { zoom: 0.92, pitchDeg: 62, yawDeg: 0, rollDeg: 0 });
+  assert.deepEqual(getSceneCameraDefaults(0, 5), { zoom: 1.03, pitchDeg: 54, yawDeg: -2.2, rollDeg: -1.1, focusX: 0.5, focusY: 0.52 });
+  assert.deepEqual(getSceneCameraDefaults(1, 5), { zoom: 0.91, pitchDeg: 61, yawDeg: 0.5, rollDeg: 0, focusX: 0.5, focusY: 0.52 });
+  assert.deepEqual(getSceneCameraDefaults(2, 5), { zoom: 1.02, pitchDeg: 52, yawDeg: 4.2, rollDeg: 2.1, focusX: 0.5, focusY: 0.52 });
+  assert.deepEqual(getSceneCameraDefaults(3, 5), { zoom: 0.9, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2, focusX: 0.5, focusY: 0.58 });
+  assert.deepEqual(getSceneCameraDefaults(3, 5, true), { zoom: 0.98, pitchDeg: 55, yawDeg: -2.6, rollDeg: -1.2, focusX: 0.5, focusY: 0.52 });
+  assert.deepEqual(getSceneCameraDefaults(4, 5), { zoom: 0.92, pitchDeg: 62, yawDeg: 0, rollDeg: 0, focusX: 0.5, focusY: 0.52 });
+});
+
+test('camera focus is clamped inside the safe projection window', () => {
+  assert.equal(normalizeSceneCameraFocus(-1), CAMERA_FOCUS_MIN);
+  assert.equal(normalizeSceneCameraFocus(1), CAMERA_FOCUS_MAX);
+  assert.equal(normalizeSceneCameraFocus(0.537), 0.54);
+  assert.equal(normalizeSceneCameraFocus(Number.NaN), 0.5);
 });
