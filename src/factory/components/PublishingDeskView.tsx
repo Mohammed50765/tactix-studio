@@ -48,6 +48,10 @@ function safeFilename(value: string): string {
   return cleaned || 'maydan_publishing_kit';
 }
 
+function normalizeEscapedLineBreaks(value: string): string {
+  return value.replace(/\\n/g, '\n');
+}
+
 export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
   ideas,
   selectedIdea,
@@ -96,7 +100,14 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
 
   const downloadKit = (): void => {
     if (!selectedIdea || !kit) return;
-    const blob = new Blob([formatPublishingKitMarkdown(kit)], { type: 'text/markdown;charset=utf-8' });
+    const exportKit = {
+      ...kit,
+      voiceoverScript: normalizeEscapedLineBreaks(kit.voiceoverScript),
+      caption: normalizeEscapedLineBreaks(kit.caption),
+      pinnedComment: normalizeEscapedLineBreaks(kit.pinnedComment),
+      finalRule: normalizeEscapedLineBreaks(kit.finalRule),
+    };
+    const blob = new Blob([formatPublishingKitMarkdown(exportKit)], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -108,17 +119,20 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
     onNotify(isEn ? 'Publishing kit downloaded.' : 'تم تنزيل ملف تجهيز النشر.');
   };
 
-  const card = (title: string, value: string, label: string, icon: React.ReactNode, dir: 'rtl' | 'ltr' = isEn ? 'ltr' : 'rtl') => (
-    <section className="min-w-0 rounded-xl border border-white/[0.08] bg-[#12161D] p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#F4F5F7]">{icon}{title}</h3>
-        <button type="button" onClick={() => void copy(label, value)} className="inline-flex items-center gap-1 rounded-lg border border-[#F5C518]/30 px-2.5 py-1.5 text-[11px] font-bold text-[#F5C518] hover:bg-[#F5C518]/10">
-          <Clipboard className="h-3.5 w-3.5" />{isEn ? 'Copy' : 'نسخ'}
-        </button>
-      </div>
-      <p dir={dir} className="whitespace-pre-wrap break-words text-xs leading-7 text-[#CBD5E1]">{value || (isEn ? 'Not prepared yet.' : 'لم يتم تجهيزه بعد.')}</p>
-    </section>
-  );
+  const card = (title: string, value: string, label: string, icon: React.ReactNode, dir: 'rtl' | 'ltr' = isEn ? 'ltr' : 'rtl') => {
+    const normalizedValue = normalizeEscapedLineBreaks(value);
+    return (
+      <section className="min-w-0 rounded-xl border border-white/[0.08] bg-[#12161D] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-extrabold text-[#F4F5F7]">{icon}{title}</h3>
+          <button type="button" onClick={() => void copy(label, normalizedValue)} className="inline-flex items-center gap-1 rounded-lg border border-[#F5C518]/30 px-2.5 py-1.5 text-[11px] font-bold text-[#F5C518] hover:bg-[#F5C518]/10">
+            <Clipboard className="h-3.5 w-3.5" />{isEn ? 'Copy' : 'نسخ'}
+          </button>
+        </div>
+        <p dir={dir} className="whitespace-pre-wrap break-words text-xs leading-7 text-[#CBD5E1]">{normalizedValue || (isEn ? 'Not prepared yet.' : 'لم يتم تجهيزه بعد.')}</p>
+      </section>
+    );
+  };
 
   if (!selectedIdea || !kit) {
     return (
@@ -154,7 +168,7 @@ export const PublishingDeskView: React.FC<PublishingDeskViewProps> = ({
           <div className="flex flex-wrap gap-2 shrink-0">
             <select aria-label={isEn ? 'Change selected idea' : 'تغيير الفكرة'} value={selectedIdea.id} onChange={(event) => {
               const idea = ideas.find((item) => item.id === event.target.value);
-              if (idea) { setChecked({}); onSelectIdea(idea); }
+              if (idea) onSelectIdea(idea);
             }} className="max-w-[230px] rounded-lg border border-white/[0.12] bg-[#090B0E] px-2.5 py-2 text-xs text-[#F4F5F7]">
               {ideas.slice(0, 100).map((idea) => <option key={idea.id} value={idea.id}>#{idea.serialNumber} · {idea.title}</option>)}
             </select>
