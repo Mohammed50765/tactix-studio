@@ -25,7 +25,7 @@ const CHECKLIST = [
 ] as const;
 
 function safeFilename(value: string): string {
-  const cleaned = value.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\\s+/g, '_').slice(0, 60);
+  const cleaned = value.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_').slice(0, 60);
   return cleaned || 'maydan_publishing_kit';
 }
 
