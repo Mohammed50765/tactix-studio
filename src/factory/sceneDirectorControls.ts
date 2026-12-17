@@ -9,6 +9,9 @@ export const CAMERA_FRAMING_PRESETS = [
     labelAr: 'واسعة تكتيكية',
     labelEn: 'Wide tactical',
     zoom: 0.88,
+    pitchDeg: 68,
+    yawDeg: 0,
+    rollDeg: 0,
     noteAr: 'لقطة واسعة تُظهر خطوط التمرير والتمركز والمساحات خلف الضغط.',
     noteEn: 'Wide tactical frame showing passing lanes, team shape and space behind the press.',
   },
@@ -17,6 +20,9 @@ export const CAMERA_FRAMING_PRESETS = [
     labelAr: 'بث متوازنة',
     labelEn: 'Balanced broadcast',
     zoom: 0.94,
+    pitchDeg: 54,
+    yawDeg: 0,
+    rollDeg: 0,
     noteAr: 'زاوية بث متوازنة تُبقي حامل الكرة وخياراته القريبة داخل إطار واضح.',
     noteEn: 'Balanced broadcast framing keeps the ball carrier and nearby options clearly visible.',
   },
@@ -25,6 +31,9 @@ export const CAMERA_FRAMING_PRESETS = [
     labelAr: 'تفصيل سينمائي',
     labelEn: 'Cinematic detail',
     zoom: 1.08,
+    pitchDeg: 44,
+    yawDeg: 3,
+    rollDeg: 1.5,
     noteAr: 'تقريب سينمائي على اللاعب المستهدف مع الحفاظ على سياق الحركة والضغط.',
     noteEn: 'Cinematic push-in on the target player while retaining enough context around the action.',
   },
@@ -44,4 +53,48 @@ export function getCameraFramingPresetId(value: number): CameraFramingPresetId |
     (candidate) => Math.abs(candidate.zoom - zoom) <= CAMERA_ZOOM_STEP / 2
   );
   return preset?.id ?? null;
+}
+
+export const CAMERA_PITCH_MIN = 38;
+export const CAMERA_PITCH_MAX = 72;
+export const CAMERA_YAW_MIN = -16;
+export const CAMERA_YAW_MAX = 16;
+export const CAMERA_ROLL_MIN = -7;
+export const CAMERA_ROLL_MAX = 7;
+
+export interface SceneCameraDefaults {
+  pitchDeg: number;
+  yawDeg: number;
+  rollDeg: number;
+}
+
+/** Mirrors the broadcast camera defaults used by evaluateFactoryReelFrame. */
+export function getSceneCameraDefaults(index: number, sceneCount: number): SceneCameraDefaults {
+  const safeIndex = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0;
+  const safeCount = Number.isFinite(sceneCount) ? Math.max(1, Math.floor(sceneCount)) : 1;
+  const isLast = safeIndex === safeCount - 1;
+
+  return {
+    pitchDeg: safeIndex === 0 ? 54 : safeIndex === 1 ? 61 : safeIndex === 2 ? 52 : isLast ? 62 : 55,
+    yawDeg: safeIndex === 0 ? -2.2 : safeIndex === 1 ? 0.5 : safeIndex === 2 ? 4.2 : isLast ? 0 : -2.6,
+    rollDeg: safeIndex === 0 ? -1.1 : safeIndex === 1 ? 0 : safeIndex === 2 ? 2.1 : isLast ? 0 : -1.2,
+  };
+}
+
+function clampAndRound(value: number, min: number, max: number, decimals: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  const factor = 10 ** decimals;
+  return Math.round(Math.min(max, Math.max(min, value)) * factor) / factor;
+}
+
+export function normalizeSceneCameraPitch(value: number): number {
+  return clampAndRound(value, CAMERA_PITCH_MIN, CAMERA_PITCH_MAX, 0, 55);
+}
+
+export function normalizeSceneCameraYaw(value: number): number {
+  return clampAndRound(value, CAMERA_YAW_MIN, CAMERA_YAW_MAX, 1, 0);
+}
+
+export function normalizeSceneCameraRoll(value: number): number {
+  return clampAndRound(value, CAMERA_ROLL_MIN, CAMERA_ROLL_MAX, 1, 0);
 }
