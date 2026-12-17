@@ -3,6 +3,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { BallInteractionEngine } from './ballInteractionEngine';
 import { selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
+import { resolveFootballShotProfile } from './ballPhysicsMath';
 import { resolveActorSeparations } from './locomotionMath';
 import { solveBallisticPass } from './passingMath';
 import {
@@ -139,7 +140,7 @@ export function executeScenarioCommandOnActors(
       pace,
       facingOverrideDeg: cmd.facingDeg ?? null,
       isShielding: false,
-      isIntercepting: false,
+      isIntercepting: cmd.type === 'press',
       dribbleStyle: cmd.dribbleStyle ?? null,
     });
   } else if (cmd.type === 'dribble') {
@@ -314,6 +315,25 @@ export function executeScenarioCommandOnActors(
         ballState.z
       );
     const oneShotState = cmd.type === 'shoot' ? 'kick' : 'pass';
+    if (cmd.type === 'shoot') {
+      const shotTargetX = solvedTargetX ?? 0;
+      const shotTargetZ =
+        solvedTargetZ ?? (actor.team === 'home' ? bounds.halfLengthM : -bounds.halfLengthM);
+      const profile = resolveFootballShotProfile({
+        fromX: st.x,
+        fromZ: st.z,
+        targetX: shotTargetX,
+        targetZ: shotTargetZ,
+        actorSpeedMps: st.speedMps,
+        technique: cmd.shotTechnique ?? 'auto',
+      });
+      solvedPower = cmd.powerMps ?? profile.powerMps;
+      solvedLoft = cmd.loftMps ?? profile.loftMps;
+      solvedCurve = cmd.curveSpin ?? profile.curveSpin;
+      solvedTargetX = shotTargetX;
+      solvedTargetZ = shotTargetZ;
+    }
+
     const triggerInfo = actor.animationController.triggerOneShot(
       oneShotState,
       deterministicReplay,
@@ -429,13 +449,20 @@ export function stepScenarioSubstep(
       for (const dir of directives) {
         const actor = ctx.actors.find((a) => a.id === dir.actorId);
         if (!actor) continue;
+        const actorState = actor.getAgentState();
+        const isNearBall =
+          Math.hypot(actorState.x - currentBall.x, actorState.z - currentBall.z) <= 2.35;
         actor.setMoveCommand({
           targetX: dir.targetX,
           targetZ: dir.targetZ,
           pace: dir.pace,
           facingOverrideDeg: dir.facingOverrideDeg,
           isShielding: false,
-          isIntercepting: false,
+          // A pressing defender only enters a tackle/interception stance inside challenge range.
+          isIntercepting:
+            dir.behaviorTag === 'press-carrier' &&
+            currentBall.ownerActorId !== actor.id &&
+            isNearBall,
         });
       }
     }

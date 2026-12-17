@@ -380,9 +380,7 @@ export function buildCustomMatchFormatScenario(params: {
         type: 'shoot',
         targetX: goalTarget.x,
         targetZ: goalTarget.z,
-        powerMps: 23.2,
-        loftMps: 2.8,
-        curveSpin: 1.2,
+        shotTechnique: 'placed',
       }
     );
   } else {
@@ -416,9 +414,7 @@ export function buildCustomMatchFormatScenario(params: {
         type: 'shoot',
         targetX: goalTarget.x,
         targetZ: goalTarget.z,
-        powerMps: 22.6,
-        loftMps: 2.6,
-        curveSpin: 1.0,
+        shotTechnique: 'placed',
       }
     );
   }

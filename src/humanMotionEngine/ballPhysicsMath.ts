@@ -6,6 +6,7 @@ import {
   FootballActionType,
   MAYDAN_3D_PITCH_BOUNDS,
   PitchZoneBounds,
+  ShotTechnique,
 } from './types';
 
 export interface BallActorProxy {
@@ -186,6 +187,72 @@ export function canExecuteFootballContact(
   return ball.ownerActorId === actor.id;
 }
 
+export interface FootballShotProfileInput {
+  fromX: number;
+  fromZ: number;
+  targetX: number;
+  targetZ: number;
+  actorSpeedMps?: number;
+  technique?: ShotTechnique;
+}
+
+export interface FootballShotProfile {
+  technique: Exclude<ShotTechnique, 'auto'>;
+  distanceM: number;
+  powerMps: number;
+  loftMps: number;
+  curveSpin: number;
+}
+
+/**
+ * Calibrates an authored shot from range, approach speed and requested technique.
+ * Explicit scenario power/loft still override this profile at the command layer.
+ */
+export function resolveFootballShotProfile(input: FootballShotProfileInput): FootballShotProfile {
+  const distanceM = Math.max(1, Math.hypot(input.targetX - input.fromX, input.targetZ - input.fromZ));
+  const approach = Math.max(0, Math.min(8.4, input.actorSpeedMps ?? 0));
+  const requested = input.technique ?? 'auto';
+  const technique: Exclude<ShotTechnique, 'auto'> =
+    requested === 'auto'
+      ? distanceM < 10.5 ? 'placed' : distanceM > 23 ? 'power' : 'placed'
+      : requested;
+
+  if (technique === 'chip') {
+    return {
+      technique,
+      distanceM: Number(distanceM.toFixed(2)),
+      powerMps: Number(Math.max(15.5, Math.min(21.5, 15.2 + distanceM * 0.19 + approach * 0.05)).toFixed(2)),
+      loftMps: Number(Math.max(4.8, Math.min(6.8, 4.7 + distanceM * 0.055)).toFixed(2)),
+      curveSpin: 0,
+    };
+  }
+  if (technique === 'power') {
+    return {
+      technique,
+      distanceM: Number(distanceM.toFixed(2)),
+      powerMps: Number(Math.max(23.5, Math.min(31.5, 23.0 + distanceM * 0.18 + approach * 0.08)).toFixed(2)),
+      loftMps: Number(Math.max(0.85, Math.min(1.75, 0.75 + distanceM * 0.035)).toFixed(2)),
+      curveSpin: 0,
+    };
+  }
+  if (technique === 'curl') {
+    return {
+      technique,
+      distanceM: Number(distanceM.toFixed(2)),
+      powerMps: Number(Math.max(19.0, Math.min(28.0, 18.6 + distanceM * 0.24 + approach * 0.08)).toFixed(2)),
+      loftMps: Number(Math.max(1.35, Math.min(2.6, 1.25 + distanceM * 0.045)).toFixed(2)),
+      curveSpin: input.targetX >= input.fromX ? -2.0 : 2.0,
+    };
+  }
+  return {
+    technique: 'placed',
+    distanceM: Number(distanceM.toFixed(2)),
+    powerMps: Number(Math.max(16.8, Math.min(24.5, 17.0 + distanceM * 0.29 + approach * 0.1)).toFixed(2)),
+    loftMps: Number(Math.max(0.85, Math.min(1.65, 0.82 + distanceM * 0.032)).toFixed(2)),
+    curveSpin: 0,
+  };
+}
+
 /**
  * Applies the physical ball impulse or velocity absorption at the exact foot-contact moment.
  */
@@ -348,6 +415,49 @@ export function stepBallPhysics(
   if (prev.ownerActorId) {
     const owner = actors.find((a) => a.id === prev.ownerActorId);
     if (owner) {
+      const ownerIsStriking =
+        owner.activeAction === 'pass' || owner.activeAction === 'kick';
+      if (!ownerIsStriking && (prev.firstTouchCushionSec ?? 0) <= 0.08) {
+        const ownerSpeed = Math.hypot(owner.vx, owner.vz);
+        for (const challenger of actors) {
+          if (
+            challenger.team === owner.team ||
+            !challenger.isIntercepting ||
+            challenger.id === prev.lastTouchActorId
+          ) continue;
+          const dx = prev.x - challenger.x;
+          const dz = prev.z - challenger.z;
+          const ballReach = Math.hypot(dx, dz);
+          const bodyDistance = Math.hypot(owner.x - challenger.x, owner.z - challenger.z);
+          const reachM = owner.isShielding ? 0.48 : 0.78;
+          const approachSpeed = ballReach > 0.02
+            ? (challenger.vx * dx + challenger.vz * dz) / ballReach
+            : Math.hypot(challenger.vx, challenger.vz);
+          // A clean poke tackle requires a real nearby challenge and forward approach.
+          // The authoritative ball stays at its current world position: no player-foot teleport.
+          if (
+            ballReach <= reachM &&
+            bodyDistance <= 1.3 &&
+            approachSpeed >= 0.35 &&
+            ownerSpeed < 7.8
+          ) {
+            return {
+              ...prev,
+              vx: challenger.vx * 0.22,
+              vy: 0,
+              vz: challenger.vz * 0.22,
+              possessionState: 'controlled',
+              ownerActorId: challenger.id,
+              lastTouchActorId: challenger.id,
+              lastEventLabel: `Clean tackle / dispossession (${challenger.id})`,
+              firstTouchCushionSec: 0.3,
+              dribbleTouchCooldownSec: 0.22,
+              heavyTouchRecoverySec: 0,
+              activeDribbleStyle: null,
+            };
+          }
+        }
+      }
       const headingRad = (owner.headingDeg * Math.PI) / 180;
       const fwdX = Math.sin(headingRad);
       const fwdZ = Math.cos(headingRad);

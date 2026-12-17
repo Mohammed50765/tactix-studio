@@ -22,6 +22,7 @@ import {
   applyFootballContactImpulse,
   canExecuteFootballContact,
   createInitialBallState,
+  resolveFootballShotProfile,
   selectPreferredStrikeFoot,
   shouldExecuteContactAction,
   stepBallPhysics,
@@ -1634,6 +1635,45 @@ test('Phase 5 — Human motion realism: cornering alignment, genuine arrival bra
     scene.dispose();
     engine.dispose();
   }
+});
+
+test('Close-range pressing can win a real tackle without teleporting the authoritative ball', () => {
+  const liveBall = createInitialBallState(0, 0.56, 'home_8');
+  const owner = {
+    id: 'home_8', team: 'home' as const, x: 0, z: 0,
+    vx: 0, vz: 0, headingDeg: 0, isShielding: false,
+  };
+  const presser = {
+    id: 'away_6', team: 'away' as const, x: 0, z: 1.1,
+    vx: 0, vz: -2.0, headingDeg: 180, isIntercepting: true,
+  };
+  const next = stepBallPhysics(liveBall, [owner, presser], 1 / 60);
+  assert.equal(next.ownerActorId, 'away_6');
+  assert.equal(next.lastTouchActorId, 'away_6');
+  assert.ok(Math.hypot(next.x - liveBall.x, next.z - liveBall.z) < 0.001);
+  assert.match(next.lastEventLabel, /Clean tackle/);
+});
+
+test('Shot profiles react to range and technique instead of using one fixed kick strength', () => {
+  const closePlaced = resolveFootballShotProfile({
+    fromX: 0, fromZ: 12, targetX: 0.5, targetZ: 18,
+    actorSpeedMps: 1.2, technique: 'placed',
+  });
+  const farPower = resolveFootballShotProfile({
+    fromX: 0, fromZ: 0, targetX: 1.2, targetZ: 25,
+    actorSpeedMps: 4.8, technique: 'power',
+  });
+  const chip = resolveFootballShotProfile({
+    fromX: 0, fromZ: 10, targetX: 0, targetZ: 18,
+    actorSpeedMps: 0, technique: 'chip',
+  });
+  const curl = resolveFootballShotProfile({
+    fromX: -8, fromZ: 10, targetX: 0, targetZ: 25,
+    actorSpeedMps: 3, technique: 'curl',
+  });
+  assert.ok(farPower.powerMps > closePlaced.powerMps);
+  assert.ok(chip.loftMps > closePlaced.loftMps * 2.5);
+  assert.notEqual(curl.curveSpin, 0);
 });
 
 test('Ball ownership is authoritative: non-carriers cannot spawn remote passes or teleported receptions', () => {

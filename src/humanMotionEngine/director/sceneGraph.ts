@@ -195,6 +195,7 @@ export function compileSceneGraphToScenario(
       powerMps: act.powerMps,
       loftMps: act.loftMps,
       curveSpin: act.curveSpin,
+      shotTechnique: act.shotTechnique,
       foot: act.foot,
       dribbleStyle: act.dribbleStyle,
       passLoftType: act.passLoftType,

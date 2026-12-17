@@ -116,6 +116,8 @@ export type ProductionViewportAspect = '16:9' | '9:16';
 
 export type MatchFormatId = '5v5' | '6v6' | '7v7' | 'custom';
 
+export type ShotTechnique = 'auto' | 'placed' | 'power' | 'chip' | 'curl';
+
 export type DribbleStyle =
   | 'close-control'
   | 'sprint-push'
@@ -365,6 +367,7 @@ export interface ScenarioEventCommand {
   powerMps?: number;
   loftMps?: number;
   curveSpin?: number;
+  shotTechnique?: ShotTechnique;
   foot?: 'left' | 'right';
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
