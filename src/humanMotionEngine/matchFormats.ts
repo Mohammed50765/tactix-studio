@@ -260,7 +260,8 @@ export function buildCustomMatchFormatScenario(params: {
     pivot.startX * 0.82,
     Math.max(pivot.startZ + 1.0, carrierCarry.z + 1.8)
   );
-  const pivotCarry = point(pivotReceive.x * 0.62, pivotReceive.z + bounds.halfLengthM * 0.46);
+  const pivotCarryAdvance = params.format === '6v6' ? 0.28 : 0.46;
+  const pivotCarry = point(pivotReceive.x * 0.62, pivotReceive.z + bounds.halfLengthM * pivotCarryAdvance);
   // When a wide outlet exists, send the striker toward the far-side finishing pocket
   // rather than into the congested central lane screened by the opposition pivot.
   const strikerReceive = wide
@@ -352,7 +353,8 @@ export function buildCustomMatchFormatScenario(params: {
       },
       {
         id: 'match_switch_to_wide',
-        timeSec: 7.3,
+        // In 6v6 the compact midfield closes faster: release the ball before the pivot is trapped.
+        timeSec: params.format === '6v6' ? 6.45 : 7.3,
         actorId: pivot.id,
         type: 'pass',
         targetX: wideReceive.x,
