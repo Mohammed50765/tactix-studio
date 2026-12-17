@@ -77,11 +77,14 @@ import {
 } from '../types';
 import {
   CAMERA_FRAMING_PRESETS,
+  CAMERA_FOCUS_MAX,
+  CAMERA_FOCUS_MIN,
   getCameraFramingPresetId,
   getSceneCameraDefaults,
   normalizeSceneCameraPitch,
   normalizeSceneCameraRoll,
   normalizeSceneCameraYaw,
+  normalizeSceneCameraFocus,
   normalizeSceneCameraZoom,
   normalizeSceneCameraFocus,
 } from '../sceneDirectorControls';
@@ -1910,6 +1913,57 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         max={0.76}
                         step={0.01}
                         aria-label={isEn ? 'Vertical camera focus' : 'تركيز الكاميرا عمودياً'}
+                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY)}
+                        onChange={(e) => handleUpdateActiveScene({
+                          cameraFocus: {
+                            x: normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX),
+                            y: normalizeSceneCameraFocus(Number(e.target.value)),
+                          },
+                        })}
+                        className="w-full accent-[#F5C518]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+                    <label className="block min-w-0 space-y-1">
+                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+                        <span>{isEn ? 'Horizontal frame focus' : 'تمركز الكادر أفقيًا'}</span>
+                        <output className="font-mono-tabular text-[#F5C518]">
+                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX).toFixed(2)}
+                        </output>
+                      </span>
+                      <input
+                        type="range"
+                        dir="ltr"
+                        min={CAMERA_FOCUS_MIN}
+                        max={CAMERA_FOCUS_MAX}
+                        step={0.01}
+                        aria-label={isEn ? 'Horizontal camera framing focus' : 'تمركز الكادر أفقيًا'}
+                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX)}
+                        onChange={(e) => handleUpdateActiveScene({
+                          cameraFocus: {
+                            x: normalizeSceneCameraFocus(Number(e.target.value)),
+                            y: normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY),
+                          },
+                        })}
+                        className="w-full accent-[#F5C518]"
+                      />
+                    </label>
+                    <label className="block min-w-0 space-y-1">
+                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
+                        <span>{isEn ? 'Vertical frame focus' : 'تمركز الكادر عموديًا'}</span>
+                        <output className="font-mono-tabular text-[#F5C518]">
+                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY).toFixed(2)}
+                        </output>
+                      </span>
+                      <input
+                        type="range"
+                        dir="ltr"
+                        min={CAMERA_FOCUS_MIN}
+                        max={CAMERA_FOCUS_MAX}
+                        step={0.01}
+                        aria-label={isEn ? 'Vertical camera framing focus' : 'تمركز الكادر عموديًا'}
                         value={normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY)}
                         onChange={(e) => handleUpdateActiveScene({
                           cameraFocus: {

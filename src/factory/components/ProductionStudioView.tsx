@@ -32,6 +32,8 @@ import {
 import { BilingualToggle } from './BilingualToggle';
 import {
   CAMERA_FRAMING_PRESETS,
+  CAMERA_FOCUS_MAX,
+  CAMERA_FOCUS_MIN,
   getCameraFramingPresetId,
   normalizeSceneCameraPitch,
   normalizeSceneCameraRoll,
@@ -977,6 +979,57 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             max={0.76}
                             step={0.01}
                             aria-label={isEn ? 'Vertical camera focus' : 'موضع تركيز الكاميرا عمودياً'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX),
+                                y: normalizeSceneCameraFocus(Number(e.target.value)),
+                              },
+                            })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Horizontal frame focus' : 'تمركز الكادر أفقيًا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={CAMERA_FOCUS_MIN}
+                            max={CAMERA_FOCUS_MAX}
+                            step={0.01}
+                            aria-label={isEn ? 'Horizontal camera framing focus' : 'تمركز الكادر أفقيًا'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(Number(e.target.value)),
+                                y: normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY),
+                              },
+                            })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Vertical frame focus' : 'تمركز الكادر عموديًا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={CAMERA_FOCUS_MIN}
+                            max={CAMERA_FOCUS_MAX}
+                            step={0.01}
+                            aria-label={isEn ? 'Vertical camera framing focus' : 'تمركز الكادر عموديًا'}
                             value={normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY)}
                             onChange={(e) => handleUpdateScene(idx, {
                               cameraFocus: {
