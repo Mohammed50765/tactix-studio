@@ -63,6 +63,20 @@ export function applyCinematicDirection(graph: TacticalSceneGraph): TacticalScen
     }
   }
 
+  // Even when the tactical parser describes the carrier's first action as a generic move,
+  // keep a deliberate player-tracking shot in the edit so the Reel never stays wide throughout.
+  if (!cameraCandidates.some((shot) => shot.preset === 'player_track')) {
+    const initialCarrier = graph.players.find((player) => player.startsWithBall)?.id ?? 'centroid';
+    cameraCandidates.push({
+      timeSec: Math.min(duration - 0.18, 0.72),
+      preset: 'player_track',
+      focusActorId: initialCarrier,
+      labelAr: 'لقطة متابعة حامل الكرة',
+      labelEn: 'Player tracking shot on the initial carrier',
+      priority: 79,
+    });
+  }
+
   // Keep a broadcast reset on story beats that contain no featured ball action.
   for (const beat of sortedBeats.slice(1)) {
     const hasNearbyActionShot = cameraCandidates.some((shot) => Math.abs(shot.timeSec - beat.startSec) < 0.65);
