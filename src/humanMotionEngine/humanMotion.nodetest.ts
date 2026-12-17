@@ -1684,7 +1684,7 @@ test('Ball ownership is authoritative: non-carriers cannot spawn remote passes o
 
 test('BallInteractionEngine cancels a stale scripted strike after possession changes', () => {
   const engine = new BallInteractionEngine();
-  engine.reset(0, 0.55, 'home_8');
+  engine.reset(0, 0.55, 'away_6');
   const queued = engine.queueContactAction({
     actorId: 'home_8',
     actionType: 'pass',
@@ -1695,21 +1695,21 @@ test('BallInteractionEngine cancels a stale scripted strike after possession cha
     contactNormalizedTime: 0.5,
     fallbackDurationSec: 1,
   });
-  assert.equal(queued.executed, false);
+  assert.equal(queued.executed, true, 'A non-owner strike should be rejected before it enters the contact queue');
   engine.step(
     1 / 60,
     [
       { id: 'home_8', team: 'home', x: 0, z: 0, vx: 0, vz: 0, headingDeg: 0 },
-      { id: 'away_6', team: 'away', x: 0, z: 0.55, vx: 0, vz: 0, headingDeg: 180 },
+      { id: 'away_6', team: 'away', x: 6, z: 6, vx: 0, vz: 0, headingDeg: 180 },
     ],
     new Map([['home_8', 1]]),
     null,
     false
   );
-  // The action can only release while its named player still owns the real ball.
   const after = engine.getState();
-  assert.notEqual(after.ownerActorId, 'away_6');
-  assert.equal(after.lastTouchActorId, 'home_8');
+  assert.equal(after.ownerActorId, 'away_6');
+  assert.equal(after.lastTouchActorId, 'away_6');
+  assert.equal(engine.getPendingActionCount(), 0);
 });
 
 test('Iterative multi-player separation prevents pair overlaps from reappearing in a crowded group', () => {

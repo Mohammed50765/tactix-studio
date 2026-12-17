@@ -33,6 +33,20 @@ export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeStat
   };
 }
 
+function estimateScriptedMovementLockSec(
+  pace: ScenarioEventCommand['pace'],
+  distanceM: number
+): number {
+  // Lock the authored run for its estimated travel time. A fixed 1.55s lock lets
+  // cooperative AI overwrite long overlaps/recovery runs before the player arrives.
+  const speedMps =
+    pace === 'sprint' ? 5.8 :
+    pace === 'jog' ? 3.7 :
+    pace === 'jockey' ? 2.5 :
+    pace === 'backward' ? 1.8 : 1.45;
+  return Math.max(1.55, Math.min(6.5, (Math.max(0, distanceM) / speedMps) * 1.25 + 0.45));
+}
+
 export interface ScenarioTimelineContext {
   scenarioEngine: TacticalScenarioEngine;
   actors: CharacterActor[];
@@ -108,11 +122,21 @@ export function executeScenarioCommandOnActors(
   const coopState = options?.coopState;
 
   if (cmd.type === 'move' || cmd.type === 'press') {
-    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.55);
+    const current = actor.getAgentState();
+    const targetX = cmd.targetX ?? current.x;
+    const targetZ = cmd.targetZ ?? current.z;
+    const pace = cmd.pace ?? (cmd.type === 'press' ? 'sprint' : 'jog');
+    if (coopState) {
+      const distance = Math.hypot(targetX - current.x, targetZ - current.z);
+      coopState.commandLockUntilByActor.set(
+        actor.id,
+        simTimeSec + estimateScriptedMovementLockSec(pace, distance)
+      );
+    }
     actor.setMoveCommand({
-      targetX: cmd.targetX ?? actor.getAgentState().x,
-      targetZ: cmd.targetZ ?? actor.getAgentState().z,
-      pace: cmd.pace ?? (cmd.type === 'press' ? 'sprint' : 'jog'),
+      targetX,
+      targetZ,
+      pace,
       facingOverrideDeg: cmd.facingDeg ?? null,
       isShielding: false,
       isIntercepting: false,
@@ -121,12 +145,18 @@ export function executeScenarioCommandOnActors(
   } else if (cmd.type === 'dribble') {
     // A dribble is a carrier movement command, not a pass/shot one-shot.
     // Keep it locked against team-cooperation overrides while the scripted carry is active.
-    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.65);
     const st = actor.getAgentState();
     const headingRad = (cmd.facingDeg ?? st.headingDeg) * (Math.PI / 180);
     const fallbackDistance = cmd.pace === 'sprint' ? 5.2 : cmd.pace === 'walk' ? 2.4 : 3.8;
     const targetX = cmd.targetX ?? st.x + Math.sin(headingRad) * fallbackDistance;
     const targetZ = cmd.targetZ ?? st.z + Math.cos(headingRad) * fallbackDistance;
+    if (coopState) {
+      const distance = Math.hypot(targetX - st.x, targetZ - st.z);
+      coopState.commandLockUntilByActor.set(
+        actor.id,
+        simTimeSec + estimateScriptedMovementLockSec(cmd.pace ?? 'jog', distance)
+      );
+    }
     const dx = targetX - st.x;
     const dz = targetZ - st.z;
     const targetHeadingDeg = Math.hypot(dx, dz) > 0.12
