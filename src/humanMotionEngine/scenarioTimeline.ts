@@ -274,6 +274,16 @@ export function executeScenarioCommandOnActors(
         solvedPower = sol.powerMps;
         solvedLoft = sol.loftMps;
         solvedCurve = sol.curveSpin;
+
+        // Keep a named receiver moving into the pass corridor until the ball can
+        // physically reach them. Team-cooperation AI resumes immediately afterward.
+        if (cmd.targetActorId && coopState) {
+          const previousLock = coopState.commandLockUntilByActor.get(cmd.targetActorId) ?? -1;
+          coopState.commandLockUntilByActor.set(
+            cmd.targetActorId,
+            Math.max(previousLock, simTimeSec + sol.flightDurationSec + 0.55)
+          );
+        }
       }
     }
 
