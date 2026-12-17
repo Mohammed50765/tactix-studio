@@ -146,6 +146,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [hasUnappliedDirectorChanges, setHasUnappliedDirectorChanges] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [walkHeld, setWalkHeld] = useState(false);
   const [sprintHeld, setSprintHeld] = useState(false);
@@ -626,9 +627,16 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                 <button
                   type="button"
                   data-testid="export-3d-video-btn"
-                  disabled={isExporting}
+                  disabled={isExporting || hasUnappliedDirectorChanges}
+                  title={
+                    hasUnappliedDirectorChanges
+                      ? isEn
+                        ? 'Apply or regenerate pending director changes before exporting.'
+                        : 'طبّق أو أعد إخراج تعديلات المخرج قبل التصدير.'
+                      : undefined
+                  }
                   onClick={() => void handleExportVideo()}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40 border border-emerald-400/50 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{isExporting ? '...' : isEn ? `Export ${aspectMode}` : `تصدير ${aspectMode}`}</span>
@@ -672,6 +680,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             snapshot={snapshot}
             isExporting={isExporting}
             onExportDirectedVideo={(withVoiceover) => handleExportVideo(withVoiceover)}
+            onUnappliedChangesChange={setHasUnappliedDirectorChanges}
           />
 
           {/* 1. Tactical Scenario Engine (Single-Player Lab + 5 Multi-Player Collective Demonstrations) */}
