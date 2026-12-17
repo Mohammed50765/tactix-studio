@@ -319,9 +319,11 @@ export function buildCustomMatchFormatScenario(params: {
       wide.startX * 0.78,
       pivotCarry.z + bounds.halfLengthM * 0.18
     );
+    // Preserve the touchline lane and accelerate beyond the pressing midfielder
+    // before delivering the cross; cutting centrally here would pass into the marker.
     const wideCarry = point(
-      wide.startX * 0.38,
-      wideReceive.z + bounds.halfLengthM * 0.17
+      wide.startX * 0.65,
+      wideReceive.z + bounds.halfLengthM * 0.22
     );
     events.push(
       {
@@ -366,7 +368,7 @@ export function buildCustomMatchFormatScenario(params: {
         targetX: wideCarry.x,
         targetZ: wideCarry.z,
         pace: 'jog',
-        dribbleStyle: 'inside-cut',
+        dribbleStyle: 'outside-cut',
       },
       {
         id: 'match_striker_attack_space',
