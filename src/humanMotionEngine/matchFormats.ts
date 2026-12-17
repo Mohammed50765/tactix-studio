@@ -233,106 +233,206 @@ export function buildCustomMatchFormatScenario(params: {
     formationName: awayForm,
     idPrefix: 'away',
   });
-
-  const carrier1 = homePlayers[1] ?? homePlayers[0]!;
-  const mid2 = homePlayers[2] ?? carrier1;
-  const mid3 = homePlayers[3] ?? mid2;
-  const wing4 = homePlayers[4] ?? mid3;
-  const striker = homePlayers[homePlayers.length - 1] ?? wing4;
   const bounds = preset.playableBounds;
+  const clampX = (x: number) => Math.max(-bounds.halfWidthM + 1.2, Math.min(bounds.halfWidthM - 1.2, x));
+  const clampZ = (z: number) => Math.max(-bounds.halfLengthM + 1.2, Math.min(bounds.halfLengthM - 1.2, z));
+  const point = (x: number, z: number) => ({ x: Number(clampX(x).toFixed(2)), z: Number(clampZ(z).toFixed(2)) });
+  const distance = (a: ScenarioPlayerSpec, b: ScenarioPlayerSpec) =>
+    Math.hypot(a.startX - b.startX, a.startZ - b.startZ);
+
+  // The ball always starts at the feet of the named carrier in the home team.
+  const carrier = homePlayers[1] ?? homePlayers.find((p) => p.role !== 'GK')!;
+  const striker = homePlayers.find((p) => p.role === 'ST' && p.id !== carrier.id) ?? homePlayers[homePlayers.length - 1]!;
+  const pivot =
+    homePlayers.find((p) => (p.role === 'CM' || p.role === 'CDM') && p.id !== carrier.id && p.id !== striker.id) ??
+    [...homePlayers]
+      .filter((p) => p.id !== carrier.id && p.id !== striker.id && p.role !== 'GK')
+      .sort((a, b) => distance(carrier, a) - distance(carrier, b))[0] ??
+    striker;
+
+  const wide =
+    [...homePlayers]
+      .filter((p) => (p.role === 'RW' || p.role === 'LW') && p.id !== carrier.id && p.id !== pivot.id && p.id !== striker.id)
+      .sort((a, b) => distance(pivot, a) - distance(pivot, b))[0] ?? null;
+
+  const carrierCarry = point(carrier.startX * 0.78, carrier.startZ + bounds.halfLengthM * 0.13);
+  const pivotReceive = point(
+    pivot.startX * 0.82,
+    Math.max(pivot.startZ + 1.0, carrierCarry.z + 1.8)
+  );
+  const pivotCarry = point(pivotReceive.x * 0.62, pivotReceive.z + bounds.halfLengthM * 0.46);
+  const strikerReceive = point(striker.startX * 0.28, bounds.halfLengthM * 0.58);
+  const goalTarget = point(0.55, bounds.halfLengthM - 0.45);
 
   const events: ScenarioEventCommand[] = [
-    // Beat 1: Defender carries forward with close-control weave, plays crisp short pass to #2
     {
-      id: 'mf_b1_car',
+      id: 'match_carrier_carry',
       timeSec: 0.35,
-      actorId: carrier1.id,
-      type: 'move',
-      targetX: carrier1.startX * 0.6,
-      targetZ: carrier1.startZ + 4.2,
+      actorId: carrier.id,
+      type: 'dribble',
+      targetX: carrierCarry.x,
+      targetZ: carrierCarry.z,
       pace: 'jog',
       dribbleStyle: 'close-control',
     },
     {
-      id: 'mf_b1_pass',
-      timeSec: 1.9,
-      actorId: carrier1.id,
+      id: 'match_pivot_offer',
+      timeSec: 0.65,
+      actorId: pivot.id,
+      type: 'move',
+      targetX: pivotReceive.x,
+      targetZ: pivotReceive.z,
+      pace: 'jog',
+      facingDeg: 180,
+    },
+    {
+      id: 'match_first_pass',
+      timeSec: 2.8,
+      actorId: carrier.id,
       type: 'pass',
-      targetX: mid2.startX,
-      targetZ: mid2.startZ + 3.5,
+      targetX: pivotReceive.x,
+      targetZ: pivotReceive.z,
+      targetActorId: pivot.id,
       passLoftType: 'ground-short',
+      powerMps: 11.6,
+      loftMps: 0.14,
     },
-    // Beat 2: Midfielder executes body-feint dribble & delivers lofted chip/switch to flank
     {
-      id: 'mf_b2_drib',
-      timeSec: 3.1,
-      actorId: mid2.id,
-      type: 'move',
-      targetX: mid2.startX * 0.5,
-      targetZ: mid2.startZ + 7.0,
-      pace: 'sprint',
+      id: 'match_pivot_progress',
+      timeSec: 4.55,
+      actorId: pivot.id,
+      type: 'dribble',
+      targetX: pivotCarry.x,
+      targetZ: pivotCarry.z,
+      pace: 'jog',
       dribbleStyle: 'body-feint',
-    },
-    {
-      id: 'mf_b2_loft',
-      timeSec: 5.2,
-      actorId: mid2.id,
-      type: 'pass',
-      targetX: wing4.startX,
-      targetZ: Math.min(bounds.halfLengthM * 0.45, wing4.startZ + 5.5),
-      passLoftType: params.format === '5v5' ? 'loft-chip' : 'loft-switch',
-    },
-    // Beat 3: Winger uses stepover & cut-inside, feeds striker via weighted through-ball / cross
-    {
-      id: 'mf_b3_cut',
-      timeSec: 7.4,
-      actorId: wing4.id,
-      type: 'move',
-      targetX: wing4.startX * 0.42,
-      targetZ: Math.min(bounds.halfLengthM * 0.58, wing4.startZ + 9.0),
-      pace: 'sprint',
-      dribbleStyle: 'stepover',
-    },
-    {
-      id: 'mf_b3_pass',
-      timeSec: 9.8,
-      actorId: wing4.id,
-      type: 'pass',
-      targetX: 0.6,
-      targetZ: bounds.halfLengthM * 0.62,
-      passLoftType: params.format === '5v5' ? 'through-ball' : 'loft-cross',
-    },
-    // Beat 4: Striker attacks box and strikes on goal
-    {
-      id: 'mf_b4_run',
-      timeSec: 9.2,
-      actorId: striker.id,
-      type: 'move',
-      targetX: 0.4,
-      targetZ: bounds.halfLengthM * 0.64,
-      pace: 'sprint',
-    },
-    {
-      id: 'mf_b4_shoot',
-      timeSec: 12.2,
-      actorId: striker.id,
-      type: 'shoot',
-      targetX: -0.9,
-      targetZ: bounds.halfLengthM - 0.3,
-      powerMps: 22.0,
-      loftMps: 2.6,
-      curveSpin: 1.8,
     },
   ];
 
+  if (wide) {
+    const wideReceive = point(
+      wide.startX * 0.78,
+      pivotCarry.z + bounds.halfLengthM * 0.18
+    );
+    const wideCarry = point(
+      wide.startX * 0.38,
+      wideReceive.z + bounds.halfLengthM * 0.17
+    );
+    events.push(
+      {
+        id: 'match_wide_release_run',
+        timeSec: 5.0,
+        actorId: wide.id,
+        type: 'move',
+        targetX: wideReceive.x,
+        targetZ: wideReceive.z,
+        pace: 'sprint',
+        facingDeg: 180,
+      },
+      {
+        id: 'match_switch_to_wide',
+        timeSec: 7.3,
+        actorId: pivot.id,
+        type: 'pass',
+        targetX: wideReceive.x,
+        targetZ: wideReceive.z,
+        targetActorId: wide.id,
+        passLoftType: 'ground-long',
+        powerMps: 15.2,
+        loftMps: 0.22,
+      },
+      {
+        id: 'match_wide_carry',
+        timeSec: 9.35,
+        actorId: wide.id,
+        type: 'dribble',
+        targetX: wideCarry.x,
+        targetZ: wideCarry.z,
+        pace: 'jog',
+        dribbleStyle: 'inside-cut',
+      },
+      {
+        id: 'match_striker_attack_space',
+        timeSec: 9.45,
+        actorId: striker.id,
+        type: 'move',
+        targetX: strikerReceive.x,
+        targetZ: strikerReceive.z,
+        pace: 'sprint',
+        facingDeg: 0,
+      },
+      {
+        id: 'match_cutback_to_striker',
+        timeSec: 12.0,
+        actorId: wide.id,
+        type: 'pass',
+        targetX: strikerReceive.x,
+        targetZ: strikerReceive.z,
+        targetActorId: striker.id,
+        passLoftType: 'ground-medium',
+        powerMps: 13.4,
+        loftMps: 0.16,
+      },
+      {
+        id: 'match_striker_finish',
+        timeSec: 15.0,
+        actorId: striker.id,
+        type: 'shoot',
+        targetX: goalTarget.x,
+        targetZ: goalTarget.z,
+        powerMps: 23.2,
+        loftMps: 2.8,
+        curveSpin: 1.2,
+      }
+    );
+  } else {
+    events.push(
+      {
+        id: 'match_striker_attack_space',
+        timeSec: 6.15,
+        actorId: striker.id,
+        type: 'move',
+        targetX: strikerReceive.x,
+        targetZ: strikerReceive.z,
+        pace: 'sprint',
+        facingDeg: 0,
+      },
+      {
+        id: 'match_final_entry_pass',
+        timeSec: 8.55,
+        actorId: pivot.id,
+        type: 'pass',
+        targetX: strikerReceive.x,
+        targetZ: strikerReceive.z,
+        targetActorId: striker.id,
+        passLoftType: 'through-ball',
+        powerMps: 14.4,
+        loftMps: 0.24,
+      },
+      {
+        id: 'match_striker_finish',
+        timeSec: 12.2,
+        actorId: striker.id,
+        type: 'shoot',
+        targetX: goalTarget.x,
+        targetZ: goalTarget.z,
+        powerMps: 22.6,
+        loftMps: 2.6,
+        curveSpin: 1.0,
+      }
+    );
+  }
+
+  const wideLabel = wide ? ' + انتقال للطرف وعرضية أرضية' : ' + تمريرة بينية للمهاجم';
+  const durationSec = wide ? 18.0 : 15.8;
   return {
     id: `custom-${params.format}-${homeForm}-vs-${awayForm}`,
     category: 'attacking',
-    titleAr: `${params.format.toUpperCase()} (${homeForm} ضد ${awayForm}) · ${preset.totalPlayers} لاعباً`,
-    titleEn: `${params.format.toUpperCase()} Match (${homeForm} vs ${awayForm}) · ${preset.totalPlayers} Players`,
-    descriptionAr: `مباراة تعاونية كاملة بصيغة ${params.format} (${preset.totalPlayers} لاعبين) على ملعب ${preset.pitchWidthM}×${preset.pitchLengthM}م.`,
-    descriptionEn: `Full ${params.format} cooperative match (${preset.totalPlayers} players) on a ${preset.pitchWidthM}×${preset.pitchLengthM}m proportional pitch.`,
-    durationSec: 15.0,
+    titleAr: `مباراة ${params.format.toUpperCase()} كاملة · ${homeForm} ضد ${awayForm}`,
+    titleEn: `Full ${params.format.toUpperCase()} Match · ${homeForm} vs ${awayForm}`,
+    descriptionAr: `مباراة كاملة بفريقين متساويين (${preset.playersPerSide} ضد ${preset.playersPerSide})، بناء من الخلف، تحرك بدون كرة، ضغط وارتداد، تمريرات إلى مستقبل محدد وإنهاء هجومي${wideLabel}.`,
+    descriptionEn: `Full-sided ${params.format} match (${preset.playersPerSide} vs ${preset.playersPerSide}) with a real single ball, build-up, support runs, pressing, named receivers, a wide progression when available, and a shot finish.`,
+    durationSec,
     loop: true,
     matchFormat: params.format,
     homeFormation: homeForm,
@@ -341,24 +441,24 @@ export function buildCustomMatchFormatScenario(params: {
     goalDimensions: preset.goalDimensions,
     enableTeamCooperation: true,
     ballStart: {
-      x: carrier1.startX,
+      x: carrier.startX,
       y: 0.115,
-      z: carrier1.startZ + 0.62,
-      ownerActorId: carrier1.id,
+      z: carrier.startZ + 0.62,
+      ownerActorId: carrier.id,
     },
     players: [...homePlayers, ...awayPlayers],
     events,
     cameraCues: [
       { timeSec: 0.0, preset: 'tactical_overview', focusActorId: 'centroid' },
-      { timeSec: 4.5, preset: 'broadcast', focusActorId: 'ball' },
-      { timeSec: 9.5, preset: 'follow', focusActorId: striker.id },
+      { timeSec: 3.0, preset: 'broadcast', focusActorId: 'ball' },
+      { timeSec: wide ? 8.8 : 7.8, preset: 'touchline', focusActorId: wide?.id ?? pivot.id },
+      { timeSec: durationSec - 3.0, preset: 'low_action', focusActorId: 'ball' },
     ],
     markers: [
-      { timeSec: 0.0, labelAr: `1) تنظيم ${homeForm} وبداية البناء`, labelEn: `1) ${homeForm} Build-Up & Close Dribble` },
-      { timeSec: 5.2, labelAr: '2) تمريرة هوائية ساقطة نحو الرواق', labelEn: '2) Lofted Switch / Chip Delivery' },
-      { timeSec: 9.8, labelAr: '3) مراوغة وتمريرة حاسمة داخل الصندوق', labelEn: '3) Stepover Cut & Box Delivery' },
-      { timeSec: 12.2, labelAr: '4) تسديدة إنهاء على المرمى', labelEn: '4) Clinical Box Finish' },
+      { timeSec: 0.0, labelAr: '1) تنظيم الفريقين وبناء اللعب من الخلف', labelEn: '1) Team Shape & Build-Out' },
+      { timeSec: 2.8, labelAr: '2) تمريرة آمنة للاعب المحوري', labelEn: '2) Named Receiver & First Touch' },
+      { timeSec: wide ? 7.3 : 8.55, labelAr: wide ? '3) تحويل اللعب للطرف والتحرك بالكرة' : '3) تقدم المحور والتمريرة البينية', labelEn: wide ? '3) Switch to Wide Channel' : '3) Pivot Progression & Through Ball' },
+      { timeSec: wide ? 12.0 : 12.2, labelAr: wide ? '4) عرضية أرضية وإنهاء المهاجم' : '4) تمريرة في العمق وتسديدة المهاجم', labelEn: wide ? '4) Cutback & Striker Finish' : '4) Through Ball & Striker Finish' },
     ],
   };
 }
-

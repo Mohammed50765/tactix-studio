@@ -1,4 +1,4 @@
-import { buildFormationPlayers, MATCH_FORMAT_PRESETS } from './matchFormats';
+import { buildCustomMatchFormatScenario, buildFormationPlayers, MATCH_FORMAT_PRESETS } from './matchFormats';
 import { TacticalScenarioDefinition } from './types';
 
 const PRESET_5V5 = MATCH_FORMAT_PRESETS['5v5'];
@@ -10,7 +10,7 @@ const PRESET_7V7 = MATCH_FORMAT_PRESETS['7v7'];
  * Covers single-player biomechanics + all 5 required multi-player collective football demonstrations:
  * A. Defensive Line, B. Pressing, C. Defensive Cover, D. Attacking Movement (Cut-Inside & One-Two/Overlap), E. Transitions.
  */
-export const TACTICAL_SCENARIOS: TacticalScenarioDefinition[] = [
+const LEGACY_TACTICAL_SCENARIOS: TacticalScenarioDefinition[] = [
   {
     id: 'single-player-lab',
     category: 'single-lab',
@@ -578,6 +578,24 @@ export const TACTICAL_SCENARIOS: TacticalScenarioDefinition[] = [
   },
 ];
 
+const SINGLE_PLAYER_LAB = LEGACY_TACTICAL_SCENARIOS.find((s) => s.id === 'single-player-lab')!;
+
+/**
+ * Curated production selector: one movement lab plus three full-sided matches.
+ * The previous small choreography demos remain addressable for old saved projects,
+ * but are no longer presented as if they were complete football matches.
+ */
+export const TACTICAL_SCENARIOS: TacticalScenarioDefinition[] = [
+  SINGLE_PLAYER_LAB,
+  buildCustomMatchFormatScenario({ format: '5v5', homeFormation: '2-2', awayFormation: '1-2-1' }),
+  buildCustomMatchFormatScenario({ format: '6v6', homeFormation: '2-2-1', awayFormation: '2-1-2' }),
+  buildCustomMatchFormatScenario({ format: '7v7', homeFormation: '2-3-1', awayFormation: '3-2-1' }),
+];
+
 export function getTacticalScenarioById(id: string): TacticalScenarioDefinition {
-  return TACTICAL_SCENARIOS.find((s) => s.id === id) ?? TACTICAL_SCENARIOS[0]!;
+  return (
+    TACTICAL_SCENARIOS.find((s) => s.id === id) ??
+    LEGACY_TACTICAL_SCENARIOS.find((s) => s.id === id) ??
+    TACTICAL_SCENARIOS[0]!
+  );
 }

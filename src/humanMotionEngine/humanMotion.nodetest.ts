@@ -638,14 +638,12 @@ test('Multi-player agent locomotion supports backward drop, lateral shuffle, and
   assert.ok(finalDist >= 0.94, `Expected actors separated >= 0.94m, got ${finalDist}`);
 });
 
-test('Tactical Scenario Engine executes all 5 collective multi-player scenarios deterministically with markers and seek', () => {
+test('Tactical Scenario Engine exposes only full-sided 5v5/6v6/7v7 matches plus the player lab', () => {
   const expectedIds = [
     'single-player-lab',
-    'defensive-line-4',
-    'pressing-and-cover',
-    'winger-cut-inside-pass',
-    'attacking-one-two-overlap',
-    'transition-counter-recovery',
+    'custom-5v5-2-2-vs-1-2-1',
+    'custom-6v6-2-2-1-vs-2-1-2',
+    'custom-7v7-2-3-1-vs-3-2-1',
   ];
   for (const id of expectedIds) {
     assert.ok(
@@ -654,10 +652,17 @@ test('Tactical Scenario Engine executes all 5 collective multi-player scenarios 
     );
   }
 
-  const engine = new TacticalScenarioEngine('defensive-line-4');
+  const engine = new TacticalScenarioEngine('single-player-lab');
   for (const id of expectedIds.slice(1)) {
     const def = engine.loadScenario(id);
-    assert.ok(def.players.length >= 3, `Scenario ${id} should spawn at least 3 human actors`);
+    const expectedPlayerCount = id.startsWith('custom-5v5') ? 10 : id.startsWith('custom-6v6') ? 12 : 14;
+    assert.equal(def.players.length, expectedPlayerCount, `Scenario ${id} must spawn both full teams`);
+    assert.equal(new Set(def.players.map((p) => p.id)).size, expectedPlayerCount, `Scenario ${id} must have unique player identities`);
+    assert.equal(def.players.filter((p) => p.team === 'home').length, expectedPlayerCount / 2);
+    assert.equal(def.players.filter((p) => p.team === 'away').length, expectedPlayerCount / 2);
+    assert.ok(def.enableTeamCooperation, `Scenario ${id} must enable tactical team behaviour`);
+    assert.equal(def.players.filter((p) => p.startsWithBall).length, 1, `Scenario ${id} must start with one ball owner`);
+    assert.ok(def.events.filter((event) => event.type === 'pass').every((event) => Boolean(event.targetActorId)), `Scenario ${id} must address named pass receivers`);
     assert.ok(def.markers.length >= 3, `Scenario ${id} should define timeline markers`);
     assert.ok(def.events.length >= 4, `Scenario ${id} should schedule tactical events`);
 

@@ -715,7 +715,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             onCanonicalProjectDetached={onCanonicalProjectDetached}
           />
 
-          {/* 1. Tactical Scenario Engine (Single-Player Lab + 5 Multi-Player Collective Demonstrations) */}
+          {/* 1. Tactical Scenario Engine (Player Lab + Full 5v5 / 6v6 / 7v7 Matches) */}
           <section className="bg-[#12161D] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-black text-[#F5C518] inline-flex items-center gap-1.5">
