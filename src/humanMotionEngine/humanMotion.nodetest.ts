@@ -750,7 +750,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
         );
         assert.ok(
           ballStepM <= 0.85,
-          `${scenario.id}: ball jumped ${ballStepM.toFixed(2)}m at frame ${step}; from=(${previousBall.x.toFixed(2)},${previousBall.y.toFixed(2)},${previousBall.z.toFixed(2)}) owner=${previousBall.ownerActorId ?? 'free'} event=${previousBall.lastEventLabel}; to=(${ball.x.toFixed(2)},${ball.y.toFixed(2)},${ball.z.toFixed(2)}) owner=${ball.ownerActorId ?? 'free'} event=${ball.lastEventLabel}`
+          `${scenario.id}: ball jumped ${ballStepM.toFixed(2)}m at frame ${step}; from=(${previousBall.x.toFixed(2)},${previousBall.y.toFixed(2)},${previousBall.z.toFixed(2)}) v=(${previousBall.vx.toFixed(2)},${previousBall.vy.toFixed(2)},${previousBall.vz.toFixed(2)}) owner=${previousBall.ownerActorId ?? 'free'} event=${previousBall.lastEventLabel}; to=(${ball.x.toFixed(2)},${ball.y.toFixed(2)},${ball.z.toFixed(2)}) v=(${ball.vx.toFixed(2)},${ball.vy.toFixed(2)},${ball.vz.toFixed(2)}) owner=${ball.ownerActorId ?? 'free'} event=${ball.lastEventLabel}; carrier=${actors.find((a) => a.id === ball.ownerActorId)?.getAgentState().speedMps.toFixed(2) ?? 'none'}m/s`
         );
         if (ball.ownerActorId !== null) {
           assert.ok(actorIds.has(ball.ownerActorId), `${scenario.id}: ball owner must be a real player`);
