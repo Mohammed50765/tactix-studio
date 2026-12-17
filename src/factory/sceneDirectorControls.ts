@@ -55,6 +55,23 @@ export function getCameraFramingPresetId(value: number): CameraFramingPresetId |
   return preset?.id ?? null;
 }
 
+export function getSceneCameraFramingPresetId(
+  settings: Partial<SceneCameraDefaults>,
+  defaults: SceneCameraDefaults
+): CameraFramingPresetId | null {
+  const zoom = normalizeSceneCameraZoom(settings.zoom ?? defaults.zoom);
+  const pitchDeg = normalizeSceneCameraPitch(settings.pitchDeg ?? defaults.pitchDeg);
+  const yawDeg = normalizeSceneCameraYaw(settings.yawDeg ?? defaults.yawDeg);
+  const rollDeg = normalizeSceneCameraRoll(settings.rollDeg ?? defaults.rollDeg);
+  const preset = CAMERA_FRAMING_PRESETS.find((candidate) =>
+    Math.abs(candidate.zoom - zoom) <= CAMERA_ZOOM_STEP / 2 &&
+    Math.abs(candidate.pitchDeg - pitchDeg) <= 0.5 &&
+    Math.abs(candidate.yawDeg - yawDeg) <= 0.1 &&
+    Math.abs(candidate.rollDeg - rollDeg) <= 0.1
+  );
+  return preset?.id ?? null;
+}
+
 export const CAMERA_PITCH_MIN = 38;
 export const CAMERA_PITCH_MAX = 72;
 export const CAMERA_YAW_MIN = -16;
