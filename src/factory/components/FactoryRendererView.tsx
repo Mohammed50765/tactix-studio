@@ -1797,6 +1797,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                     <span className="w-20 shrink-0">{isEn ? 'Zoom' : 'تقريب'}</span>
                     <input
                       type="range"
+                      dir="ltr"
                       min={0.84}
                       max={1.20}
                       step={0.02}
@@ -1819,6 +1820,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       </span>
                       <input
                         type="range"
+                        dir="ltr"
                         min={38}
                         max={72}
                         step={1}
@@ -1837,6 +1839,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       </span>
                       <input
                         type="range"
+                        dir="ltr"
                         min={-16}
                         max={16}
                         step={0.1}
@@ -1855,6 +1858,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       </span>
                       <input
                         type="range"
+                        dir="ltr"
                         min={-7}
                         max={7}
                         step={0.1}
