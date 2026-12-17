@@ -83,13 +83,17 @@ export function buildPublishingKit(
 ): PublishingKit {
   const production = idea.production;
   const english = language === 'en' ? production?.en : undefined;
-  const title = clean(english?.title, clean(idea.en?.title, production?.title ?? idea.title));
-  const hook = clean(english?.selectedHook, clean(idea.en?.hookPreview, production?.selectedHook ?? idea.hookPreview));
+  const title = language === 'en'
+    ? clean(english?.title, clean(idea.en?.title, 'MAYDAN Tactical Breakdown'))
+    : clean(production?.title, idea.title);
+  const hook = language === 'en'
+    ? clean(english?.selectedHook, clean(idea.en?.hookPreview))
+    : clean(production?.selectedHook, idea.hookPreview);
   const fallbackScript = language === 'en'
     ? [
-        clean(idea.en?.hookPreview, idea.hookPreview),
-        clean(idea.en?.problemSummary, idea.problemSummary),
-        clean(idea.en?.tacticalSolution, idea.tacticalSolution),
+        clean(idea.en?.hookPreview),
+        clean(idea.en?.problemSummary),
+        clean(idea.en?.tacticalSolution),
       ].filter(Boolean).join('\n')
     : [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n');
   const productionScript = language === 'en'
@@ -109,8 +113,8 @@ export function buildPublishingKit(
   const fallbackCaptionBody = language === 'en'
     ? [
         hook,
-        clean(idea.en?.problemSummary, idea.problemSummary),
-        clean(idea.en?.tacticalSolution, idea.tacticalSolution),
+        clean(idea.en?.problemSummary),
+        clean(idea.en?.tacticalSolution),
       ].filter(Boolean).join('\n\n')
     : [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n\n');
   const productionCaption = language === 'en'
@@ -130,11 +134,11 @@ export function buildPublishingKit(
   const scenes: PublishingScene[] = (production?.scenes ?? []).map((scene, index) => ({
     id: scene.id,
     index: index + 1,
-    phase: language === 'en' ? clean(scene.phaseLabelEn, scene.phaseLabel) : scene.phaseLabel,
+    phase: language === 'en' ? clean(scene.phaseLabelEn) : scene.phaseLabel,
     startSec: scene.startSec,
     endSec: language === 'en' ? scene.endSecEn ?? scene.endSec : scene.endSec,
-    narration: language === 'en' ? clean(scene.voiceLineEn, scene.voiceLine) : scene.voiceLine,
-    onScreenText: language === 'en' ? clean(scene.onScreenTextEn, scene.onScreenText) : scene.onScreenText,
+    narration: language === 'en' ? clean(scene.voiceLineEn) : scene.voiceLine,
+    onScreenText: language === 'en' ? clean(scene.onScreenTextEn) : scene.onScreenText,
   }));
 
   const durationSec = production?.totalDurationSec ?? null;
@@ -171,7 +175,7 @@ export function buildPublishingKit(
     hook,
     coverTitle,
     audiencePitch: language === 'en'
-      ? clean(english?.targetAudienceAndPitch, production?.targetAudienceAndPitch ?? '')
+      ? clean(english?.targetAudienceAndPitch)
       : production?.targetAudienceAndPitch ?? '',
     voiceoverScript,
     caption,

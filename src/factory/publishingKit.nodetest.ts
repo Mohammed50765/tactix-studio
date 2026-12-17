@@ -141,6 +141,53 @@ test('English draft without an English production pack does not leak Arabic capt
   assert.equal(kit.audit.complete, false);
 });
 
+test('Arabic publishing kit keeps Arabic title and hook when English idea metadata is also present', () => {
+  const idea = createIdea(true);
+  idea.en = {
+    title: 'The Third-Man Run',
+    hookPreview: 'Watch the third man.',
+    problemSummary: 'The player watches only the ball.',
+    tacticalSolution: 'Scan and move behind the defender.',
+  } as IdeaRecord['en'];
+
+  const kit = buildPublishingKit(idea, 'ar', brand);
+
+  assert.equal(kit.title, 'الرجل الثالث');
+  assert.equal(kit.hook, 'مو كل تمريرة للأمام هي الحل');
+  assert.ok(!kit.caption.includes('Watch the third man.'));
+});
+
+test('English draft does not fill missing English fields with Arabic summary values', () => {
+  const idea = createIdea(false);
+  idea.en = {
+    title: 'The Third-Man Run',
+    hookPreview: 'Watch the third man.',
+  } as IdeaRecord['en'];
+
+  const kit = buildPublishingKit(idea, 'en', brand);
+
+  assert.equal(kit.title, 'The Third-Man Run');
+  assert.equal(kit.hook, 'Watch the third man.');
+  assert.equal(kit.voiceoverScript, 'Watch the third man.');
+  assert.equal(kit.audiencePitch, '');
+  assert.ok(!kit.caption.includes('اللاعب'));
+  assert.ok(!kit.caption.includes('امسح الملعب'));
+});
+
+test('English scene rundown omits untranslated Arabic fields instead of mixing languages', () => {
+  const idea = createIdea(true);
+  const scene = idea.production!.scenes[0];
+  scene.phaseLabelEn = '';
+  scene.voiceLineEn = '';
+  scene.onScreenTextEn = '';
+
+  const kit = buildPublishingKit(idea, 'en', brand);
+
+  assert.equal(kit.scenes[0].phase, '');
+  assert.equal(kit.scenes[0].narration, '');
+  assert.equal(kit.scenes[0].onScreenText, '');
+});
+
 test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
   const kit = buildPublishingKit(createIdea(false), 'ar', brand);
 
