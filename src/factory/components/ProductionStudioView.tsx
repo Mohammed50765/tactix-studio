@@ -34,7 +34,7 @@ import {
   CAMERA_FRAMING_PRESETS,
   CAMERA_FOCUS_MAX,
   CAMERA_FOCUS_MIN,
-  getCameraFramingPresetId,
+  getSceneCameraFramingPresetId,
   normalizeSceneCameraPitch,
   normalizeSceneCameraRoll,
   normalizeSceneCameraYaw,
@@ -831,7 +831,15 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                       <div className="flex flex-wrap gap-2">
                         {CAMERA_FRAMING_PRESETS.map((preset) => {
                           const selectedPreset =
-                            getCameraFramingPresetId(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom) === preset.id;
+                            getSceneCameraFramingPresetId(
+                              {
+                                zoom: scene.cameraZoom,
+                                pitchDeg: scene.cameraPitchDeg,
+                                yawDeg: scene.cameraYawDeg,
+                                rollDeg: scene.cameraRollDeg,
+                              },
+                              getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay))
+                            ) === preset.id;
                           return (
                             <button
                               key={preset.id}
