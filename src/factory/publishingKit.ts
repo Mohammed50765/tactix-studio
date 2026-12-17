@@ -54,7 +54,7 @@ function normalizeHashtags(tags: string[], language: ReelLanguage, format: IdeaR
   const unique = new Set<string>();
   for (const raw of source) {
     const tag = raw.trim().replace(/^#+/, '');
-    if (tag) unique.add(`#${tag.replace(/\\s+/g, '')}`);
+    if (tag) unique.add(`#${tag.replace(/\s+/g, '')}`);
   }
   return [...unique].slice(0, 12);
 }
@@ -71,7 +71,7 @@ export function buildPublishingKit(
   const hook = clean(english?.selectedHook, clean(idea.en?.hookPreview, production?.selectedHook ?? idea.hookPreview));
   const voiceoverScript = clean(
     english?.fullVoiceoverScript,
-    clean(idea.en?.hookPreview, production?.fullVoiceoverScript ?? [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].join('\\n'))
+    clean(idea.en?.hookPreview, production?.fullVoiceoverScript ?? [idea.hookPreview, idea.problemSummary, idea.tacticalSolution].join('\n'))
   );
   const hashtagList = normalizeHashtags(
     english?.captionAndHashtags.hashtags ?? production?.captionAndHashtags.hashtags ?? [],
@@ -86,13 +86,13 @@ export function buildPublishingKit(
   );
   const captionBody = clean(
     english?.captionAndHashtags.caption,
-    clean(production?.captionAndHashtags.caption, [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\\n\\n'))
+    clean(production?.captionAndHashtags.caption, [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n\n'))
   );
-  const caption = [captionBody, debateQuestion, hashtagList.join(' ')].filter(Boolean).join('\\n\\n');
+  const caption = [captionBody, debateQuestion, hashtagList.join(' ')].filter(Boolean).join('\n\n');
   const finalRule = english?.finalRevealAndSaveRule
-    ? [english.finalRevealAndSaveRule.ruleLine1, english.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\\n')
+    ? [english.finalRevealAndSaveRule.ruleLine1, english.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\n')
     : production?.finalRevealAndSaveRule
-      ? [production.finalRevealAndSaveRule.ruleLine1, production.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\\n')
+      ? [production.finalRevealAndSaveRule.ruleLine1, production.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\n')
       : '';
 
   const scenes: PublishingScene[] = (production?.scenes ?? []).map((scene, index) => ({
@@ -171,5 +171,5 @@ export function formatPublishingKitMarkdown(kit: PublishingKit): string {
     '- [ ] Preview the post before publishing.',
     '',
   ];
-  return lines.join('\\n');
+  return lines.join('\n');
 }
