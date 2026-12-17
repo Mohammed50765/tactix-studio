@@ -642,7 +642,7 @@ test('Multi-player agent locomotion supports backward drop, lateral shuffle, and
 test('Tactical Scenario Engine exposes only full-sided 5v5/6v6/7v7 matches plus the player lab', () => {
   const expectedIds = [
     'single-player-lab',
-    'custom-5v5-2-2-vs-1-2-1',
+    'custom-5v5-1-2-1-vs-2-2',
     'custom-6v6-2-2-1-vs-2-1-2',
     'custom-7v7-2-3-1-vs-3-2-1',
   ];
@@ -765,7 +765,7 @@ test('Full 5v5 / 6v6 / 7v7 matches run as one-ball 60Hz simulations without tele
       );
       assert.ok(
         realShotContacts.size >= 1,
-        `${scenario.id}: striker should make at least one real shot contact; last=${ballEngine.getState().lastEventLabel}`
+        `${scenario.id}: striker should make at least one real shot contact; passes=${[...realPassContacts].join(' | ')}; shots=${[...realShotContacts].join(' | ')}; last=${ballEngine.getState().lastEventLabel}`
       );
       assert.ok(
         minActorSeparationM >= 0.78,

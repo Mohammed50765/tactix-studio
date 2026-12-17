@@ -73,6 +73,30 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
     });
   }
 
+  const originalBallOwner = graph.ballStart.ownerActorId
+    ? graph.players.find((player) => player.id === graph.ballStart.ownerActorId) ?? null
+    : null;
+  if (graph.ballStart.ownerActorId && !originalBallOwner) {
+    issues.push({
+      id: 'qc_ball_owner_missing',
+      category: 'ball-and-possession',
+      severity: 'critical',
+      repairable: false,
+      message: `Initial ball owner "${graph.ballStart.ownerActorId}" is not present in the scene roster.`,
+    });
+  } else if (
+    originalBallOwner &&
+    Math.hypot(graph.ballStart.x - originalBallOwner.startX, graph.ballStart.z - originalBallOwner.startZ) > 1.35
+  ) {
+    issues.push({
+      id: 'qc_ball_owner_spawn_gap',
+      category: 'ball-and-possession',
+      severity: 'critical',
+      repairable: true,
+      message: `Initial ball is not at its owner's playable reach (${Math.hypot(graph.ballStart.x - originalBallOwner.startX, graph.ballStart.z - originalBallOwner.startZ).toFixed(2)}m).`,
+    });
+  }
+
   for (const p of graph.players) {
     if (Math.abs(p.startX) > halfW || Math.abs(p.startZ) > halfL) {
       issues.push({
@@ -417,6 +441,25 @@ function repairSceneGraphOnce(
     applied.push('Separated overlapping player spawns to >= 1.5m.');
   }
 
+  let nextBallStart = { ...graph.ballStart };
+  if (issues.some((issue) => issue.id === 'qc_ball_owner_spawn_gap')) {
+    const oldOwner = graph.players.find((player) => player.id === graph.ballStart.ownerActorId);
+    const repairedOwner = nextPlayers.find((player) => player.id === graph.ballStart.ownerActorId);
+    if (oldOwner && repairedOwner) {
+      // Keep the one ball anchored to the repaired owner's original relative offset.
+      // If the offset itself is invalid, place it at a physically reachable lead-foot pocket.
+      let x = clampCoord(graph.ballStart.x + repairedOwner.startX - oldOwner.startX, halfW);
+      let z = clampCoord(graph.ballStart.z + repairedOwner.startZ - oldOwner.startZ, halfL);
+      if (Math.hypot(x - repairedOwner.startX, z - repairedOwner.startZ) > 1.15) {
+        const headingRad = (repairedOwner.startHeadingDeg * Math.PI) / 180;
+        x = clampCoord(repairedOwner.startX + Math.sin(headingRad) * 0.56, halfW);
+        z = clampCoord(repairedOwner.startZ + Math.cos(headingRad) * 0.56, halfL);
+      }
+      nextBallStart = { ...graph.ballStart, x, z };
+      applied.push('Re-aligned the authoritative ball to its repaired starting owner; removed initial spawn teleport.');
+    }
+  }
+
   const validIds = new Set(nextPlayers.map((p) => p.id));
   const nextActions = graph.actions
     .filter((a) => validIds.has(a.actorId))
@@ -493,6 +536,7 @@ function repairSceneGraphOnce(
   let repaired: TacticalSceneGraph = {
     ...graph,
     players: nextPlayers,
+    ballStart: nextBallStart,
     actions: nextActions,
     beats: nextBeats,
   };

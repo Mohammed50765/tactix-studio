@@ -587,7 +587,7 @@ const SINGLE_PLAYER_LAB = LEGACY_TACTICAL_SCENARIOS.find((s) => s.id === 'single
  */
 export const TACTICAL_SCENARIOS: TacticalScenarioDefinition[] = [
   SINGLE_PLAYER_LAB,
-  buildCustomMatchFormatScenario({ format: '5v5', homeFormation: '2-2', awayFormation: '1-2-1' }),
+  buildCustomMatchFormatScenario({ format: '5v5', homeFormation: '1-2-1', awayFormation: '2-2' }),
   buildCustomMatchFormatScenario({ format: '6v6', homeFormation: '2-2-1', awayFormation: '2-1-2' }),
   buildCustomMatchFormatScenario({ format: '7v7', homeFormation: '2-3-1', awayFormation: '3-2-1' }),
 ];
