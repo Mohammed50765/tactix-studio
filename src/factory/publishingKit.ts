@@ -81,8 +81,8 @@ export function buildPublishingKit(
     : production?.fullVoiceoverScript;
   const voiceoverScript = clean(productionScript, fallbackScript);
   const languageHashtags = language === 'en'
-    ? english?.captionAndHashtags.hashtags
-    : production?.captionAndHashtags.hashtags;
+    ? english?.captionAndHashtags?.hashtags
+    : production?.captionAndHashtags?.hashtags;
   const hashtagList = normalizeHashtags(languageHashtags ?? [], language, idea.pitchFormat);
   const debateQuestion = clean(
     language === 'en' ? english?.debateQuestion5050 : production?.debateQuestion5050,
@@ -98,15 +98,14 @@ export function buildPublishingKit(
       ].filter(Boolean).join('\n\n')
     : [hook, idea.problemSummary, idea.tacticalSolution].filter(Boolean).join('\n\n');
   const productionCaption = language === 'en'
-    ? english?.captionAndHashtags.caption
-    : production?.captionAndHashtags.caption;
+    ? english?.captionAndHashtags?.caption
+    : production?.captionAndHashtags?.caption;
   const captionBody = clean(productionCaption, fallbackCaptionBody);
   const caption = [captionBody, debateQuestion, hashtagList.join(' ')].filter(Boolean).join('\n\n');
-  const finalRule = english?.finalRevealAndSaveRule
-    ? [english.finalRevealAndSaveRule.ruleLine1, english.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\n')
-    : production?.finalRevealAndSaveRule
-      ? [production.finalRevealAndSaveRule.ruleLine1, production.finalRevealAndSaveRule.ruleLine2].filter(Boolean).join('\n')
-      : '';
+  const selectedSaveRule = language === 'en'
+    ? english?.finalRevealAndSaveRule
+    : production?.finalRevealAndSaveRule;
+  const finalRule = [selectedSaveRule?.ruleLine1, selectedSaveRule?.ruleLine2].filter(Boolean).join('\n');
 
   const scenes: PublishingScene[] = (production?.scenes ?? []).map((scene, index) => ({
     id: scene.id,
@@ -125,7 +124,7 @@ export function buildPublishingKit(
     durationSec: production?.totalDurationSec ?? null,
     sceneCount: scenes.length,
     hook,
-    coverTitle: clean(language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept.headline, title),
+    coverTitle: clean(language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept?.headline, title),
     audiencePitch: language === 'en'
       ? clean(english?.targetAudienceAndPitch, production?.targetAudienceAndPitch ?? '')
       : production?.targetAudienceAndPitch ?? '',

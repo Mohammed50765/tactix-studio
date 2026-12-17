@@ -93,6 +93,7 @@ test('English publishing kit uses the English production channel and normalizes 
   const kit = buildPublishingKit(createIdea(), 'en', brand);
 
   assert.equal(kit.title, 'The Third-Man Run');
+  assert.equal(kit.coverTitle, 'The Third-Man Run');
   assert.equal(kit.hook, 'The best pass is not always forward.');
   assert.equal(kit.voiceoverScript, ['Watch the third man.', 'He opens the passing lane.'].join(String.fromCharCode(10)));
   assert.deepEqual(kit.hashtags, ['#7v7', '#FootballTactics']);
