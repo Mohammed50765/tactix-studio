@@ -244,7 +244,7 @@ export function createProceduralFootballerRig(
       [new Vector3(0.008, -0.13, 0.042), new Vector3(0.024, -0.155, 0.035), new Vector3(0.026, -0.19, 0.028)],
     ];
     veinPaths.forEach((path, index) => {
-      const vein = MeshBuilder.CreateTube(`forearm_vein_${side}_${index}`, { path, radius: 0.0026, tessellation: 6, cap: MeshBuilder.CAP_ALL }, scene);
+      const vein = MeshBuilder.CreateTube(`forearm_vein_${side}_${index}`, { path, radius: 0.0026, tessellation: 6 }, scene);
       registerMesh(vein, foreNode, matVein);
     });
 
