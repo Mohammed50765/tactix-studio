@@ -14,6 +14,7 @@ import {
   CAMERA_FOCUS_MIN,
   CAMERA_FOCUS_MAX,
   getCameraFramingPresetId,
+  getSceneCameraFramingPresetId,
   getSceneCameraDefaults,
   normalizeSceneCameraPitch,
   normalizeSceneCameraYaw,
@@ -42,6 +43,27 @@ test('each one-click framing preset resolves to its own preset ID', () => {
 test('custom zoom values remain unclassified instead of pretending to be a preset', () => {
   assert.equal(getCameraFramingPresetId(1.0), null);
   assert.equal(getCameraFramingPresetId(0.94), 'broadcast');
+});
+
+test('a camera preset is active only when zoom and all three camera angles match', () => {
+  const defaults = getSceneCameraDefaults(0, 5);
+  const wide = CAMERA_FRAMING_PRESETS.find((preset) => preset.id === 'wide')!;
+
+  assert.equal(getSceneCameraFramingPresetId({
+    zoom: wide.zoom,
+    pitchDeg: wide.pitchDeg,
+    yawDeg: wide.yawDeg,
+    rollDeg: wide.rollDeg,
+  }, defaults), 'wide');
+
+  assert.equal(getSceneCameraFramingPresetId({
+    zoom: wide.zoom,
+    pitchDeg: wide.pitchDeg - 3,
+    yawDeg: wide.yawDeg,
+    rollDeg: wide.rollDeg,
+  }, defaults), null);
+
+  assert.equal(getSceneCameraFramingPresetId({ zoom: wide.zoom }, defaults), null);
 });
 
 test('camera angle values clamp to the exact limits supported by the 3D director', () => {
