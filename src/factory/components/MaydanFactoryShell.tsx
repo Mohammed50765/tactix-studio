@@ -138,6 +138,7 @@ function buildInitialConnectionStatus(provider: AIProviderType): ProviderConnect
 
 export const MaydanFactoryShell: React.FC = () => {
   const storeRef = useRef<FactoryStorageAdapter | null>(null);
+  const factoryMigrationStartedRef = useRef(false);
   if (!storeRef.current) {
     storeRef.current = createDefaultFactoryStore();
   }
@@ -301,6 +302,39 @@ export const MaydanFactoryShell: React.FC = () => {
     },
     [reelLanguage, showToast]
   );
+
+  // One-time import of the user's existing Factory library into the canonical
+  // registry. The original Factory database remains the source of truth.
+  useEffect(() => {
+    if (isHydrating || ideas.length === 0 || factoryMigrationStartedRef.current) return;
+    factoryMigrationStartedRef.current = true;
+    let cancelled = false;
+
+    void (async () => {
+      let failedCount = 0;
+      for (const idea of ideas) {
+        if (cancelled) return;
+        try {
+          const canonical = createMaydanProjectFromFactoryIdea(idea, { language: reelLanguage });
+          await getMaydanProjectRepository().save(canonical);
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (!cancelled && failedCount > 0) {
+        showToast(
+          reelLanguage === 'en'
+            ? `Unified registry migration skipped ${failedCount} Factory item(s); the original library is unchanged.`
+            : `تعذرت مزامنة ${failedCount} فكرة قديمة؛ مكتبة المصنع الأصلية لم تتغير.`
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrating, ideas, reelLanguage, showToast]);
+
 
   const handleAddCustomIdea = useCallback(
     async (input: {
