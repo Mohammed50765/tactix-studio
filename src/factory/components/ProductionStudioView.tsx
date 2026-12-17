@@ -909,7 +909,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             type="range"
                             min={-16}
                             max={16}
-                            step={0.5}
+                            step={0.1}
                             aria-label={isEn ? 'Camera yaw angle' : 'زاوية دوران الكاميرا'}
                             value={normalizeSceneCameraYaw(scene.cameraYawDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).yawDeg)}
                             onChange={(e) => handleUpdateScene(idx, { cameraYawDeg: normalizeSceneCameraYaw(Number(e.target.value)) })}
@@ -927,7 +927,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             type="range"
                             min={-7}
                             max={7}
-                            step={0.5}
+                            step={0.1}
                             aria-label={isEn ? 'Camera roll angle' : 'زاوية ميل الكاميرا'}
                             value={normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg)}
                             onChange={(e) => handleUpdateScene(idx, { cameraRollDeg: normalizeSceneCameraRoll(Number(e.target.value)) })}
