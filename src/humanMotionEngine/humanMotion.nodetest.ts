@@ -686,10 +686,10 @@ test('Tactical Scenario Engine executes all 5 collective multi-player scenarios 
 test('Production Export dimensions & Android Performance Profiles resolve valid H.264 sizes and hardware scaling', () => {
   const vertical = resolveHuman3DExportDimensions('9:16');
   const widescreen = resolveHuman3DExportDimensions('16:9');
-  assert.equal(vertical.width, 720);
-  assert.equal(vertical.height, 1280);
-  assert.equal(widescreen.width, 1280);
-  assert.equal(widescreen.height, 720);
+  assert.equal(vertical.width, 1080);
+  assert.equal(vertical.height, 1920);
+  assert.equal(widescreen.width, 1920);
+  assert.equal(widescreen.height, 1080);
   assert.equal(vertical.width % 2, 0);
   assert.equal(vertical.height % 2, 0);
 

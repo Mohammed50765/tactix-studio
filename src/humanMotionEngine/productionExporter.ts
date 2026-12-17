@@ -95,8 +95,8 @@ export function resolveHuman3DExportDimensions(aspect: ProductionViewportAspect)
   height: number;
 } {
   return aspect === '9:16'
-    ? { width: 720, height: 1280 }
-    : { width: 1280, height: 720 };
+    ? { width: 1080, height: 1920 }
+    : { width: 1920, height: 1080 };
 }
 
 /**
@@ -155,7 +155,7 @@ async function resolveSupportedH264Config(
         codec,
         width,
         height,
-        bitrate: 5_000_000,
+        bitrate: 8_500_000,
         framerate: fps,
         hardwareAcceleration,
         avc: { format: 'avc' },
@@ -417,7 +417,7 @@ export async function exportHumanMotion3DVideo(
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 });
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
     if (ev.data.size > 0) chunks.push(ev.data);
