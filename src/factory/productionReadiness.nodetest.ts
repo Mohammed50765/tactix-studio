@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeProductionReadiness,
+  type ProductionReadinessInput,
+} from './productionReadiness';
+
+function completeInput(): ProductionReadinessInput {
+  return {
+    language: 'ar',
+    title: 'كسر الضغط بالرجل الثالث',
+    selectedHook: 'لماذا ينجح هذا التحرك رغم وجود ثلاثة مدافعين؟',
+    fullVoiceoverScript: 'اسحب المدافع ثم حرر الرجل الثالث.',
+    voiceAndSfxDirection: 'صوت واضح ومؤثر تمرير خفيف عند لحظة التحول.',
+    totalDurationSec: 6,
+    scenes: [
+      {
+        id: 'scene-1',
+        phaseLabel: 'سحب المدافع',
+        startSec: 0,
+        endSec: 3,
+        voiceLine: 'اسحب المدافع من موقعه.',
+        onScreenText: 'اسحب المدافع',
+        moveId: 'third_man_combination',
+        visualDirection: 'لقطة واسعة تظهر خطوط الفريق.',
+        ballAndSpaceNotes: 'المساحة خلف لاعب الوسط.',
+        cameraNote: 'لقطة بث واسعة ثم اقتراب.',
+      },
+      {
+        id: 'scene-2',
+        phaseLabel: 'تحرير الثالث',
+        startSec: 3,
+        endSec: 6,
+        voiceLine: 'حرر اللاعب الثالث في العمق.',
+        onScreenText: 'حرر الرجل الثالث',
+        moveId: 'third_man_combination',
+        visualDirection: 'تركيز على مسار الانطلاق.',
+        ballAndSpaceNotes: 'ممر التمرير خلف الخط.',
+        cameraNote: 'تتبع الكرة ثم تثبيت على المستلم.',
+      },
+    ],
+    thumbnailHeadline: 'الرجل الثالث',
+    caption: 'قاعدة تكتيكية تكسر الضغط.',
+    finalRuleLine1: 'اسحب لاعباً',
+    finalRuleLine2: 'ثم مرر للثالث',
+  };
+}
+
+test('complete production package passes all required checks', () => {
+  const report = analyzeProductionReadiness(completeInput());
+  assert.equal(report.ready, true);
+  assert.equal(report.score, 100);
+  assert.equal(report.sceneCount, 2);
+  assert.equal(report.totalSceneDurationSec, 6);
+  assert.equal(report.checks.find((check) => check.id === 'english')?.required, false);
+});
+
+test('missing narration, captions and camera direction are surfaced', () => {
+  const input = completeInput();
+  input.scenes = input.scenes.map((scene, index) =>
+    index === 1
+      ? { ...scene, voiceLine: '', onScreenText: '', cameraNote: '', ballAndSpaceNotes: '' }
+      : scene
+  );
+  const report = analyzeProductionReadiness(input);
+  assert.equal(report.ready, false);
+  assert.equal(report.checks.find((check) => check.id === 'voice')?.passed, false);
+  assert.equal(report.checks.find((check) => check.id === 'captions')?.passed, false);
+  assert.equal(report.checks.find((check) => check.id === 'cinematography')?.passed, false);
+});
+
+test('gaps and overlaps fail the timeline gate', () => {
+  const input = completeInput();
+  input.scenes[1] = { ...input.scenes[1]!, startSec: 3.5 };
+  const report = analyzeProductionReadiness(input);
+  assert.equal(report.checks.find((check) => check.id === 'timeline')?.passed, false);
+  assert.equal(report.ready, false);
+});
+
+test('timeline duration drift fails even when scene boundaries are contiguous', () => {
+  const input = completeInput();
+  input.totalDurationSec = 7;
+  const report = analyzeProductionReadiness(input);
+  assert.equal(report.durationDriftSec, 1);
+  assert.equal(report.checks.find((check) => check.id === 'timeline')?.passed, false);
+});
+
+test('English checks use English scene text and English scene end times', () => {
+  const input = completeInput();
+  input.language = 'en';
+  input.totalDurationSec = 6;
+  input.scenes = input.scenes.map((scene, index) => ({
+    ...scene,
+    endSecEn: index === 0 ? 2.5 : 5,
+    voiceLine: index === 0 ? 'Draw the defender.' : 'Release the third player.',
+    onScreenText: index === 0 ? 'Draw the defender' : 'Release the third man',
+  }));
+  const report = analyzeProductionReadiness(input);
+  assert.equal(report.ready, true);
+  assert.equal(report.totalSceneDurationSec, 5);
+});
+
+test('the bilingual track is optional and never blocks Arabic readiness', () => {
+  const report = analyzeProductionReadiness(completeInput());
+  const english = report.checks.find((check) => check.id === 'english');
+  assert.equal(english?.passed, false);
+  assert.equal(english?.required, false);
+  assert.equal(report.ready, true);
+});

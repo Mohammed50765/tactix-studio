@@ -30,6 +30,8 @@ import {
   TacticalMoveId,
 } from '../types';
 import { BilingualToggle } from './BilingualToggle';
+import { analyzeProductionReadiness } from '../productionReadiness';
+import { ProductionReadinessPanel } from './ProductionReadinessPanel';
 import {
   CAMERA_FRAMING_PRESETS,
   CAMERA_FOCUS_MAX,
@@ -86,6 +88,38 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
     return ensureBilingualProduction(selectedIdea, selectedIdea.production);
   }, [selectedIdea]);
   const enPack: EnglishProductionPack | null = pkg?.en ?? null;
+
+  const readinessReport = useMemo(() => {
+    if (!pkg) return null;
+    const localizedScenes = pkg.scenes.map((scene) => ({
+      id: scene.id,
+      phaseLabel: scene.phaseLabel,
+      phaseLabelEn: scene.phaseLabelEn,
+      startSec: scene.startSec,
+      endSec: scene.endSec,
+      endSecEn: scene.endSecEn,
+      voiceLine: isEn ? scene.voiceLineEn || '' : scene.voiceLine,
+      onScreenText: isEn ? scene.onScreenTextEn || '' : scene.onScreenText,
+      moveId: scene.moveId,
+      visualDirection: scene.visualDirection,
+      ballAndSpaceNotes: scene.ballAndSpaceNotes,
+      cameraNote: scene.cameraNote,
+    }));
+    return analyzeProductionReadiness({
+      language: isEn ? 'en' : 'ar',
+      title: isEn && enPack ? enPack.title : pkg.title,
+      selectedHook: isEn && enPack ? enPack.selectedHook : pkg.selectedHook,
+      fullVoiceoverScript: isEn && enPack ? enPack.fullVoiceoverScript : pkg.fullVoiceoverScript,
+      voiceAndSfxDirection: isEn && enPack ? enPack.voiceAndSfxDirection : pkg.voiceAndSfxDirection,
+      totalDurationSec: pkg.totalDurationSec,
+      scenes: localizedScenes,
+      thumbnailHeadline: isEn && enPack ? enPack.thumbnailConcept.headline : pkg.thumbnailConcept.headline,
+      caption: isEn && enPack ? enPack.captionAndHashtags.caption : pkg.captionAndHashtags.caption,
+      finalRuleLine1: isEn && enPack ? enPack.finalRevealAndSaveRule.ruleLine1 : pkg.finalRevealAndSaveRule.ruleLine1,
+      finalRuleLine2: isEn && enPack ? enPack.finalRevealAndSaveRule.ruleLine2 : pkg.finalRevealAndSaveRule.ruleLine2,
+      hasEnglishTrack: Boolean(enPack?.fullVoiceoverScript.trim()),
+    });
+  }, [pkg, isEn, enPack]);
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -430,7 +464,20 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <>
+          {readinessReport && (
+            <ProductionReadinessPanel
+              report={readinessReport}
+              scenes={pkg.scenes.map((scene) => ({
+                id: scene.id,
+                startSec: scene.startSec,
+                endSec: isEn && typeof scene.endSecEn === 'number' ? scene.endSecEn : scene.endSec,
+                label: isEn ? scene.phaseLabelEn || scene.phaseLabel : scene.phaseLabel,
+              }))}
+              isEn={isEn}
+            />
+          )}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
           {/* Column A (7 cols): Hook Lab + Full Voiceover + Synchronized Scene Editor */}
           <div className="xl:col-span-7 space-y-6">
             {/* Section 4: Hook Laboratory (7+ distinct hooks + Promise-Payoff Gate) */}
@@ -1322,7 +1369,7 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
               </div>
             </section>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
