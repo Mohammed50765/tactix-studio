@@ -289,6 +289,8 @@ export function buildCustomMatchFormatScenario(params: {
       targetZ: pivotReceive.z,
       pace: 'jog',
       facingDeg: 180,
+      // Keep the support option in the receiving pocket until the first pass is played.
+      commandLockDurationSec: 3.4,
     },
     {
       id: 'match_first_pass',
