@@ -38,6 +38,7 @@ import {
   TacticalSceneGraph,
 } from '../director/sceneGraph';
 import { AutonomousDirectorPanel } from './AutonomousDirectorPanel';
+import type { MaydanProject } from '../../core/project/projectSchema';
 
 async function fetchSingleTtsBuffer(
   text: string,
@@ -119,6 +120,9 @@ export interface HumanMotionWorkspaceProps {
   onOpenTacticalDiscStudio?: () => void;
   initialSceneGraph?: TacticalSceneGraph | null;
   onInitialSceneGraphLoaded?: () => void;
+  initialCanonicalProject?: MaydanProject | null;
+  onCanonicalProjectUpdated?: (project: MaydanProject) => void;
+  onCanonicalProjectDetached?: () => void;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; labelAr: string; labelEn: string }> = [
@@ -140,6 +144,9 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   onOpenTacticalDiscStudio,
   initialSceneGraph,
   onInitialSceneGraphLoaded,
+  initialCanonicalProject,
+  onCanonicalProjectUpdated,
+  onCanonicalProjectDetached,
 }) => {
   const isEn = initialLang === 'en';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -692,6 +699,9 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             snapshot={snapshot}
             isExporting={isExporting}
             onExportDirectedVideo={(withVoiceover) => handleExportVideo(withVoiceover)}
+            canonicalProject={initialCanonicalProject}
+            onCanonicalProjectUpdated={onCanonicalProjectUpdated}
+            onCanonicalProjectDetached={onCanonicalProjectDetached}
           />
 
           {/* 1. Tactical Scenario Engine (Single-Player Lab + 5 Multi-Player Collective Demonstrations) */}

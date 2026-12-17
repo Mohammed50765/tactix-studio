@@ -169,6 +169,7 @@ export const MaydanFactoryShell: React.FC = () => {
   const [keysVersion, setKeysVersion] = useState(0);
   const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
   const [pendingCanonicalSceneGraph, setPendingCanonicalSceneGraph] = useState<TacticalSceneGraph | null>(null);
+  const [activeCanonicalProject, setActiveCanonicalProject] = useState<MaydanProject | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -180,12 +181,21 @@ export const MaydanFactoryShell: React.FC = () => {
       return;
     }
     setPendingCanonicalSceneGraph(project.sceneGraph);
+    setActiveCanonicalProject(project);
     setActiveTab('human_motion');
     showToast(reelLanguage === 'en' ? `Opening ${project.title} in Human Motion 3D.` : `جاري فتح «${project.title}» في محرك الحركة البشرية 3D.`);
   }, [reelLanguage, showToast]);
 
   const handleInitialCanonicalSceneLoaded = useCallback(() => {
     setPendingCanonicalSceneGraph(null);
+  }, []);
+
+  const handleCanonicalProjectUpdated = useCallback((project: MaydanProject) => {
+    setActiveCanonicalProject(project);
+  }, []);
+
+  const handleCanonicalProjectDetached = useCallback(() => {
+    setActiveCanonicalProject(null);
   }, []);
 
   useEffect(() => {
@@ -1049,6 +1059,9 @@ export const MaydanFactoryShell: React.FC = () => {
                 onOpenTacticalDiscStudio={() => setActiveTab('classic')}
                 initialSceneGraph={pendingCanonicalSceneGraph}
                 onInitialSceneGraphLoaded={handleInitialCanonicalSceneLoaded}
+                initialCanonicalProject={activeCanonicalProject}
+                onCanonicalProjectUpdated={handleCanonicalProjectUpdated}
+                onCanonicalProjectDetached={handleCanonicalProjectDetached}
               />
             </Suspense>
           </div>

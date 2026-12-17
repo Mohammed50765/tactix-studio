@@ -34,6 +34,7 @@ import {
 import { DirectorLanguage, TacticalSceneGraph } from '../director/sceneGraph';
 import { createMaydanProjectFromSceneGraph } from '../../core/project/adapters';
 import { getMaydanProjectRepository } from '../../core/project/projectRepository';
+import { MaydanProjectSchema, type MaydanProject } from '../../core/project/projectSchema';
 
 export interface AutonomousDirectorPanelProps {
   isEn: boolean;
@@ -41,6 +42,9 @@ export interface AutonomousDirectorPanelProps {
   snapshot: HumanMotionEngineStateSnapshot | null;
   isExporting: boolean;
   onExportDirectedVideo: (includeVoiceover: boolean) => Promise<{ ok: boolean; error?: string }>;
+  canonicalProject?: MaydanProject | null;
+  onCanonicalProjectUpdated?: (project: MaydanProject) => void;
+  onCanonicalProjectDetached?: () => void;
 }
 
 async function waitForPreviewFrameRender(): Promise<void> {
@@ -106,6 +110,9 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   snapshot,
   isExporting,
   onExportDirectedVideo,
+  canonicalProject,
+  onCanonicalProjectUpdated,
+  onCanonicalProjectDetached,
 }) => {
   const [script, setScript] = useState<string>(isEn ? SAMPLE_SCRIPTS.en : SAMPLE_SCRIPTS.ar);
   const [language, setLanguage] = useState<DirectorLanguage>(isEn ? 'en' : 'ar');
@@ -147,6 +154,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   }, [activeGraph, selectedBeatIdx]);
 
   const handleRunAutonomousDirector = async () => {
+    onCanonicalProjectDetached?.();
     const trimmed = script.trim();
     if (!trimmed || !engineRef.current || isDirecting) return;
 
@@ -331,20 +339,109 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
 
     try {
       const confidence =
-        plan?.interpretationConfidence === 'conservative-fallback'
-          ? 'low'
-          : plan?.interpretationConfidence ?? 'unresolved';
-      const canonicalProject = createMaydanProjectFromSceneGraph(activeGraph, {
+        plan?.interpretationConfidence === 'high'
+          ? 'high'
+          : plan?.interpretationConfidence === 'moderate'
+            ? 'moderate'
+            : plan?.interpretationConfidence === 'conservative-fallback'
+              ? 'low'
+              : canonicalProject?.tacticalPlan?.confidence ?? 'unresolved';
+      const now = Math.max(Date.now(), canonicalProject?.createdAt ?? 0, canonicalProject?.updatedAt ?? 0);
+      const generatedProject = createMaydanProjectFromSceneGraph(activeGraph, {
+        id: canonicalProject?.id ?? activeGraph.id,
+        title: canonicalProject?.title ?? undefined,
+        createdAt: canonicalProject?.createdAt ?? undefined,
+        updatedAt: now,
         tacticalConfidence: confidence,
-        uncertainties: plan?.uncertainties ?? [],
-        unsupportedActions: plan?.unsupportedRequests ?? [],
-        sourceReferences: [{ system: 'director-project', id: activeGraph.id }],
+        uncertainties: [
+          ...(canonicalProject?.tacticalPlan?.uncertainties ?? []),
+          ...(plan?.uncertainties ?? []),
+        ].slice(0, 80),
+        unsupportedActions: [
+          ...(canonicalProject?.tacticalPlan?.unsupportedActions ?? []),
+          ...(plan?.unsupportedRequests ?? []),
+        ].slice(0, 80),
+        sourceReferences: canonicalProject?.sourceReferences ?? [
+          { system: 'director-project', id: activeGraph.id },
+        ],
       });
-      await getMaydanProjectRepository().save(canonicalProject);
+
+      const mergedProject = canonicalProject
+        ? MaydanProjectSchema.parse({
+            ...canonicalProject,
+            ...generatedProject,
+            id: canonicalProject.id,
+            title: canonicalProject.title,
+            description: canonicalProject.description || generatedProject.description,
+            createdAt: canonicalProject.createdAt,
+            updatedAt: now,
+            tacticalBrief: {
+              ...canonicalProject.tacticalBrief,
+              sourceText: activeGraph.sourceScript || canonicalProject.tacticalBrief.sourceText,
+              objective: canonicalProject.tacticalBrief.objective || generatedProject.tacticalBrief.objective,
+            },
+            tacticalPlan: {
+              ...(generatedProject.tacticalPlan ?? {}),
+              ...(canonicalProject.tacticalPlan ?? {}),
+              homeFormation: activeGraph.homeFormation,
+              awayFormation: activeGraph.awayFormation,
+              confidence,
+              uncertainties: [
+                ...(canonicalProject.tacticalPlan?.uncertainties ?? []),
+                ...(plan?.uncertainties ?? []),
+              ].slice(0, 80),
+              unsupportedActions: [
+                ...(canonicalProject.tacticalPlan?.unsupportedActions ?? []),
+                ...(plan?.unsupportedRequests ?? []),
+              ].slice(0, 80),
+            },
+            sceneGraph: activeGraph,
+            assets: canonicalProject.assets,
+            sourceReferences: canonicalProject.sourceReferences,
+            legacySnapshots: canonicalProject.legacySnapshots,
+            userEdits: canonicalProject.userEdits,
+            revisions: [
+              ...canonicalProject.revisions,
+              {
+                revision: Math.max(0, ...canonicalProject.revisions.map((revision) => revision.revision)) + 1,
+                savedAt: now,
+                summary: 'Updated the original MAYDAN project from the Human Motion Director.',
+              },
+            ].slice(-500),
+            qualityReport: qcReport
+              ? {
+                  checkedAt: now,
+                  passed: qcReport.passed && confidence === 'high' &&
+                    !(plan?.uncertainties.length) && !(plan?.unsupportedRequests.length),
+                  issues: qcReport.remainingIssues.map((issue) => ({
+                    id: issue.id,
+                    severity: issue.severity,
+                    category: issue.category,
+                    message: issue.message,
+                    repairable: issue.repairable,
+                  })),
+                }
+              : canonicalProject.qualityReport,
+            status:
+              canonicalProject.status === 'review' ||
+              confidence !== 'high' ||
+              Boolean(plan?.uncertainties.length) ||
+              Boolean(plan?.unsupportedRequests.length)
+                ? 'review'
+                : 'ready-to-export',
+          })
+        : generatedProject;
+
+      const savedCanonicalProject = await getMaydanProjectRepository().save(mergedProject);
+      onCanonicalProjectUpdated?.(savedCanonicalProject);
       setStatusMessage(
         isEn
-          ? 'Project saved to both the existing studio library and the canonical MAYDAN project store.'
-          : 'تم حفظ المشروع في مكتبة الاستوديو وربطه بمستودع مشاريع MAYDAN الموحد.'
+          ? canonicalProject
+            ? 'Updated the original MAYDAN project. Its Factory/HQ source record and snapshots were preserved.'
+            : 'Project saved to both the existing studio library and the canonical MAYDAN project store.'
+          : canonicalProject
+            ? 'تم تحديث المشروع الأصلي مع الحفاظ على مصدر Factory/HQ ونسخه التاريخية.'
+            : 'تم حفظ المشروع في مكتبة الاستوديو وربطه بمستودع مشاريع MAYDAN الموحد.'
       );
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Unknown project storage error.';
@@ -373,6 +470,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   };
 
   const handleLoadProject = async (proj: SavedDirectorProject) => {
+    onCanonicalProjectDetached?.();
     if (!engineRef.current) return;
     try {
       setStage('preview');
