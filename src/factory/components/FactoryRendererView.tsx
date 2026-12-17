@@ -1811,6 +1811,23 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         {isEn ? preset.labelEn : preset.labelAr}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      aria-label={isEn ? 'Restore default camera framing for this scene' : 'إعادة الكادر الافتراضي لهذا المشهد'}
+                      onClick={() => {
+                        const defaults = getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay));
+                        handleUpdateActiveScene({
+                          cameraZoom: defaults.zoom,
+                          cameraPitchDeg: defaults.pitchDeg,
+                          cameraYawDeg: defaults.yawDeg,
+                          cameraRollDeg: defaults.rollDeg,
+                          cameraFocus: { x: defaults.focusX, y: defaults.focusY },
+                        });
+                      }}
+                      className="rounded-md border border-[#F5C518]/30 px-2.5 py-1.5 text-[10px] font-bold text-[#F5C518] hover:bg-[#F5C518]/10"
+                    >
+                      {isEn ? 'Reset frame' : 'إعادة الكادر الافتراضي'}
+                    </button>
                   </div>
                   <label className="flex items-center gap-3 text-[11px] text-[#94A3B8]">
                     <span className="w-20 shrink-0">{isEn ? 'Zoom' : 'تقريب'}</span>

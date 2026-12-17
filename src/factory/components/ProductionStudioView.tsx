@@ -864,6 +864,23 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          aria-label={isEn ? 'Restore default camera framing for this scene' : 'إعادة الكادر الافتراضي لهذا المشهد'}
+                          onClick={() => {
+                            const defaults = getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay));
+                            handleUpdateScene(idx, {
+                              cameraZoom: defaults.zoom,
+                              cameraPitchDeg: defaults.pitchDeg,
+                              cameraYawDeg: defaults.yawDeg,
+                              cameraRollDeg: defaults.rollDeg,
+                              cameraFocus: { x: defaults.focusX, y: defaults.focusY },
+                            });
+                          }}
+                          className="rounded-lg border border-[#D4AF37]/30 px-3 py-2 text-[10px] font-bold text-[#D4AF37] transition-colors hover:bg-[#D4AF37]/10"
+                        >
+                          {isEn ? 'Reset frame' : 'إعادة الكادر الافتراضي'}
+                        </button>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3">
