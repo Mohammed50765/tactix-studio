@@ -158,7 +158,7 @@ export function createMaydanProjectFromHqProject(
   const objective =
     language === 'ar' ? project.tacticalSummaryAr : project.tacticalSummaryEn;
   const scenePrinciples = project.blueprint.scenes
-    .map((scene) => (language === 'ar' ? scene.tacticalBeatAr : scene.tacticalBeatEn))
+    .map((scene) => (language === 'ar' ? scene.captionAR : scene.captionEN))
     .filter((line) => line.trim().length > 0)
     .slice(0, 80);
   const exportDuration = Math.max(1, Math.min(3600, project.blueprint.durationSec || 30));
