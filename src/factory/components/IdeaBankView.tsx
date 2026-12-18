@@ -20,6 +20,7 @@ import {
   THIRD_MAN_MIRROR_35S_PRESET,
   WHY_LOSE_6V6_50S_PRESET,
 } from '../proVault30s';
+import { TWO_TWO_TWO_7V7_PRESET } from '../twoTwoTwo7v7Episode';
 import {
   ALL_IDEA_STATUSES,
   CognitiveFormat,
@@ -61,6 +62,7 @@ interface IdeaBankViewProps {
 }
 
 const PITCH_OPTIONS: PitchFormat[] = ['5v5', '6v6', '7v7', '11v11'];
+const VAULT_LIBRARY: ProVaultReelEntry[] = [...PRO_VAULT_30S, TWO_TWO_TWO_7V7_PRESET];
 const PILLAR_KEYS = Object.keys(PILLAR_LABELS) as PillarId[];
 const COGNITIVE_OPTIONS: CognitiveFormat[] = [
   'صدمة خطأ وحل',
@@ -117,7 +119,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
 
   const filteredVault = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return PRO_VAULT_30S.filter((entry) => {
+    return VAULT_LIBRARY.filter((entry) => {
       if (categoryFilter !== 'all' && entry.category !== categoryFilter) return false;
       if (pitchFilter !== 'all' && entry.pitchFormat !== pitchFilter) return false;
       if (q) {
@@ -181,8 +183,8 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
               <Flame className="w-5 h-5 text-[#F5C518] shrink-0" />
               <span>
                 {isEn
-                  ? 'Million-View Pro Vault — 42 Hand-Authored 30s Reels'
-                  : 'خزنة المليون — 42 ريل تكتيكية مدروسة (30 ثانية)'}
+                  ? `Million-View Pro Vault — ${VAULT_LIBRARY.length} Tactical Reels`
+                  : `خزنة المليون — ${VAULT_LIBRARY.length} ريل تكتيكية مدروسة`}
               </span>
             </h1>
             <p className="text-xs sm:text-sm text-[#94A3B8]">
@@ -210,7 +212,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
                     : 'text-[#94A3B8] hover:text-[#F4F5F7]'
                 }`}
               >
-                {isEn ? `Pro Vault (${PRO_VAULT_30S.length})` : `خزنة المليون (${PRO_VAULT_30S.length})`}
+                {isEn ? `Pro Vault (${VAULT_LIBRARY.length})` : `خزنة المليون (${VAULT_LIBRARY.length})`}
               </button>
               <button
                 type="button"
@@ -262,7 +264,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
               {isEn ? 'Pro Vault Episodes' : 'حلقات خزنة المليون'}
             </div>
             <div className="text-lg font-black text-[#F5C518] font-mono-tabular mt-0.5">
-              {PRO_VAULT_30S.length}{' '}
+              {VAULT_LIBRARY.length}{' '}
               <span className="text-xs font-medium text-[#64748B]">
                 {isEn ? '× ~30s' : '× 30 ثانية'}
               </span>
@@ -284,7 +286,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
               {isEn ? 'POV A/B/C Turf Puzzles' : 'ألغاز تجميد القرار A/B/C'}
             </div>
             <div className="text-lg font-black text-[#34D399] font-mono-tabular mt-0.5">
-              {PRO_VAULT_30S.filter((e) => e.category === 'pov_freeze').length}
+              {VAULT_LIBRARY.filter((e) => e.category === 'pov_freeze').length}
             </div>
           </div>
           <div>
@@ -425,6 +427,71 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {/* New 7v7 2-2-2 episode: full roster, five choreographed tactical beats */}
+      {viewMode === 'vault' && (
+        <section
+          data-testid="two-two-two-7v7-vault-card"
+          className="bg-gradient-to-l from-[#1A160B] via-[#12161D] to-[#12161D] border-2 border-[#D4AF37]/70 rounded-xl p-4 sm:p-5 shadow-[0_12px_36px_rgba(212,175,55,0.12)] space-y-3"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono-tabular">
+                <span className="font-extrabold text-[#D4AF37]">
+                  {isEn ? '★ NEW 7v7 EPISODE · 2-2-2' : '★ حلقة جديدة للسباعي · 2-2-2'}
+                </span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#CBD5E1] font-bold">7v7</span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#34D399] font-bold">43.0s</span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#94A3B8]">
+                  {isEn
+                    ? '5 scenes · 7 gold + 7 red discs · exact 2-2-2'
+                    : '5 مشاهد · 7 أقراص ذهبية + 7 حمراء · توزيع 2-2-2 دقيق'}
+                </span>
+              </div>
+              <h2 className="text-base sm:text-xl font-black text-[#F4F5F7] leading-snug">
+                {isEn ? TWO_TWO_TWO_7V7_PRESET.titleEn : TWO_TWO_TWO_7V7_PRESET.titleAr}
+              </h2>
+              <p className="text-xs text-[#CBD5E1]">
+                <span className="text-[#D4AF37] font-bold">{isEn ? 'Sequence: ' : 'التسلسل: '}</span>
+                {isEn
+                  ? 'Reveal the shape → stagger the midfield → split the forward roles → cover the exposed flank → restore the team block'
+                  : 'كشف التشكيلة ← تدرّج الوسط ← اقتراب مهاجم وانطلاق الآخر ← تغطية الطرف المكشوف ← عودة التوازن الجماعي'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="play-two-two-two-7v7"
+                onClick={() => onLaunchVaultEpisode(TWO_TWO_TWO_7V7_PRESET, 'renderer', true)}
+                className="px-5 py-3 rounded-lg bg-[#D4AF37] hover:bg-[#E5C35B] text-[#11151B] text-sm font-black shadow-[0_0_24px_rgba(212,175,55,0.26)] active:scale-[0.98] transition cursor-pointer whitespace-nowrap"
+              >
+                {isEn ? '▶ Play 2-2-2 Reel' : '▶ تشغيل حلقة 2-2-2'}
+              </button>
+              <button
+                type="button"
+                data-testid="edit-two-two-two-7v7"
+                onClick={() => onLaunchVaultEpisode(TWO_TWO_TWO_7V7_PRESET, 'studio')}
+                className="px-3 py-3 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/10 text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1.5"
+              >
+                <Clapperboard className="w-3.5 h-3.5 text-[#D4AF37]" />
+                {isEn ? 'Open production pack' : 'فتح حزمة الإنتاج'}
+              </button>
+              <button
+                type="button"
+                data-testid="direct-two-two-two-7v7"
+                onClick={() => onLaunchVaultInOneScript(TWO_TWO_TWO_7V7_PRESET)}
+                className="px-3 py-3 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/10 text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1.5"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                {isEn ? 'Open One-Script Director' : 'فتح المخرج الواحد'}
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Top Spotlight Card: The Mirror Trick (Third-Man Combination · 35s) */}
@@ -626,11 +693,11 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
                   : 'bg-[#12161D] text-[#94A3B8] border-white/[0.08] hover:text-[#F4F5F7]'
               }`}
             >
-              {isEn ? `All Series (${PRO_VAULT_30S.length})` : `كل السلاسل (${PRO_VAULT_30S.length})`}
+              {isEn ? `All Series (${VAULT_LIBRARY.length})` : `كل السلاسل (${VAULT_LIBRARY.length})`}
             </button>
             {PRO_VAULT_CATEGORIES.map((cat) => {
               const active = categoryFilter === cat.id;
-              const count = PRO_VAULT_30S.filter((e) => e.category === cat.id).length;
+              const count = VAULT_LIBRARY.filter((e) => e.category === cat.id).length;
               return (
                 <button
                   key={cat.id}
@@ -680,8 +747,8 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 isEn
-                  ? 'Search 42 reels by topic, tournament, star, or tactic...'
-                  : 'ابحث في 42 ريل بالبطولة أو النجم أو التكتيك (مثال: ميسي، تسلل، خماسي)...'
+                  ? `Search ${VAULT_LIBRARY.length} reels by topic, tournament, star, or tactic...`
+                  : `ابحث في ${VAULT_LIBRARY.length} ريل بالبطولة أو النجم أو التكتيك (مثال: ميسي، تسلل، خماسي)...`
               }
               className={`w-full bg-[#12161D] border border-white/[0.08] focus:border-[#F5C518] rounded-lg py-2 text-xs text-[#F4F5F7] placeholder:text-[#64748B] outline-none ${
                 isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
@@ -718,7 +785,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
         </div>
       </section>
 
-      {/* 3A. PRO VAULT LIST (42 Hand-Authored 30s Reels) */}
+      {/* 3A. PRO VAULT LIST (all curated and featured episodes) */}
       {viewMode === 'vault' ? (
         <div
           data-testid="pro-vault-list"

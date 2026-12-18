@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,13 +13,13 @@ import {
 import { applyTapSyncToScene } from '../audio/micRecorder';
 import { getTheme } from '../engine/themes';
 import { useStudioStore } from '../store/useStudioStore';
-
-function formatTimecode(ms: number): string {
-  const totalSec = Math.max(0, ms / 1000);
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
-}
+import {
+  FALLBACK_WAVEFORM,
+  buildSceneTimeline,
+  formatTimecode,
+  getCueRatioFromKeyboard,
+  getCueRatioFromPointer,
+} from './timelineUtils';
 
 export const TimelineBar: React.FC = () => {
   const {
@@ -43,21 +43,32 @@ export const TimelineBar: React.FC = () => {
 
   const [tapSyncActive, setTapSyncActive] = useState(false);
   const tapBeatsRef = useRef<number[]>([]);
-  const sceneStartMsMap = useRef<Map<string, number>>(new Map());
+  const tapSyncSceneIdRef = useRef(selectedSceneId);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
 
   const activeTheme = getTheme(project.themeId);
+  const { windows: sceneWindows, startMsBySceneId: sceneStartMsMap } = useMemo(
+    () => buildSceneTimeline(project.scenes),
+    [project.scenes]
+  );
 
-  // Compute scene start timestamps
-  const sceneWindows: Array<{ id: string; startMs: number; endMs: number }> = [];
-  let acc = 0;
-  for (const s of project.scenes) {
-    sceneWindows.push({ id: s.id, startMs: acc, endMs: acc + s.durationMs });
-    sceneStartMsMap.current.set(s.id, acc);
-    acc += s.durationMs;
-  }
+  useEffect(() => {
+    if (tapSyncSceneIdRef.current === selectedSceneId) return;
+    tapSyncSceneIdRef.current = selectedSceneId;
+    tapBeatsRef.current = [];
+    if (tapSyncActive) {
+      pushToast('تم تغيير المشهد؛ بدأت قائمة نبضات مستقلة للمشهد الجديد.', 'info');
+    }
+  }, [selectedSceneId, tapSyncActive, pushToast]);
+
+  useEffect(() => () => pointerCleanupRef.current?.(), []);
 
   const recordTapBeat = useCallback(() => {
-    const startMs = sceneStartMsMap.current.get(selectedSceneId) ?? 0;
+    if (tapSyncSceneIdRef.current !== selectedSceneId) {
+      tapSyncSceneIdRef.current = selectedSceneId;
+      tapBeatsRef.current = [];
+    }
+    const startMs = sceneStartMsMap.get(selectedSceneId) ?? 0;
     const localMs = Math.max(0, currentTimeMs - startMs);
     tapBeatsRef.current.push(localMs);
     const activeScene = project.scenes.find((s) => s.id === selectedSceneId);
@@ -70,18 +81,24 @@ export const TimelineBar: React.FC = () => {
     }
   }, [currentTimeMs, project.scenes, selectedSceneId, updateScene, pushToast]);
 
-  // Keyboard Spacebar shortcut for Play/Pause OR Tap-to-Sync when active
+  // Keep the Space shortcut out of text fields and native interactive controls.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (tapSyncActive && isPlaying) {
-          recordTapBeat();
-        } else {
-          togglePlay();
-        }
+      if (e.code !== 'Space' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest('input, textarea, select, button, a, [role="button"], [role="textbox"], [contenteditable="true"]'))
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (tapSyncActive && isPlaying) {
+        recordTapBeat();
+      } else {
+        togglePlay();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -97,18 +114,27 @@ export const TimelineBar: React.FC = () => {
     const trackEl = e.currentTarget.parentElement;
     if (!trackEl) return;
     const rect = trackEl.getBoundingClientRect();
+    const pointerId = e.pointerId;
 
+    pointerCleanupRef.current?.();
     const onMove = (ev: PointerEvent): void => {
-      // RTL track: right edge is 0, left edge is 1
-      const ratio = Math.min(0.95, Math.max(0, (rect.right - ev.clientX) / Math.max(1, rect.width)));
-      moveCuePin(sceneId, eventId, ratio);
+      if (ev.pointerId !== pointerId) return;
+      moveCuePin(sceneId, eventId, getCueRatioFromPointer(ev.clientX, rect.right, rect.width));
     };
-    const onUp = (): void => {
+    function cleanup(): void {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
+      window.removeEventListener('pointerup', onFinish);
+      window.removeEventListener('pointercancel', onFinish);
+      if (pointerCleanupRef.current === cleanup) pointerCleanupRef.current = null;
+    }
+    function onFinish(ev: PointerEvent): void {
+      if (ev.pointerId === pointerId) cleanup();
+    }
+
+    pointerCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onFinish);
+    window.addEventListener('pointercancel', onFinish);
   };
 
   return (
@@ -167,7 +193,8 @@ export const TimelineBar: React.FC = () => {
             min={0}
             max={Math.max(100, totalDurationMs)}
             step={1}
-            value={Math.min(totalDurationMs, currentTimeMs)}
+            value={Math.max(0, Math.min(totalDurationMs, currentTimeMs))}
+            aria-valuetext={`${formatTimecode(currentTimeMs)} من ${formatTimecode(totalDurationMs)}`}
             onChange={(e) => setCurrentTimeMs(Number(e.target.value))}
             className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-[#242B27] accent-[#C9F73A]"
           />
@@ -177,9 +204,11 @@ export const TimelineBar: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={tapSyncActive}
             onClick={() => {
               if (!tapSyncActive) {
                 tapBeatsRef.current = [];
+                tapSyncSceneIdRef.current = selectedSceneId;
                 setTapSyncActive(true);
                 pushToast('وضع Tap-to-Sync فعّال: شغّل المقطع واضغط Space أو زر النبضة على الكلمات', 'info');
               } else {
@@ -202,6 +231,7 @@ export const TimelineBar: React.FC = () => {
               onClick={() => {
                 setTapSyncActive(false);
                 tapBeatsRef.current = [];
+                tapSyncSceneIdRef.current = selectedSceneId;
               }}
               className="h-8 rounded-lg border border-[#242B27] px-2 text-xs text-[#8A948E] hover:text-[#F4F7F5]"
             >
@@ -244,6 +274,7 @@ export const TimelineBar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => jumpToScene(scene.id)}
+                aria-current={isSelected ? 'step' : undefined}
                 className="flex w-full items-center justify-between gap-1 text-right"
               >
                 <span className="truncate text-xs font-bold text-[#F4F7F5]">
@@ -260,7 +291,7 @@ export const TimelineBar: React.FC = () => {
                 className="relative mt-2 flex h-7 items-end gap-[2px] rounded-md bg-[#0B0D0C] px-1.5 py-1"
                 title="اسحب نقاط المؤشرات لتغيير توقيت الحركات"
               >
-                {(peaks ?? Array.from({ length: 24 }, (_, k) => 0.12 + ((k * 7) % 5) * 0.04)).map(
+                {(peaks ?? FALLBACK_WAVEFORM).map(
                   (amp, barIdx) => (
                     <div
                       key={barIdx}
@@ -279,9 +310,15 @@ export const TimelineBar: React.FC = () => {
                     key={ev.id}
                     type="button"
                     onPointerDown={(e) => handlePinPointerDown(e, scene.id, ev.id)}
-                    aria-label={`مؤشر ${ev.type}`}
-                    title={`${ev.type} (${Math.round(ev.startRatio * 100)}%) — اسحب لضبط التوقيت`}
-                    className="absolute top-0.5 h-6 w-2 -translate-x-1/2 cursor-ew-resize rounded-sm bg-white hover:scale-125"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                      event.preventDefault();
+                      moveCuePin(scene.id, ev.id, getCueRatioFromKeyboard(ev.startRatio, event.key, event.shiftKey));
+                    }}
+                    aria-label={`مؤشر ${ev.type}: ${Math.round(ev.startRatio * 100)}%؛ استخدم السهمين لضبط التوقيت`}
+                    aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
+                    title={`${ev.type} (${Math.round(ev.startRatio * 100)}%) — اسحب أو استخدم الأسهم لضبط التوقيت`}
+                    className="absolute top-0.5 h-6 w-2 -translate-x-1/2 cursor-ew-resize touch-none rounded-sm bg-white hover:scale-125"
                     style={{ right: `${Math.round(ev.startRatio * 100)}%` }}
                   />
                 ))}

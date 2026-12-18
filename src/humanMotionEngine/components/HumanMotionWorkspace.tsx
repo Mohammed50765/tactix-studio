@@ -146,6 +146,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [hasUnappliedDirectorChanges, setHasUnappliedDirectorChanges] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [walkHeld, setWalkHeld] = useState(false);
   const [sprintHeld, setSprintHeld] = useState(false);
@@ -439,15 +440,21 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="pointer-events-auto flex flex-wrap items-center gap-1 bg-[#090B0E]/90 border border-white/[0.1] rounded-lg p-1 max-w-full">
+            <div
+              role="group"
+              aria-label={isEn ? 'Camera, presentation and frame controls' : 'أدوات الكاميرا والعرض وأبعاد الفيديو'}
+              data-testid="human-motion-camera-toolbar"
+              className="pointer-events-auto flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain whitespace-nowrap bg-[#090B0E]/90 border border-white/[0.1] rounded-lg p-1 md:w-auto md:max-w-full md:flex-wrap md:overflow-visible"
+            >
               <Camera className="w-3.5 h-3.5 text-[#F5C518] mx-1 shrink-0" />
               {CAMERA_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
                   data-testid={`camera-preset-${preset.id}`}
+                  aria-pressed={activeCamera === preset.id}
                   onClick={() => engineRef.current?.setCameraPreset(preset.id)}
-                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition-colors ${
+                  className={`shrink-0 px-1.5 py-1 rounded text-[10px] font-bold transition-colors ${
                     activeCamera === preset.id
                       ? 'bg-[#F5C518] text-[#090B0E]'
                       : 'text-[#CBD5E1] hover:bg-white/10'
@@ -456,10 +463,11 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   {isEn ? preset.labelEn : preset.labelAr}
                 </button>
               ))}
-              <div className="w-px h-4 bg-white/15 mx-0.5" />
+              <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
               <button
                 type="button"
                 data-testid="presentation-mode-cinematic"
+                aria-pressed={presentationMode === 'cinematic'}
                 onClick={() => engineRef.current?.setPresentationMode('cinematic')}
                 className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
                   presentationMode === 'cinematic'
@@ -472,6 +480,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="presentation-mode-tactical"
+                aria-pressed={presentationMode === 'tactical'}
                 onClick={() => engineRef.current?.setPresentationMode('tactical')}
                 className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
                   presentationMode === 'tactical'
@@ -485,6 +494,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="aspect-16-9-btn"
+                aria-pressed={aspectMode === '16:9'}
                 onClick={() => engineRef.current?.setAspectMode('16:9')}
                 className={`px-2 py-1 rounded text-[10px] font-mono font-bold ${
                   aspectMode === '16:9' ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#94A3B8] hover:bg-white/10'
@@ -495,6 +505,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="aspect-9-16-btn"
+                aria-pressed={aspectMode === '9:16'}
                 onClick={() => engineRef.current?.setAspectMode('9:16')}
                 className={`px-2 py-1 rounded text-[10px] font-mono font-bold ${
                   aspectMode === '9:16' ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#94A3B8] hover:bg-white/10'
@@ -578,6 +589,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                 <button
                   type="button"
                   data-testid="action-pause-btn"
+                  aria-pressed={snapshot?.paused ?? false}
                   onClick={() => engineRef.current?.setPaused(!(snapshot?.paused ?? false))}
                   className="px-2.5 py-1.5 rounded-lg bg-[#161B24] hover:bg-[#1E2531] border border-white/[0.12] text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1"
                 >
@@ -601,6 +613,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                       key={spd}
                       type="button"
                       data-testid={`speed-${spd}x-btn`}
+                      aria-pressed={Math.abs((snapshot?.timeScale ?? 1) - spd) < 0.05}
                       onClick={() => engineRef.current?.setTimeScale(spd)}
                       className={`px-1.5 py-1 rounded text-[10px] font-mono font-bold ${
                         Math.abs((snapshot?.timeScale ?? 1) - spd) < 0.05
@@ -616,9 +629,16 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                 <button
                   type="button"
                   data-testid="export-3d-video-btn"
-                  disabled={isExporting}
+                  disabled={isExporting || hasUnappliedDirectorChanges}
+                  title={
+                    hasUnappliedDirectorChanges
+                      ? isEn
+                        ? 'Apply or regenerate pending director changes before exporting.'
+                        : 'طبّق أو أعد إخراج تعديلات المخرج قبل التصدير.'
+                      : undefined
+                  }
                   onClick={() => void handleExportVideo()}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40 border border-emerald-400/50 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{isExporting ? '...' : isEn ? `Export ${aspectMode}` : `تصدير ${aspectMode}`}</span>
@@ -662,6 +682,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             snapshot={snapshot}
             isExporting={isExporting}
             onExportDirectedVideo={(withVoiceover) => handleExportVideo(withVoiceover)}
+            onUnappliedChangesChange={setHasUnappliedDirectorChanges}
           />
 
           {/* 1. Tactical Scenario Engine (Single-Player Lab + 5 Multi-Player Collective Demonstrations) */}
@@ -698,6 +719,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   <div className="flex gap-1">
                     <button
                       type="button"
+                      aria-pressed={snapshot?.focusActorId === 'centroid'}
                       onClick={() => engineRef.current?.setFocusActor('centroid')}
                       className={`px-1.5 py-0.5 rounded font-bold ${
                         snapshot?.focusActorId === 'centroid'
@@ -709,6 +731,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={snapshot?.focusActorId === 'ball'}
                       onClick={() => engineRef.current?.setFocusActor('ball')}
                       className={`px-1.5 py-0.5 rounded font-bold ${
                         snapshot?.focusActorId === 'ball'
@@ -726,6 +749,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                       key={a.id}
                       type="button"
                       data-testid={`actor-focus-${a.id}`}
+                      aria-pressed={snapshot?.focusActorId === a.id}
                       onClick={() => engineRef.current?.setFocusActor(a.id)}
                       className={`px-2 py-1 rounded-lg border text-[10px] flex flex-col gap-0.5 text-start ${
                         snapshot?.focusActorId === a.id
@@ -812,6 +836,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     <button
                       type="button"
                       data-testid="toggle-walk-btn"
+                      aria-pressed={walkHeld}
                       onClick={() => {
                         const next = !walkHeld;
                         setWalkHeld(next);
@@ -832,6 +857,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     <button
                       type="button"
                       data-testid="toggle-sprint-btn"
+                      aria-pressed={sprintHeld}
                       onClick={() => {
                         const next = !sprintHeld;
                         setSprintHeld(next);
@@ -852,6 +878,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     <button
                       type="button"
                       data-testid="toggle-jockey-btn"
+                      aria-pressed={jockeyHeld}
                       onClick={() => {
                         const next = !jockeyHeld;
                         setJockeyHeld(next);
@@ -885,6 +912,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               <button
                 type="button"
                 data-testid="toggle-foot-ik-btn"
+                aria-pressed={snapshot?.footIkEnabled ?? true}
                 onClick={() => engineRef.current?.setFootIkEnabled(!(snapshot?.footIkEnabled ?? true))}
                 className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
                   snapshot?.footIkEnabled
@@ -1067,6 +1095,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     key={clip.name}
                     type="button"
                     data-testid={`clip-btn-${clip.name}`}
+                    aria-pressed={isSelected}
                     title={`${clip.sourceLabel ?? 'Rig'} · ${clip.originType ?? 'authored'} · ${clip.rootMotionMode ?? 'in-place'} · ${clip.durationSec}s`}
                     onClick={() => engineRef.current?.playClip(clip.name)}
                     className={`px-2 py-1 rounded-lg text-[10px] font-bold border text-left truncate flex items-center justify-between gap-1 ${

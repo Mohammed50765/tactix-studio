@@ -1,0 +1,35 @@
+name: MAYDAN branch validation
+
+on:
+  push:
+    branches:
+      - agents/chatgpt-production-studio
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maydan-validation-${{ github.ref }}
+  # Preserve validation runs while agents push parallel commits to this branch.
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Typecheck, tests, and production build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript validation
+        run: npm run typecheck
+      - name: Vitest and Node test suites
+        run: npm run test:all
+      - name: Production build
+        run: npm run build

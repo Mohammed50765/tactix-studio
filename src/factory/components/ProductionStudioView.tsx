@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -29,6 +30,20 @@ import {
   TacticalMoveId,
 } from '../types';
 import { BilingualToggle } from './BilingualToggle';
+import { analyzeProductionReadiness } from '../productionReadiness';
+import { ProductionReadinessPanel } from './ProductionReadinessPanel';
+import {
+  CAMERA_FRAMING_PRESETS,
+  CAMERA_FOCUS_MAX,
+  CAMERA_FOCUS_MIN,
+  getSceneCameraFramingPresetId,
+  normalizeSceneCameraPitch,
+  normalizeSceneCameraRoll,
+  normalizeSceneCameraYaw,
+  normalizeSceneCameraZoom,
+  normalizeSceneCameraFocus,
+  getSceneCameraDefaults,
+} from '../sceneDirectorControls';
 
 interface ProductionStudioViewProps {
   selectedIdea: IdeaRecord | null;
@@ -73,6 +88,38 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
     return ensureBilingualProduction(selectedIdea, selectedIdea.production);
   }, [selectedIdea]);
   const enPack: EnglishProductionPack | null = pkg?.en ?? null;
+
+  const readinessReport = useMemo(() => {
+    if (!pkg) return null;
+    const localizedScenes = pkg.scenes.map((scene) => ({
+      id: scene.id,
+      phaseLabel: scene.phaseLabel,
+      phaseLabelEn: scene.phaseLabelEn,
+      startSec: scene.startSec,
+      endSec: scene.endSec,
+      endSecEn: scene.endSecEn,
+      voiceLine: isEn ? scene.voiceLineEn || '' : scene.voiceLine,
+      onScreenText: isEn ? scene.onScreenTextEn || '' : scene.onScreenText,
+      moveId: scene.moveId,
+      visualDirection: scene.visualDirection,
+      ballAndSpaceNotes: scene.ballAndSpaceNotes,
+      cameraNote: scene.cameraNote,
+    }));
+    return analyzeProductionReadiness({
+      language: isEn ? 'en' : 'ar',
+      title: isEn && enPack ? enPack.title : pkg.title,
+      selectedHook: isEn && enPack ? enPack.selectedHook : pkg.selectedHook,
+      fullVoiceoverScript: isEn && enPack ? enPack.fullVoiceoverScript : pkg.fullVoiceoverScript,
+      voiceAndSfxDirection: isEn && enPack ? enPack.voiceAndSfxDirection : pkg.voiceAndSfxDirection,
+      totalDurationSec: pkg.totalDurationSec,
+      scenes: localizedScenes,
+      thumbnailHeadline: isEn && enPack ? enPack.thumbnailConcept.headline : pkg.thumbnailConcept.headline,
+      caption: isEn && enPack ? enPack.captionAndHashtags.caption : pkg.captionAndHashtags.caption,
+      finalRuleLine1: isEn && enPack ? enPack.finalRevealAndSaveRule.ruleLine1 : pkg.finalRevealAndSaveRule.ruleLine1,
+      finalRuleLine2: isEn && enPack ? enPack.finalRevealAndSaveRule.ruleLine2 : pkg.finalRevealAndSaveRule.ruleLine2,
+      hasEnglishTrack: Boolean(enPack?.fullVoiceoverScript.trim()),
+    });
+  }, [pkg, isEn, enPack]);
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -417,7 +464,29 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <>
+          {readinessReport && (
+            <ProductionReadinessPanel
+              report={readinessReport}
+              scenes={pkg.scenes.map((scene, sceneIndex) => {
+                const previousScene = pkg.scenes[sceneIndex - 1];
+                return {
+                  id: scene.id,
+                  startSec: isEn
+                    ? sceneIndex === 0
+                      ? 0
+                      : typeof previousScene?.endSecEn === 'number'
+                        ? previousScene.endSecEn
+                        : previousScene?.endSec ?? 0
+                    : scene.startSec,
+                  endSec: isEn && typeof scene.endSecEn === 'number' ? scene.endSecEn : scene.endSec,
+                  label: isEn ? scene.phaseLabelEn || scene.phaseLabel : scene.phaseLabel,
+                };
+              })}
+              isEn={isEn}
+            />
+          )}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
           {/* Column A (7 cols): Hook Lab + Full Voiceover + Synchronized Scene Editor */}
           <div className="xl:col-span-7 space-y-6">
             {/* Section 4: Hook Laboratory (7+ distinct hooks + Promise-Payoff Gate) */}
@@ -634,11 +703,46 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                 </span>
               </div>
 
+              <div className="rounded-lg border border-[#242B36] bg-[#0B0D10] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#D4AF37]">
+                    {isEn ? 'Shot navigator · Select a scene to edit' : 'التنقّل السريع بين اللقطات · اضغط للانتقال إلى التحرير'}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
+                    {pkg.scenes.length} {isEn ? 'scenes' : 'مشاهد'} · {pkg.totalDurationSec.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="flex min-h-[54px] gap-1.5 overflow-x-auto pb-1">
+                  {pkg.scenes.map((scene, sceneIndex) => (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById(`production-scene-${scene.id}`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      }
+                      title={isEn ? 'Jump to scene controls' : 'الانتقال إلى تحكمات هذا المشهد'}
+                      className="flex min-w-[84px] flex-col justify-between rounded-md border border-[#D4AF37]/25 bg-[#171C24] px-2 py-1.5 text-start hover:border-[#D4AF37]/70"
+                      style={{ flexGrow: Math.max(0.35, scene.endSec - scene.startSec), flexBasis: 0 }}
+                    >
+                      <span className="text-[10px] font-bold text-[#D4AF37]">
+                        {isEn ? `Shot ${sceneIndex + 1}` : `لقطة ${sceneIndex + 1}`}
+                      </span>
+                      <span className="font-mono-tabular text-[9px] text-[#94A3B8]" dir="ltr">
+                        {scene.startSec.toFixed(1)}–{scene.endSec.toFixed(1)}s
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-3">
                 {pkg.scenes.map((scene, idx) => (
                   <div
                     key={scene.id}
-                    className="p-4 rounded-lg bg-[#0D1015] border border-[#1E242E] space-y-3"
+                    id={`production-scene-${scene.id}`}
+                    className="scroll-mt-24 p-4 rounded-lg bg-[#0D1015] border border-[#1E242E] space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
@@ -714,19 +818,290 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
                             isEn ? 'text-left' : ''
                           }`}
                         />
-                        <p className="text-[11px] text-[#9CA3AF] pt-1">{scene.visualShiftTrigger}</p>
+                        <input
+                          type="text"
+                          dir={isEn ? 'ltr' : 'rtl'}
+                          aria-label={`سبب التغيير البصري للمشهد ${idx + 1}`}
+                          value={scene.visualShiftTrigger}
+                          onChange={(e) => handleUpdateScene(idx, { visualShiftTrigger: e.target.value })}
+                          placeholder="ما الذي يجب أن يتغير بصرياً في هذه اللحظة؟"
+                          className="w-full rounded-md border border-[#232934] bg-[#0B0D10] px-2.5 py-1.5 text-[11px] text-[#9CA3AF] focus:border-[#D4AF37] focus:outline-none"
+                        />
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px] text-[#9CA3AF] pt-2 border-t border-[#181D26]">
-                      <div>
-                        <strong className="text-[#D1D5DB]">الإخراج البصري:</strong> {scene.visualDirection}
+                    <div className="grid grid-cols-1 gap-3 pt-3 border-t border-[#181D26] sm:grid-cols-2">
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">الإخراج البصري للمشهد</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.visualDirection}
+                          onChange={(e) => handleUpdateScene(idx, { visualDirection: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">توجيه الكاميرا واللقطة</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.cameraNote}
+                          onChange={(e) => handleUpdateScene(idx, { cameraNote: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">الكرة والمساحات التكتيكية</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.ballAndSpaceNotes}
+                          onChange={(e) => handleUpdateScene(idx, { ballAndSpaceNotes: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="text-[11px] font-bold text-[#D4AF37]">تعليمات الانتقال بين اللقطات</span>
+                        <textarea
+                          rows={2}
+                          dir="rtl"
+                          value={scene.transitionNote}
+                          onChange={(e) => handleUpdateScene(idx, { transitionNote: e.target.value })}
+                          className="w-full resize-y rounded-lg border border-[#292F3A] bg-[#11151B] px-3 py-2 text-xs leading-5 text-[#E5E7EB] focus:border-[#D4AF37] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="rounded-lg border border-[#D4AF37]/20 bg-[#121720] p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#E5E7EB]">
+                          <Camera className="h-4 w-4 text-[#D4AF37]" />
+                          {isEn ? 'Cinematic framing controls' : 'التحكم السينمائي بالكادر'}
+                        </div>
+                        <span className="font-mono-tabular text-[10px] text-[#94A3B8]">
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom).toFixed(2)}x
+                        </span>
                       </div>
-                      <div>
-                        <strong className="text-[#D1D5DB]">الكرة والمساحات:</strong> {scene.ballAndSpaceNotes}
+
+                      <div className="flex flex-wrap gap-2">
+                        {CAMERA_FRAMING_PRESETS.map((preset) => {
+                          const selectedPreset =
+                            getSceneCameraFramingPresetId(
+                              {
+                                zoom: scene.cameraZoom,
+                                pitchDeg: scene.cameraPitchDeg,
+                                yawDeg: scene.cameraYawDeg,
+                                rollDeg: scene.cameraRollDeg,
+                              },
+                              getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay))
+                            ) === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              aria-pressed={selectedPreset}
+                              onClick={() =>
+                                handleUpdateScene(idx, {
+                                  cameraZoom: preset.zoom,
+                                  cameraPitchDeg: preset.pitchDeg,
+                                  cameraYawDeg: preset.yawDeg,
+                                  cameraRollDeg: preset.rollDeg,
+                                  cameraNote: isEn ? preset.noteEn : preset.noteAr,
+                                })
+                              }
+                              className={`rounded-lg border px-3 py-2 text-[11px] font-bold transition-colors ${
+                                selectedPreset
+                                  ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F5D77A]'
+                                  : 'border-[#2A313D] bg-[#0B0D10] text-[#AEB7C4] hover:border-[#D4AF37]/60 hover:text-[#F3F3EE]'
+                              }`}
+                            >
+                              {isEn ? preset.labelEn : preset.labelAr}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          aria-label={isEn ? 'Restore default camera framing for this scene' : 'إعادة الكادر الافتراضي لهذا المشهد'}
+                          onClick={() => {
+                            const defaults = getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay));
+                            handleUpdateScene(idx, {
+                              cameraZoom: defaults.zoom,
+                              cameraPitchDeg: defaults.pitchDeg,
+                              cameraYawDeg: defaults.yawDeg,
+                              cameraRollDeg: defaults.rollDeg,
+                              cameraFocus: { x: defaults.focusX, y: defaults.focusY },
+                            });
+                          }}
+                          className="rounded-lg border border-[#D4AF37]/30 px-3 py-2 text-[10px] font-bold text-[#D4AF37] transition-colors hover:bg-[#D4AF37]/10"
+                        >
+                          {isEn ? 'Reset frame' : 'إعادة الكادر الافتراضي'}
+                        </button>
                       </div>
-                      <div>
-                        <strong className="text-[#D1D5DB]">الكاميرا والانتقال:</strong> {scene.cameraNote}
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label htmlFor={`scene-camera-zoom-${scene.id}`} className="text-[11px] font-semibold text-[#AEB7C4]">
+                          {isEn ? 'Camera zoom' : 'مستوى التقريب'}
+                        </label>
+                        <input
+                          id={`scene-camera-zoom-${scene.id}`}
+                          type="range"
+                          dir="ltr"
+                          min={0.84}
+                          max={1.2}
+                          step={0.02}
+                          value={normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom)}
+                          onChange={(e) =>
+                            handleUpdateScene(idx, {
+                              cameraZoom: normalizeSceneCameraZoom(Number(e.target.value)),
+                            })
+                          }
+                          className="min-w-[130px] flex-1 accent-[#D4AF37]"
+                        />
+                        <output htmlFor={`scene-camera-zoom-${scene.id}`} className="font-mono-tabular text-xs font-bold text-[#D4AF37]">
+                          {normalizeSceneCameraZoom(scene.cameraZoom ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).zoom).toFixed(2)}x
+                        </output>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-3">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Pitch angle' : 'ارتفاع الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraPitch(scene.cameraPitchDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).pitchDeg)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={38}
+                            max={72}
+                            step={1}
+                            aria-label={isEn ? 'Camera pitch angle' : 'زاوية ارتفاع الكاميرا'}
+                            value={normalizeSceneCameraPitch(scene.cameraPitchDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).pitchDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraPitchDeg: normalizeSceneCameraPitch(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Broadcast swing' : 'دوران الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraYaw(scene.cameraYawDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).yawDeg).toFixed(1)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={-16}
+                            max={16}
+                            step={0.1}
+                            aria-label={isEn ? 'Camera yaw angle' : 'زاوية دوران الكاميرا'}
+                            value={normalizeSceneCameraYaw(scene.cameraYawDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).yawDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraYawDeg: normalizeSceneCameraYaw(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Camera bank' : 'ميل الكاميرا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg).toFixed(1)}°
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={-7}
+                            max={7}
+                            step={0.1}
+                            aria-label={isEn ? 'Camera roll angle' : 'زاوية ميل الكاميرا'}
+                            value={normalizeSceneCameraRoll(scene.cameraRollDeg ?? getSceneCameraDefaults(idx, pkg.scenes.length).rollDeg)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraRollDeg: normalizeSceneCameraRoll(Number(e.target.value)) })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Horizontal frame focus' : 'تمركز الكادر أفقيًا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={CAMERA_FOCUS_MIN}
+                            max={CAMERA_FOCUS_MAX}
+                            step={0.01}
+                            aria-label={isEn ? 'Horizontal camera framing focus' : 'تمركز الكادر أفقيًا'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(Number(e.target.value)),
+                                y: normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY),
+                              },
+                            })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                        <label className="block min-w-0 space-y-1">
+                          <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#AEB7C4]">
+                            <span>{isEn ? 'Vertical frame focus' : 'تمركز الكادر عموديًا'}</span>
+                            <output className="font-mono-tabular text-[#D4AF37]">
+                              {normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY).toFixed(2)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            dir="ltr"
+                            min={CAMERA_FOCUS_MIN}
+                            max={CAMERA_FOCUS_MAX}
+                            step={0.01}
+                            aria-label={isEn ? 'Vertical camera framing focus' : 'تمركز الكادر عموديًا'}
+                            value={normalizeSceneCameraFocus(scene.cameraFocus?.y ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusY)}
+                            onChange={(e) => handleUpdateScene(idx, {
+                              cameraFocus: {
+                                x: normalizeSceneCameraFocus(scene.cameraFocus?.x ?? getSceneCameraDefaults(idx, pkg.scenes.length, Boolean(pkg.playerOverlay)).focusX),
+                                y: normalizeSceneCameraFocus(Number(e.target.value)),
+                              },
+                            })}
+                            className="w-full accent-[#D4AF37]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-white/[0.06] pt-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.cameraFollowBall)}
+                            onChange={(e) => handleUpdateScene(idx, { cameraFollowBall: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Track the live ball' : 'تتبّع الكرة بالكاميرا'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.goalImpactShake)}
+                            onChange={(e) => handleUpdateScene(idx, { goalImpactShake: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Goal impact camera shake' : 'اهتزاز خفيف عند اصطدام الكرة بالشباك'}
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[#C7D0DA]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(scene.seamlessLoopOut)}
+                            onChange={(e) => handleUpdateScene(idx, { seamlessLoopOut: e.target.checked })}
+                            className="h-3.5 w-3.5 accent-[#D4AF37]"
+                          />
+                          {isEn ? 'Seamless camera loop-out' : 'عودة الكاميرا بسلاسة لبداية الحلقة'}
+                        </label>
                       </div>
                     </div>
                   </div>
@@ -954,7 +1329,8 @@ export const ProductionStudioView: React.FC<ProductionStudioViewProps> = ({
               </div>
             </section>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

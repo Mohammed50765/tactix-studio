@@ -39,6 +39,7 @@ export interface AutonomousDirectorPanelProps {
   snapshot: HumanMotionEngineStateSnapshot | null;
   isExporting: boolean;
   onExportDirectedVideo: (includeVoiceover: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onUnappliedChangesChange?: (hasChanges: boolean) => void;
 }
 
 async function waitForPreviewFrameRender(): Promise<void> {
@@ -104,6 +105,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   snapshot,
   isExporting,
   onExportDirectedVideo,
+  onUnappliedChangesChange,
 }) => {
   const [script, setScript] = useState<string>(isEn ? SAMPLE_SCRIPTS.en : SAMPLE_SCRIPTS.ar);
   const [language, setLanguage] = useState<DirectorLanguage>(isEn ? 'en' : 'ar');
@@ -318,6 +320,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
 
   const handleSaveProject = () => {
     if (!activeGraph) return;
+    if (hasUnappliedEdits) {
+      setStatusMessage(
+        hasUnappliedSourceChanges
+          ? isEn
+            ? 'The source script or language changed. Direct the scene again before saving.'
+            : 'تغيّر السكربت أو لغة الإنتاج. أعد الإخراج قبل حفظ المشروع.'
+          : isEn
+            ? 'Apply editor changes and run QC before saving.'
+            : 'طبّق تعديلات المحرر وأعد فحص الجودة قبل الحفظ.'
+      );
+      return;
+    }
     const next = saveDirectorProject(activeGraph);
     setSavedProjects(next);
     setStage('save');
@@ -353,6 +367,18 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   };
 
   const handleExportClick = async () => {
+    if (hasUnappliedEdits) {
+      setStatusMessage(
+        hasUnappliedSourceChanges
+          ? isEn
+            ? 'Direct the updated script before exporting.'
+            : 'أعد إخراج السكربت المحدّث قبل التصدير.'
+          : isEn
+            ? 'Apply editor changes and run QC before exporting.'
+            : 'طبّق تعديلات المحرر وأعد فحص الجودة قبل التصدير.'
+      );
+      return;
+    }
     setStage('export');
     try {
       const result = await onExportDirectedVideo(includeVoiceover);
@@ -378,6 +404,41 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   const approxCount = activeGraph
     ? activeGraph.actions.filter((a) => a.executionSource === 'procedural-approx').length
     : 0;
+
+  // Protect editor drafts from being silently omitted when the user saves a project.
+  const selectedBeat = activeGraph?.beats[selectedBeatIdx] ?? activeGraph?.beats[0] ?? null;
+  const selectedCamera = activeGraph?.cameras[selectedBeatIdx] ?? activeGraph?.cameras[0] ?? null;
+  const persistedCaption = selectedBeat
+    ? activeGraph?.language === 'ar'
+      ? selectedBeat.captionAr
+      : selectedBeat.captionEn
+    : '';
+  const persistedNarration = selectedBeat
+    ? activeGraph?.language === 'ar'
+      ? selectedBeat.narrationAr
+      : selectedBeat.narrationEn
+    : '';
+  // Source edits require a fresh directing pass; beat/camera edits can be applied through QC.
+  const hasUnappliedSourceChanges = Boolean(
+    activeGraph &&
+      (script.trim() !== activeGraph.sourceScript.trim() || language !== activeGraph.language)
+  );
+  const hasUnappliedEditorChanges = Boolean(
+    activeGraph &&
+      (durationSec !== activeGraph.durationSec ||
+        aspect !== activeGraph.aspect ||
+        editCaption !== persistedCaption ||
+        editNarration !== persistedNarration ||
+        (selectedCamera !== null &&
+          (editCamPreset !== selectedCamera.preset ||
+            editFocusId !== (selectedCamera.focusActorId ?? 'centroid'))))
+  );
+  const hasUnappliedEdits = hasUnappliedSourceChanges || hasUnappliedEditorChanges;
+
+  useEffect(() => {
+    onUnappliedChangesChange?.(hasUnappliedEdits);
+    return () => onUnappliedChangesChange?.(false);
+  }, [hasUnappliedEdits, onUnappliedChangesChange]);
 
   return (
     <section
@@ -602,26 +663,47 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           data-testid="director-editor-section"
           className="bg-[#090B0E] border border-white/[0.08] rounded-lg p-2.5 space-y-2"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black text-[#F5C518]">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <span className="shrink-0 text-[10px] font-black text-[#F5C518]">
               {isEn ? 'Edit Timeline Beats & Cameras' : 'تحرير المقاطع والكاميرات'}
             </span>
-            <div className="flex gap-1">
-              {activeGraph.beats.map((b, idx) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  data-testid={`director-beat-tab-${idx}`}
-                  onClick={() => setSelectedBeatIdx(idx)}
-                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
-                    selectedBeatIdx === idx
-                      ? 'bg-[#F5C518] text-[#090B0E]'
-                      : 'bg-[#191F29] text-[#CBD5E1]'
-                  }`}
-                >
-                  #{b.order}
-                </button>
-              ))}
+            <div
+              data-testid="director-beat-timeline"
+              role="group"
+              aria-label={isEn ? 'Scene beat timeline' : 'الخط الزمني للمقاطع'}
+              className="flex w-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overscroll-x-contain pb-1 sm:w-auto"
+            >
+              {activeGraph.beats.map((b, idx) => {
+                const beatDuration = Math.max(0.25, b.endSec - b.startSec);
+                const beatCaption =
+                  activeGraph.language === 'ar' ? b.captionAr : b.captionEn;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    data-testid={`director-beat-tab-${idx}`}
+                    aria-pressed={selectedBeatIdx === idx}
+                    aria-label={
+                      isEn
+                        ? `Beat ${b.order}, ${b.startSec.toFixed(1)} to ${b.endSec.toFixed(1)} seconds`
+                        : `المقطع ${b.order}، من ${b.startSec.toFixed(1)} إلى ${b.endSec.toFixed(1)} ثانية`
+                    }
+                    title={beatCaption}
+                    onClick={() => setSelectedBeatIdx(idx)}
+                    style={{ flex: `${beatDuration} 0 58px` }}
+                    className={`flex min-w-[58px] flex-col items-center justify-center gap-0.5 rounded-md border px-1.5 py-1 text-center transition-colors ${
+                      selectedBeatIdx === idx
+                        ? 'border-[#F5C518] bg-[#F5C518] text-[#090B0E]'
+                        : 'border-white/[0.08] bg-[#191F29] text-[#CBD5E1] hover:border-[#F5C518]/45'
+                    }`}
+                  >
+                    <span className="text-[9px] font-black">#{b.order}</span>
+                    <span className="whitespace-nowrap font-mono text-[8px] opacity-75">
+                      {b.startSec.toFixed(1)}–{b.endSec.toFixed(1)}s
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -678,7 +760,16 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             <button
               type="button"
               data-testid="director-apply-edits-btn"
-              disabled={isDirecting || isApplyingEdits || isExporting}
+              disabled={
+                isDirecting || isApplyingEdits || isExporting || hasUnappliedSourceChanges
+              }
+              title={
+                hasUnappliedSourceChanges
+                  ? isEn
+                    ? 'Direct the updated script before applying timeline edits.'
+                    : 'أعد إخراج السكربت المحدّث قبل تطبيق تعديلات الخط الزمني.'
+                  : undefined
+              }
               onClick={() => void handleApplyEditsAndReVerify()}
               className="w-full px-2.5 py-1.5 rounded-lg bg-[#191F29] hover:bg-[#232B39] disabled:opacity-50 border border-[#F5C518]/45 text-[10px] font-bold text-[#F5C518] inline-flex items-center justify-center gap-1"
             >
@@ -693,6 +784,29 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
                     : 'تطبيق التعديلات وإعادة فحص الجودة'}
               </span>
             </button>
+            {hasUnappliedSourceChanges ? (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="director-source-changes-warning"
+                className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200"
+              >
+                {isEn
+                  ? 'The script or production language changed after this scene was generated. Run the director again to update the 3D scene before saving or exporting.'
+                  : 'تغيّر السكربت أو لغة الإنتاج بعد إنشاء هذا المشهد. شغّل المخرج مجدداً لتحديث مشهد 3D قبل الحفظ أو التصدير.'}
+              </p>
+            ) : hasUnappliedEditorChanges ? (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="director-unsaved-edits-warning"
+                className="rounded-md border border-amber-400/30 bg-amber-400/[0.07] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200"
+              >
+                {isEn
+                  ? 'You have unapplied timeline, caption, narration, camera, or format changes. Apply edits and re-run QC before saving.'
+                  : 'لديك تعديلات غير مطبّقة على المقاطع أو النص أو التعليق أو الكاميرا أو الأبعاد. طبّق التعديلات وأعد فحص الجودة قبل الحفظ.'}
+              </p>
+            ) : null}
           </div>
         </div>
       )}
@@ -754,7 +868,14 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           <button
             type="button"
             data-testid="director-export-final-btn"
-            disabled={isDirecting || isApplyingEdits || isExporting}
+            disabled={isDirecting || isApplyingEdits || isExporting || hasUnappliedEdits}
+            title={
+              hasUnappliedEdits
+                ? isEn
+                  ? 'Apply current changes before exporting'
+                  : 'طبّق التعديلات الحالية قبل التصدير'
+                : undefined
+            }
             onClick={() => void handleExportClick()}
             className="px-2.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 border border-emerald-400/50 text-[10px] font-black text-emerald-300 inline-flex items-center justify-center gap-1"
           >
@@ -771,8 +892,20 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           <button
             type="button"
             data-testid="director-save-project-btn"
+            disabled={hasUnappliedEdits || isDirecting || isApplyingEdits || isExporting}
+            title={
+              hasUnappliedEdits
+                ? hasUnappliedSourceChanges
+                  ? isEn
+                    ? 'Direct the updated script before saving'
+                    : 'أعد إخراج السكربت المحدّث قبل الحفظ'
+                  : isEn
+                    ? 'Apply editor changes before saving'
+                    : 'طبّق تعديلات المحرر قبل الحفظ'
+                : undefined
+            }
             onClick={handleSaveProject}
-            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
+            className="px-2.5 py-2 rounded-lg bg-[#191F29] hover:bg-[#232B39] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[#191F29] border border-white/[0.12] text-[10px] font-bold text-[#F4F5F7] inline-flex items-center justify-center gap-1"
           >
             <Bookmark className="w-3.5 h-3.5 text-[#F5C518]" />
             <span>{isEn ? 'Save Project' : 'حفظ المشروع'}</span>
