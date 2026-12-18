@@ -217,12 +217,18 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
       });
       const url = URL.createObjectURL(result.blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = result.filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      try {
+        a.href = url;
+        a.download = result.filename;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        a.remove();
+        // Match the shared exporter policy: mobile download managers may need more time
+        // before they finish reading a large Blob URL.
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
       setExportStatus(`${isEn ? 'Saved' : 'تم الحفظ'}: ${result.filename} (${result.width}×${result.height})`);
       return { ok: true };
     } catch (err) {
