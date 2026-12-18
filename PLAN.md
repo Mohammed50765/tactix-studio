@@ -1,97 +1,136 @@
-# هدف التطوير الحالي
+# MAYDAN — Human Motion Engine & Production Studio Roadmap
 
-**MAYDAN Phase 1 — Motion Stability & Production Readiness**
+## Product direction
 
-العمل على فرع `agents/maydan-phase-01-motion-stability` المبني على آخر نسخة من `migration/qwen-deepseek` بتاريخ 2026-12-16. الهدف هو تدقيق المحرك الحالي وتثبيت تكامل حركة اللاعبين والكرة والإخراج السينمائي، ثم تحسين تجربة التحكم والمعاينة العمودية 9:16، من دون إعادة بناء المشروع أو حذف أي ميزة.
+MAYDAN is a professional football motion and tactical-video production system. Its player characters remain faceless 3D athletes, with the Obsidian and Gold visual identity. The immediate objective is not to expand the editor or add more match-format demos. It is to make the underlying football athlete and ball interaction feel credible, stable and repeatable.
 
-المشروع React 19 + TypeScript + Vite، ويستخدم Babylon.js داخل `src/humanMotionEngine/`، مع أجزاء أخرى تعتمد Three.js. لا تفترض أن المشروع يستخدم محركاً واحداً فقط.
+**Development order is mandatory:**
 
-## ما أنجزه ChatGPT بالفعل (لا تكتب فوقه — ابنِ عليه وتكامل معه)
+1. One high-quality football player.
+2. Reliable football actions and ball contact.
+3. Synchronized multi-player movement.
+4. Football intelligence and coordinated team behavior.
+5. Performance and stability at 14+ players.
+6. Only then, final production-studio/editor refinement.
 
-- الملفات التي عدّلها ChatGPT:
-  - `package.json`
-  - `GEMINI.md`
-  - `PLAN.md`
-- ملخص التعديل والواجهات/الدوال الجديدة التي يجب ربط باقي الشغل بها:
-  - أضيف الأمر `npm run test:node` لتشغيل ملفات الاختبار الـ15 التي تستخدم `node:test` وتنتهي بـ `.nodetest.ts`، لأن أمر Vitest الحالي لا يلتقط هذا النمط افتراضياً.
-  - أضيف الأمر `npm run test:all` لتشغيل Vitest ثم اختبارات Node معاً. بقي `npm test` كما هو لتجنب كسر سير العمل الحالي.
-  - أضيف `GEMINI.md` كتعليمات ثابتة لـ Gemini CLI تحدد نطاقه وتمنع تداخل الملفات.
-  - هذه تغييرات موثقة على GitHub، لكن لم يتم تشغيل أوامر البناء والاختبارات من بيئة GitHub البعيدة؛ لا تعتبرها ناجحة قبل تشغيلها محلياً.
-  - لم يغيّر ChatGPT أي محرك حركة أو سيناريو أو واجهة مستخدم في هذه الدفعة. لا توجد دوال إنتاجية جديدة يحتاج الوكلاء إلى استدعائها.
-- فحص ChatGPT للكود الحالي أثبت وجود الأساسيات التالية؛ **لا تعِد تنفيذها من الصفر**:
-  - `HumanMotionEngine.ts` يدير وضع Human Player واللاعبين والكرة والسيناريوهات والتصدير.
-  - `CharacterActor.ts` يملك AnimationController وRuntimeFootIKSolver مستقلين لكل لاعب، ويربط أحداث التلامس باللاعب.
-  - `footIkMath.ts` و`footIkSolver.ts` يحتويان Two-Bone IK وتحكماً بتثبيت القدم.
-  - `animationLibrary.ts` يحتوي مقاطع CMU لكرة القدم للركل والتمرير، نسخاً معكوسة للقدم اليسرى، وحركات التفاف.
-  - `ballInteractionEngine.ts` يدير حالة كرة مشتركة وأفعالاً مرتبطة بتوقيت تلامس الحركة.
-  - `director/autonomousDirector.ts` و`director/qualityControl.ts` يقدمان بناء مشهد تكتيكي وفحوص جودة وإصلاحات آلية.
-  - توجد ست مجموعات Vitest و15 ملف Node test؛ يجب أن تدخل جميعها في بوابة التحقق.
+## Current verified foundation on `main`
 
-## قواعد ممنوع كسرها
+The repository already contains a substantive Babylon.js engine and useful reusable systems. Inspect and extend them; do not rebuild them from scratch.
 
-1. ممنوع إعادة بناء المشروع من الصفر أو استبدال Babylon.js داخل Human Motion Engine بـ Three.js.
-2. ممنوع حذف السيناريوهات أو أوضاع اللعب أو المقاسات أو الكاميرات أو الصوت أو الترجمة أو التحرير أو التصدير أو أي مساحة عمل موجودة.
-3. حافظ على إخراج Reels العمودي 9:16، مع بقاء المقاسات الأخرى الحالية صالحة.
-4. حافظ على اللاعبين ثلاثيي الأبعاد بلا ملامح وجه؛ لا تضف وجوهاً أو تفاصيل وجه واقعية.
-5. لا تغيّر توقيت أحداث ملامسة القدم للكرة أو التزامن بين الحركة والكرة إلا مع اختبار يثبت صحة التغيير.
-6. لا تكسر إعادة بناء المشهد عند تحريك المؤشر على الخط الزمني، ولا حدود الملعب، ولا دورة إنشاء اللاعبين وحذفهم والتخلص من مواردهم.
-7. لا تضف حزم أو أصولاً مدفوعة. احتفظ بتراخيص الأصول وإسنادها.
-8. ممنوع وضع مفاتيح API أو كلمات مرور أو أسرار في الملفات أو الاختبارات أو السجلات أو لقطات الشاشة أو Git. لا تطبع متغيرات البيئة.
-9. لا تستخدم `git push --force` أو إعادة كتابة التاريخ أو الدمج التلقائي في `main`. لا تنفّذ أوامر Git مدمرة.
-10. كل وكيل يعدّل الملفات المخصصة له فقط. عند الحاجة إلى تعديل ملف مملوك لوكيل آخر، سجّل السبب في التقرير وتوقف قبل لمسه.
-11. لا تدّعِ نجاح اختبار أو معاينة لم تُنفّذ فعلياً. فرّق بين نتائج الاختبارات الآلية والفحص البصري الحقيقي.
+- A skinned default athlete asset and a procedural fallback rig.
+- Retargeting, a curated animation library, local motion assets and attributed CMU BVH clips.
+- Locomotion, animation blending, dribbling, passing, ball physics and animation-contact events.
+- Runtime two-bone foot IK and per-actor animation/IK controllers.
+- A shared ball interaction engine, scenario timeline reconstruction and multi-actor runtime.
+- Tactical scenario catalog, football-intelligence systems, cinematic director, quality control and video export.
+- Automated Vitest and Node test suites.
 
-## مهام Gemini CLI (3D والمنطق)
+The current catalog includes legacy 5v5, 6v6 and 7v7 demonstration scenarios. These are retained as internal engineering material and regression coverage, but are no longer the production starting point. The player workspace now surfaces a single-athlete workbench first and keeps advanced diagnostics/director tools collapsed. This is a UI focus decision, not deletion of working engine systems.
 
-**الملكية:** ملفات منطق ومحرك الحركة فقط:
-- `src/humanMotionEngine/*.ts`
-- `src/humanMotionEngine/director/*.ts`
-- `src/humanMotionEngine/**/*.nodetest.ts)
+The workbench defaults to a player-focused camera and 9:16 composition for Reels. 16:9 remains available as an alternate output.
 
-**ممنوع تعديل** `src/humanMotionEngine/components/**` لأنها ملك Qwen في هذه المرحلة، وكذلك `package.json` و`server.ts` و`src/App.tsx` و`src/factory/**` و`src/ui/**` و`PLAN.md` و`GEMINI.md`.
+## Phase 1 — Single-athlete motion quality
 
-المطلوب بالترتيب:
+### 1.1 Character foundation
+- Confirm the default rig is the intended MAYDAN skinned athlete, correctly scaled, grounded and oriented.
+- Confirm skinning, skeleton hierarchy, bone mapping, materials, kit finish and faceless appearance.
+- Make rig loading, fallback, replacement and disposal reliable.
+- Avoid loading a less capable fallback silently when the primary asset fails; surface the real reason in diagnostics.
 
-1. تدقيق دورة تحديث اللاعب: ترتيب تشغيل الأنيميشن ثم Foot IK، التقاط وضعية ما قبل IK، منع تراكم التصحيحات، وعمل اليمين واليسار بشكل مستقل. لا تغيّر الخوارزمية قبل تحديد خلل قابل لإعادة الإنتاج.
-2. تدقيق دورة حياة اللاعب: تحميل Rig، استبداله، إضافة/حذف لاعبين، فك اشتراكات الأحداث والتخلص من الموارد من دون تسريب أو بقايا في المشهد.
-3. تدقيق مزامنة الكرة: ربط `shot-release` و`pass-release` و`ball-trap` بأحداث الأنيميشن، منع تكرار تنفيذ الفعل، ومعالجة fallback عندما لا يصل حدث التلامس.
-4. تدقيق إعادة بناء الخط الزمني والتقديم/الإرجاع والتوقف/الاستئناف والتصدير الحتمي؛ لا تغيّر سلوك السيناريوهات الحالية.
-5. أضف اختبارات مركزة للحالات الطرفية التي تكشفها فعلياً، وفضّل الاختبارات الرياضية النقية حيث أمكن.
-6. افحص الأداء في المسارات التي تعمل كل إطار. لا تنفّذ تحسيناً تخمينياً أو تضف تخصيصات/كائنات في كل إطار من دون داعٍ.
-7. لا تضف حركة أو Animation Clip غير متوفر فعلياً، ولا تصف حركة إجرائية على أنها Motion Capture.
+### 1.2 Locomotion quality
+- Natural idle, walk, jog, sprint and transitions.
+- Acceleration and deceleration with believable weight transfer.
+- Stable stopping and braking without sliding.
+- Sharp turns, half-turns, lateral movement and backward recovery.
+- Consistent foot contact and body balance at different speeds.
+- No animation pop, root drift, foot skating or cumulative IK offsets.
 
-قبل التعديل، اكتب قائمة قصيرة بالملفات التي ستلمسها وسبب ذلك. بعد الانتهاء، سجّل النتائج والاختبارات والقيود، مع توضيح ما لم يمكن التحقق منه بصرياً.
+### 1.3 Football actions and ball contact
+- Close-control dribbling with cadence-sensitive touches.
+- Shielding and body orientation between opponent and ball.
+- Receiving and first-touch control with left/right foot variants where available.
+- Passing and shooting with correct strike-foot selection.
+- Ball release at the verified animation contact point, not at an arbitrary scene timestamp.
+- Predictable ball physics, bounce, curve, possession and stop behavior.
+- Clearly distinguish recorded mocap, retargeted source clips and procedural fallback motion.
 
-## مهام Qwen Code (الواجهات والموشن والمراجعة)
+### Phase 1 acceptance gate
+- The primary skinned athlete loads consistently and is visibly grounded.
+- Walk/run/sprint, acceleration, braking, turns and recovery transitions remain stable through repeated cycles.
+- Both feet can be planted and released without visible cumulative drift in the solver's numerical tests.
+- Receive/pass/shot interactions fire once at the correct contact event and the ball remains synchronized.
+- Deterministic pause, seek, replay and reconstruction tests pass.
+- A real browser visual review is recorded separately from automated tests.
 
-**الملكية:** واجهات وتجربة استخدام فقط:
-- `src/humanMotionEngine/components/**`
-- `src/ui/**`
-- `src/factory/components/**`
+## Phase 2 — Multi-player synchronization
 
-لا تعدّل أي ملف من ملفات محرك الحركة أو `director/*.ts` أو اختبارات Gemini أو `package.json` أو `server.ts` أو `PLAN.md` أو `GEMINI.md`.
+Start only after Phase 1 is accepted.
 
-المطلوب بالترتيب:
+- Validate 2, then 4, then 7, then 14 players.
+- Each actor owns independent rig, animation state, locomotion, awareness and IK.
+- One authoritative shared ball state; no duplicated or conflicting ownership.
+- Synchronized pass release, first touch, shot, interception and off-ball runs.
+- Coordinated pressing, support, cover, defensive-line shifts and transitions.
+- Collision avoidance that preserves spacing without robotic movement.
+- Fixed-step simulation and deterministic timeline seek/replay at every supported actor count.
 
-1. افحص `AutonomousDirectorPanel.tsx` و`HumanMotionWorkspace.tsx` وتدفق الواجهة قبل تغيير أي شيء.
-2. حسّن وضوح سير العمل من كتابة السكربت إلى التحليل والمشهد والتوجيه والمعاينة والتحرير وفحص الجودة والتصدير والحفظ، من دون إخفاء أي مرحلة أو ميزة موجودة.
-3. اجعل عناصر التحكم والمعاينة واضحة على شاشة تابلت/موبايل، مع أولوية عملية لمقاس 9:16 وتجنب تزاحم الأزرار والنصوص.
-4. حافظ على هوية MAYDAN Obsidian & Gold واللاعبين ثلاثيي الأبعاد بلا وجوه. لا تستبدل المشهد الواقعي بأقراص ودوائر وأسهم كرتونية.
-5. لا تضع منطق حركة أو فيزياء أو حسابات توقيت داخل مكونات الواجهة؛ استدعِ الواجهات العامة الموجودة فقط.
-6. بعد اكتمال عمل Gemini، راجع تغييرات محركه قراءةً فقط. اكتب `REVIEW.md` يتضمن الملفات التي راجعتها، والملاحظات مرتبة حسب الخطورة، ونتائج أوامر التحقق التي شغّلتها بنفسك. لا تعدّل ملفات Gemini لإصلاحها.
+### Phase 2 acceptance gate
+- No actor state leaks into another actor.
+- No duplicate contact events or divergent ball state.
+- No sustained overlap, teleporting, or obvious desynchronization.
+- Replaying the same timeline produces the same actor/ball state within defined tolerances.
+- All supported formats pass automated and visual checks before they become production presets.
 
-## معايير القبول (Acceptance Criteria)
+## Phase 3 — Football intelligence
 
-- [ ] كل التعديلات على `agents/maydan-phase-01-motion-stability` وليس `main`.
-- [ ] لم يتم حذف أو استبدال أي سيناريو أو مساحة عمل أو مسار تصدير قائم.
-- [ ] لا توجد أسرار أو مفاتيح API داخل Git أو السجلات.
-- [ ] تغييرات Gemini محصورة بملفات المحرك والاختبارات المخصصة له.
-- [ ] تغييرات Qwen محصورة بملفات الواجهة المخصصة له.
-- [ ] الأمر `npm run typecheck` ناجح.
-- [ ] الأمر `npm run test` ناجح.
-- [ ] الأمر `npm run test:node` يشغّل ملفات `.nodetest.ts` الخمسة عشر وينجح.
-- [ ] الأمر `npm run test:all` ناجح.
-- [ ] الأمر `npm run build` ناجح.
-- [ ] تم توثيق أي اختبار لم يعمل مع الخطأ الفعلي، ولم يُستبدل بادعاء نجاح.
-- [ ] تمت مراجعة تجربة المعاينة والتصدير بصرياً على متصفح فعلي وعلى مقاس 9:16؛ إن تعذر ذلك، تُسجّل كخطوة غير متحققة.
-- [ ] لا يُفتح PR للدمج إلى `main` ولا يحدث دمج تلقائي. بعد اجتياز المراجعة، يكون PR من هذا الفرع إلى `migration/qwen-deepseek` أولاً.
+- Role-aware movement and credible support angles.
+- Scanning/awareness, anticipation and reaction timing.
+- Pressure, cover-shadow, passing-lane denial and recovery decisions.
+- Off-ball runs, third-player combinations, overlaps and underlaps.
+- Tactical constraints must be explicit and testable; avoid pretending the system has match-level AI where it only follows scripted commands.
+
+## Phase 4 — Performance and stability
+
+- Profile realistic 14+ player scenes on desktop and mid-range mobile hardware.
+- Reduce per-frame allocations and expensive work only when profiling proves a bottleneck.
+- Verify asset caching, async loading, disposal, GPU resources, WebGL context recovery and export memory use.
+- Use quality presets that degrade optional rendering cost before compromising simulation correctness.
+- Keep dependencies limited and justify each additional library by capability, license and performance.
+
+## Phase 5 — Production studio
+
+Only after the motion and synchronization gates:
+- Rebuild the production experience around a clear script → scene → direction → preview → edit → quality check → export path.
+- Provide a proper timeline with readable tracks, snapping, scene/clip editing and deterministic scrubbing.
+- Provide purposeful camera presets, framing and transitions with 9:16 as the Reels default.
+- Integrate captions, narration, sound and export without duplicating controls or presenting diagnostic data as production features.
+- Keep advanced engine diagnostics and experimental showcases in a clearly separated developer area.
+- Ensure every visible control performs its advertised action; no dead mode switchers or placeholder buttons.
+
+## Product and engineering guardrails
+
+1. `main` is the single authoritative branch. All approved work lands directly on `main`; do not create task branches or merge stale PRs.
+2. Preserve useful existing engine systems, assets, animations, project data, tests and workspaces. Remove a user-facing experiment only after confirming the underlying code is not required elsewhere.
+3. Do not replace Babylon.js in the Human Motion Engine with Three.js.
+4. Keep athletes faceless.
+5. No paid assets/services or unnecessary dependencies. Preserve licenses and attribution.
+6. Do not invent mocap sources or label procedural animation as mocap.
+7. Preserve deterministic simulation, event timing, pitch bounds, resource lifecycle and backwards-compatible file/project data.
+8. Keep API keys and secrets out of source, tests, logs, screenshots and Git.
+9. No force-push, history rewrite or destructive cleanup.
+10. Do not claim a test, build, deployment or visual inspection passed unless it was actually observed.
+
+## Required automated validation
+
+Run the applicable focused tests, then:
+- `npm run typecheck`
+- `npm run test`
+- `npm run test:node`
+- `npm run test:all`
+- `npm run build`
+
+The GitHub Actions workflow must run on pushes to `main` and pull requests targeting `main`. Automated checks do not replace real-browser review of player appearance, camera framing, motion quality, mobile controls and final exported video.
+
+## Immediate next engineering task
+
+Continue Phase 1. Audit the current skinned player and locomotion/ball-contact behavior, identify the highest-impact reproducible motion defect, fix it within the engine, and add a regression test. Do not add another match-format demo or polish the production editor ahead of the motion acceptance gate.

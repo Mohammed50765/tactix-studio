@@ -1,85 +1,44 @@
-# GEMINI TASK — MAYDAN Phase 1
+# GEMINI TASK — MAYDAN Single-Athlete Motion Quality
 
-You are the 3D / football-motion engineering contributor. This file is the execution prompt for your current task.
+Work directly on the latest `main` branch. The repository's `main` branch is the only source of truth; do not create or switch branches and do not open or merge a pull request.
 
 ## Mission
+Improve the existing Babylon.js Human Motion Engine so one faceless 3D football athlete moves naturally and interacts reliably with the ball. Do real code work, prove defects before changing behavior, and add focused regression tests. Do not rebuild systems that already work.
 
-Complete the Gemini-owned work in `PLAN.md` on the current branch:
-`agents/maydan-phase-01-motion-stability`
-
-Your job is to inspect the existing MAYDAN Human Motion Engine, prove real defects or gaps, implement safe improvements within your ownership, add focused regression tests, and report exact results. Do not merely write recommendations.
-
-## Before doing anything
-
-1. Read `GEMINI.md` and `PLAN.md` fully.
-2. Run:
-   - `git branch --show-current`
-   - `git status --short --branch`
-3. Confirm the branch is exactly `agents/maydan-phase-01-motion-stability`.
-4. If the branch is wrong, stop and report it. Do not switch branches automatically.
-5. Inspect the relevant implementation and existing tests before editing.
-6. First tell the user which files you intend to change and why. Then proceed within the allowed scope.
+## Start sequence
+1. Confirm the checked-out branch is `main`.
+2. Inspect the latest main commit and `GEMINI.md` + `PLAN.md`.
+3. Check the current files and existing tests before editing.
+4. Work only within the allowed engine and test files below.
+5. Commit scoped work to `main` without force-push or history rewriting.
 
 ## Allowed files
-
-You may edit only:
 - `src/humanMotionEngine/*.ts`
 - `src/humanMotionEngine/director/*.ts`
 - `src/humanMotionEngine/**/*.nodetest.ts`
 
-Do not edit:
-- `src/humanMotionEngine/components/**`
-- `src/ui/**`
-- `src/factory/**`
-- `src/App.tsx`
-- `server.ts`
-- `package.json`
-- `PLAN.md`
-- `GEMINI.md`
-- `GEMINI_TASK.md`
-
-If a necessary fix requires a file outside your ownership, do not edit it. Explain the blocker and identify the interface or change needed from the integration lead/Qwen.
+Do not modify workspace or production UI components, factory/UI folders, app entrypoints, package manifests, server files, agent instruction files or workflow files.
 
 ## Work order
+1. Audit the current skinned athlete rig: skeleton integrity, model scale, ground placement, materials/kit, root orientation, and lifecycle on initial load/replacement.
+2. Audit natural locomotion transitions: idle, walk, jog, sprint, acceleration, braking, stopping, sharp turns, lateral shuffle and backward recovery.
+3. Audit football actions: dribble touches, shielding, first touch, left/right pass and left/right shot; align the ball action to animation contact events and avoid duplicate or missing contacts.
+4. Audit two-bone foot IK and planted-foot stability. Verify pre-IK pose restoration, left/right independence, pelvis correction and behavior while paused/seeking.
+5. Audit timeline reconstruction and deterministic replay for the single-player scene.
+6. Add only the next motion clips/behaviors that address a proven gap. Preserve asset license and clearly label mocap vs procedural.
+7. After single-player quality passes, continue with 2/4/7/14 actor synchronization, collision avoidance and shared ball state. Do not jump ahead by polishing the editor.
 
-1. Audit player animation update order and foot-IK stability. Verify whether the current implementation already handles two-bone IK, left/right feet, pre-IK pose capture, and correction reset. Do not rebuild working systems.
-2. Audit actor lifecycle: rig loading/replacement, actor add/remove, event cleanup, and disposal. Fix only reproducible defects.
-3. Audit ball-event synchronization for pass release, shot release, and trapping. Check duplicate event execution and safe fallback behavior when contact events are absent or late.
-4. Audit timeline seek/replay/pause/resume determinism and scene reconstruction. Preserve existing scenarios and formats.
-5. Audit director/quality-control behavior for invalid or incomplete generated scenes. Add tests for concrete edge cases.
-6. Review hot per-frame paths for avoidable allocations or leaks. Optimize only when a specific issue is demonstrated.
-7. Add focused regression tests for every behavior you change.
+## Guardrails
+- Extend Babylon.js; do not replace it with Three.js.
+- Preserve existing scenarios, formats, assets, tests and useful engine systems. Poor production demos may be hidden by the UI owner; do not delete engine capabilities.
+- Keep players faceless.
+- No paid dependencies/assets or unnecessary packages.
+- No secrets in source, tests, logs or commits.
+- No force-push, branch creation, history rewriting or PR merge.
+- Do not edit files outside your ownership.
 
-## Non-negotiable constraints
-
-- Extend the existing Babylon.js Human Motion Engine. Do not replace it with Three.js.
-- Preserve all current workspaces, scenarios, match formats, player roles, animation clips, camera presets, audio, captions, editing, and export.
-- Keep 3D players faceless. Do not add facial features.
-- Do not introduce paid dependencies/assets or unnecessary packages.
-- Do not invent new motion-capture clips or claim procedural motion is mocap.
-- Do not place API keys, tokens, passwords, or environment values in source files, tests, logs, screenshots, or commits.
-- Do not run destructive Git commands, force-push, rewrite history, or merge into `main`.
-- Do not modify files outside your ownership to make tests pass.
-- Do not claim tests/builds passed unless you ran them and observed success.
-
-## Required verification
-
-Run the focused tests for changed code, then run:
-- `npm run typecheck`
-- `npm run test:node`
-- `npm run test:all`
-- `npm run build`
-
-If a command fails or cannot run, include the exact command and the actual error. Do not conceal failures.
+## Required checks
+Run focused tests, then `npm run typecheck`, `npm run test:node`, `npm run test:all`, and `npm run build`. Report exact results and errors. If a browser/device is unavailable, state that visual verification is outstanding.
 
 ## Final report
-
-When finished, provide:
-1. Exact files changed.
-2. Each confirmed defect and how it was reproduced.
-3. What you changed and why it is backward-compatible.
-4. Exact commands run and actual pass/fail results.
-5. Any visual/browser/device checks not performed.
-6. Any remaining blocker requiring the integration lead or Qwen.
-
-Do not push, merge, or change branches. Leave all edits on the current task branch for review.
+List exact files, confirmed defects, implementation details, regression coverage, command results and remaining limitations. Never report unrun checks as passed.

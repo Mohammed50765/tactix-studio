@@ -13,15 +13,12 @@ import {
   Pause,
   RotateCcw,
   Upload,
-  Users,
   Zap,
 } from 'lucide-react';
 import { HumanMotionEngine, HumanMotionEngineStateSnapshot } from '../HumanMotionEngine';
 import { UNAVAILABLE_FREE_MOCAP_GAPS } from '../animationLibrary';
-import { FOOTBALL_DRILLS } from '../locomotionMath';
-import { MAYDAN_PRODUCTION_MODES } from '../modeArchitecture';
+import { PLAYER_WORKBENCH_DRILLS } from '../locomotionMath';
 import { PERFORMANCE_PRESETS } from '../performanceProfiles';
-import { TACTICAL_SCENARIOS } from '../tacticalScenarioCatalog';
 import {
   CameraPresetId,
   FootballDrillId,
@@ -116,7 +113,6 @@ async function fetchDirectorBeatNarrations(
 
 export interface HumanMotionWorkspaceProps {
   initialLang?: 'ar' | 'en';
-  onOpenTacticalDiscStudio?: () => void;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; labelAr: string; labelEn: string }> = [
@@ -135,7 +131,6 @@ const SLOW_MO_SPEEDS = [0.25, 0.5, 1.0, 1.5] as const;
 
 export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   initialLang = 'ar',
-  onOpenTacticalDiscStudio,
 }) => {
   const isEn = initialLang === 'en';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -247,9 +242,9 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   const ball = diag?.ball;
   const scenario = diag?.scenario;
   const actors = diag?.actors ?? [];
-  const activeCamera = snapshot?.cameraPreset ?? 'broadcast';
+  const activeCamera = snapshot?.cameraPreset ?? 'player_track';
   const presentationMode: StadiumPresentationMode = snapshot?.presentationMode ?? 'cinematic';
-  const aspectMode = snapshot?.aspectMode ?? '16:9';
+  const aspectMode = snapshot?.aspectMode ?? '9:16';
   const isMultiPlayer = scenario?.isMultiPlayer ?? false;
   const activeGraph = snapshot?.activeSceneGraph ?? null;
   const liveOverlayState = activeGraph
@@ -268,54 +263,25 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
       dir={isEn ? 'ltr' : 'rtl'}
       className="w-full min-h-[calc(100vh-52px)] bg-[#090B0E] text-[#F4F5F7] flex flex-col"
     >
-      {/* Top Production Mode & Studio Bar */}
-      <div className="border-b border-white/[0.08] bg-[#0D1016] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      {/* Focused Player Motion Workbench Header */}
+      <div className="border-b border-white/[0.08] bg-[#0D1016] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-sm sm:text-base font-black tracking-tight text-[#F5C518]">
-            {isEn ? 'HUMAN MOTION & FOOTBALL SIMULATION STUDIO' : 'استوديو الحركة البشرية والمحاكاة الكروية 3D'}
+            {isEn ? 'MAYDAN PLAYER MOTION WORKBENCH' : 'ورشة MAYDAN لحركة اللاعب 3D'}
           </h1>
           <p className="text-[11px] text-[#94A3B8]">
             {isEn
-              ? 'Babylon.js 3D · 2-Bone Foot IK · CMU Optical Mocap + Quaternius UAL · Multi-Player Scenarios · 9:16 Export'
-              : 'Babylon.js 3D · Foot IK ثنائي العظام · CMU Mocap + Quaternius · سيناريوهات جماعية · تصدير 9:16'}
+              ? 'Skinned 3D athlete · Natural locomotion · Football actions · Ball contact · Vertical 9:16'
+              : 'لاعب 3D مهيكل · حركة طبيعية · مهارات كروية · تلامس الكرة · إخراج عمودي 9:16'}
           </p>
         </div>
-
-        {/* 3-Mode Future Architecture Switcher */}
-        <div
-          aria-label={isEn ? 'MAYDAN Production Modes' : 'أوضاع إنتاج MAYDAN'}
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {MAYDAN_PRODUCTION_MODES.map((mode) => {
-            const isActive = mode.id === 'human-player';
-            const isTacticalLink = mode.id === 'tactical-disc';
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                data-testid={`production-mode-${mode.id}`}
-                disabled={!mode.available}
-                onClick={() => {
-                  if (isTacticalLink && onOpenTacticalDiscStudio) {
-                    onOpenTacticalDiscStudio();
-                  }
-                }}
-                title={isEn ? mode.descriptionEn : mode.descriptionAr}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1.5 ${
-                  isActive
-                    ? 'bg-[#F5C518]/15 border-[#F5C518]/60 text-[#F5C518]'
-                    : mode.available
-                      ? 'bg-[#12161D] border-white/[0.08] text-[#CBD5E1] hover:border-white/25'
-                      : 'bg-[#12161D]/50 border-white/[0.05] text-[#64748B] cursor-not-allowed'
-                }`}
-              >
-                <span>{isEn ? mode.labelEn : mode.labelAr}</span>
-                <span className="text-[10px] opacity-80">
-                  ({isEn ? mode.statusTagEn : mode.statusTagAr})
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-lg border border-[#F5C518]/35 bg-[#F5C518]/10 px-2.5 py-1.5 text-[10px] font-bold text-[#F5C518]">
+            {isEn ? 'PHASE 1 · PLAYER QUALITY' : 'المرحلة 1 · جودة اللاعب'}
+          </span>
+          <span className="rounded-lg border border-white/[0.08] bg-[#12161D] px-2.5 py-1.5 text-[10px] font-mono text-[#CBD5E1]">
+            {actors.length} {isEn ? (actors.length === 1 ? 'ATHLETE' : 'ATHLETES') : 'لاعب'}
+          </span>
         </div>
       </div>
 
@@ -675,41 +641,57 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
 
         {/* Right Control & Diagnostics Sidebar */}
         <aside className="bg-[#0D1016] p-3.5 space-y-3 overflow-y-auto xl:max-h-[calc(100vh-115px)]">
-          {/* 0. Autonomous Football Tactical Film Director (Phases 7-12) */}
-          <AutonomousDirectorPanel
-            isEn={isEn}
-            engineRef={engineRef}
-            snapshot={snapshot}
-            isExporting={isExporting}
-            onExportDirectedVideo={(withVoiceover) => handleExportVideo(withVoiceover)}
-            onUnappliedChangesChange={setHasUnappliedDirectorChanges}
-          />
+          <details
+            data-testid="director-tools-details"
+            className="rounded-xl border border-white/[0.08] bg-[#12161D] p-3"
+          >
+            <summary className="cursor-pointer select-none text-xs font-black text-[#F5C518]">
+              {isEn ? 'AI Director & Scene Builder · Advanced' : 'المخرج الذكي وبناء المشاهد · أدوات متقدمة'}
+            </summary>
+            <div className="pt-3">
+              <AutonomousDirectorPanel
+                isEn={isEn}
+                engineRef={engineRef}
+                snapshot={snapshot}
+                isExporting={isExporting}
+                onExportDirectedVideo={(withVoiceover) => handleExportVideo(withVoiceover)}
+                onUnappliedChangesChange={setHasUnappliedDirectorChanges}
+              />
+            </div>
+          </details>
 
-          {/* 1. Tactical Scenario Engine (Single-Player Lab + 5 Multi-Player Collective Demonstrations) */}
-          <section className="bg-[#12161D] border border-white/[0.08] rounded-xl p-3 space-y-2.5">
+          {/* Player-first workbench. Experimental match-format demonstrations remain internal until the multi-player QA gate passes. */}
+          <section
+            data-testid="player-motion-workbench"
+            className="bg-[#12161D] border border-[#F5C518]/25 rounded-xl p-3 space-y-2.5"
+          >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-black text-[#F5C518] inline-flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Tactical Scenario Engine' : 'محرك السيناريوهات التكتيكية'}</span>
+                <Footprints className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Player Motion Controls' : 'تحكم حركة اللاعب'}</span>
               </h2>
               <span className="text-[10px] font-mono text-[#94A3B8]">
-                {actors.length} {isEn ? 'Players' : 'لاعبين'}
+                {isMultiPlayer
+                  ? `${actors.length} ${isEn ? 'actors' : 'لاعبين'}`
+                  : isEn ? 'SINGLE ATHLETE' : 'لاعب فردي'}
               </span>
             </div>
 
-            <select
-              aria-label={isEn ? 'Tactical Scenario' : 'السيناريو التكتيكي'}
-              data-testid="scenario-selector"
-              value={scenario?.activeScenarioId ?? 'single-player-lab'}
-              onChange={(e) => void engineRef.current?.loadScenario(e.target.value)}
-              className="w-full bg-[#090B0E] border border-[#F5C518]/40 rounded-lg px-2.5 py-2 text-xs font-bold text-[#F4F5F7] focus:outline-none focus:border-[#F5C518]"
-            >
-              {TACTICAL_SCENARIOS.map((sc) => (
-                <option key={sc.id} value={sc.id}>
-                  {isEn ? sc.titleEn : sc.titleAr}
-                </option>
-              ))}
-            </select>
+            {!isMultiPlayer && (
+              <div
+                data-testid="player-workbench-intro"
+                className="rounded-lg border border-white/[0.06] bg-[#090B0E] px-2.5 py-2"
+              >
+                <div className="text-[10px] font-black tracking-wide text-[#F5C518]">
+                  {isEn ? 'MAYDAN · HUMAN PLAYER CORE' : 'MAYDAN · أساس اللاعب البشري'}
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">
+                  {isEn
+                    ? 'Focused on one athlete first: acceleration, braking, turning, dribbling, receiving, passing, shooting and stable foot contact.'
+                    : 'التركيز الآن على إتقان لاعب واحد: التسارع والفرملة والالتفاف والمراوغة والاستلام والتمرير والتسديد وثبات القدمين.'}
+                </p>
+              </div>
+            )}
 
             {/* Active Multi-Player Actor Roster + Camera Focus Tracking */}
             {isMultiPlayer && actors.length > 0 && (
@@ -777,7 +759,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Single-Player Movement Drills & D-Pad */}
+            {/* Live single-player movement controls */}
             {!isMultiPlayer && (
               <div className="space-y-2.5 pt-1 border-t border-white/[0.06]">
                 <select
@@ -787,7 +769,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   onChange={(e) => engineRef.current?.setDrill(e.target.value as FootballDrillId)}
                   className="w-full bg-[#090B0E] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[#F4F5F7] focus:outline-none focus:border-[#F5C518]"
                 >
-                  {FOOTBALL_DRILLS.map((d) => (
+                  {PLAYER_WORKBENCH_DRILLS.map((d) => (
                     <option key={d.id} value={d.id}>
                       {isEn ? d.labelEn : d.labelAr}
                     </option>
@@ -901,6 +883,15 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               </div>
             )}
           </section>
+
+          <details
+            data-testid="engine-tools-details"
+            className="rounded-xl border border-white/[0.08] bg-[#12161D] p-3"
+          >
+            <summary className="cursor-pointer select-none text-xs font-black text-[#CBD5E1]">
+              {isEn ? 'Rig, Animation & Engine Diagnostics' : 'إعدادات الهيكل والحركات وتشخيص المحرك'}
+            </summary>
+            <div className="space-y-3 pt-3">
 
           {/* 2. Runtime Two-Bone Foot IK & Ball Interaction Diagnostics */}
           <section className="bg-[#12161D] border border-white/[0.08] rounded-xl p-3 space-y-2">
@@ -1210,6 +1201,8 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               ))}
             </div>
           </section>
+            </div>
+          </details>
         </aside>
       </div>
     </div>

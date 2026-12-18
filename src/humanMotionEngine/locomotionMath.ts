@@ -29,8 +29,8 @@ export interface DrillDescriptor {
 export const FOOTBALL_DRILLS: DrillDescriptor[] = [
   {
     id: 'free-roam',
-    labelAr: 'تحكم حر (WASD / نقر الملعب)',
-    labelEn: 'Free Control (WASD / Pitch Click)',
+    labelAr: 'تحكم حر + اختيار نقطة على الملعب',
+    labelEn: 'Free Control + Pitch Click',
     durationSec: 0,
   },
   {
@@ -58,6 +58,15 @@ export const FOOTBALL_DRILLS: DrillDescriptor[] = [
     durationSec: 6.0,
   },
 ];
+
+/**
+ * Production-facing exercises for the player workbench.
+ * The audit drill remains in FOOTBALL_DRILLS for internal validation,
+ * but is intentionally hidden from the production-facing exercise picker.
+ */
+export const PLAYER_WORKBENCH_DRILLS: DrillDescriptor[] = FOOTBALL_DRILLS.filter(
+  (drill) => drill.id !== 'audit-demo'
+);
 
 export function createInitialLocomotionSnapshot(): LocomotionSnapshot {
   return {

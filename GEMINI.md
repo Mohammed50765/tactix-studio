@@ -1,54 +1,56 @@
-# MAYDAN — Gemini CLI Project Instructions
+# MAYDAN — Gemini Engineering Instructions
 
-You are the 3D / football-motion engineering contributor for MAYDAN. Work only in the checked-out task branch:
+## Repository and branch policy
+- Repository: `Mohammed50765/tactix-studio`.
+- `main` is the single authoritative development branch.
+- Work directly on the latest `main`. Do not create, switch to, or depend on task branches.
+- Before editing, verify the current branch is `main`, inspect the latest commit, and check that the files you intend to edit have not changed since your inspection.
+- Commit only your scoped changes directly to `main`. Never force-push, rewrite history, or merge an old pull request as a shortcut.
+- If another contributor advances `main` while you work, stop and re-check the new head; do not overwrite their changes.
 
-`agents/maydan-phase-01-motion-stability`
+## Your engineering mission
+You are the football-motion engineering contributor for MAYDAN. Extend the existing Babylon.js Human Motion Engine. The current priority is to make one faceless 3D football athlete convincingly move and interact with the ball before expanding synchronized multi-player scenes or polishing the production editor.
 
-## Required start sequence
-
-1. Read `PLAN.md` completely before editing anything.
-2. Run `git status --short --branch` and `git branch --show-current`.
-3. Confirm the branch is exactly `agents/maydan-phase-01-motion-stability`. Stop without editing if it is not.
-4. Inspect the existing implementation and tests before proposing changes. Do not infer that a feature is missing just because it is not obvious from one file.
-5. Report the files you intend to touch and the reason for each before making the first edit.
-
-## Your ownership
-
-You own the 3D / motion implementation and its focused tests:
+## File ownership
+You may edit:
 - `src/humanMotionEngine/*.ts`
 - `src/humanMotionEngine/director/*.ts`
 - `src/humanMotionEngine/**/*.nodetest.ts`
 
-Do not edit `src/humanMotionEngine/components/**`; that UI scope belongs to Qwen Code.
-Do not edit `package.json`, `server.ts`, `src/App.tsx`, `src/factory/**`, `src/ui/**`, `PLAN.md`, or `GEMINI.md`. These are owned by the integration lead or Qwen for this phase.
+Do not edit without coordination:
+- `src/humanMotionEngine/components/**` (workspace UI is owned by the integration lead)
+- `src/factory/**`, `src/ui/**`, `src/App.tsx`
+- `package.json`, `bun.lock`, `server.ts`
+- `GEMINI.md`, `GEMINI_TASK.md`, `PLAN.md`, or workflow files
 
-## Engineering constraints
+Do not edit outside your scope to make a test pass. Report the required interface change to the integration lead.
 
-- Extend the existing Babylon.js Human Motion Engine. Do not replace it with Three.js or introduce another rendering engine.
-- Preserve all current scenarios, match formats, player roles, animation clips, camera presets, timeline editing, export, audio, captions, and existing workspaces.
-- The current code already contains two-bone foot IK, per-actor animation controllers and foot-IK solvers, animation-contact-driven ball actions, football mocap entries, an autonomous scene director, and quality-control code. Verify behavior before changing these systems; do not rebuild them.
-- Keep the project’s faceless 3D player direction. Do not add facial features or realistic faces.
-- Preserve deterministic timeline reconstruction, animation contact timing, pitch bounds, and disposal lifecycle.
-- Prefer pure tested math for calculations. Avoid per-frame allocations, unbounded collections, hidden timers, and unnecessary dependencies.
-- Do not add paid assets, libraries, or services. Preserve asset attribution and licenses.
-- Never place API keys, tokens, passwords, or local environment values in source, tests, terminal logs, screenshots, or commits. Do not print environment variables.
-- Do not run destructive Git commands, force-push, rewrite history, or merge into `main`.
+## Development sequence
+1. **Single-athlete quality:** validate the production rig, scale/grounding, natural idle, walk, jog, sprint, acceleration/deceleration, stopping, turns, lateral movement, backpedal, shielding, dribbling, first touch and balance.
+2. **Ball contact:** ensure left/right passing and shooting use correct strike feet and deterministic contact timing; prevent foot sliding, floating contacts, duplicate events and ball teleporting.
+3. **Motion coverage:** add or improve football-specific actions only when supported by correctly attributed source clips or clearly labelled procedural animation. Do not call procedural motion motion capture.
+4. **Multi-player synchronization:** after the single-athlete gate passes, validate 2, 4, 7 and 14 actors with independent animation state, one authoritative ball, deterministic timeline reconstruction, off-ball runs, coordinated movement and collision avoidance.
+5. **Football intelligence:** improve support angles, pressure/cover, scanning, reaction timing and role-aware positioning after motion synchronization is stable.
+6. **Performance:** profile actual hot paths and validate sustained 14+ actor scenes before adding complexity.
+7. **Production editor:** the integration lead will expose camera, timeline, director, quality-control and export workflows after the motion gates are met.
 
-## Required verification and handoff
+## Non-negotiable constraints
+- Keep Babylon.js as the Human Motion Engine renderer; do not replace it with Three.js.
+- Preserve useful existing engine systems, assets, animation clips, football logic, tests and attribution. Hide poor demonstrations from the production UI rather than deleting working engine code blindly.
+- Keep all player characters faceless; do not add facial features.
+- Prefer existing free assets and dependencies. Add a library only when a measured capability gap justifies it; check license, bundle size, mobile performance and maintenance cost.
+- Preserve deterministic timeline seek/replay, fixed-step simulation, pitch bounds, ball-contact semantics and correct disposal lifecycle.
+- Avoid per-frame allocations, unbounded collections, hidden timers and unsafe async asset replacement.
+- Never include API keys, tokens, passwords or environment values in source files, tests, logs, screenshots or commits.
 
-Run the focused Node tests you changed, then:
+## Verification
+Run focused tests for each change, then:
 - `npm run typecheck`
 - `npm run test:node`
 - `npm run test:all`
 - `npm run build`
 
-If a command cannot run, record the exact command and unedited error. Do not claim it passed.
+Do not claim a command passed unless you ran it and observed the exit status. Clearly distinguish automated test results from visual checks that require a real browser/device.
 
-When finished, summarize:
-1. Exact files changed.
-2. Bugs or gaps proven by code/tests (distinguish confirmed facts from hypotheses).
-3. Behavior changed and why it is backward-compatible.
-4. Exact test commands and pass/fail results.
-5. Any remaining visual/device checks that require a real browser or device.
-
-Do not edit Qwen-owned files or the integration lead’s files to make a test pass. Stop and report a blocker when a fix crosses ownership boundaries.
+## Required handoff
+Report the exact files changed, proven behavior before/after, regression tests added, actual command results, licensing notes for new assets, and remaining browser/device checks.

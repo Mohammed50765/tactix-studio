@@ -78,9 +78,9 @@ export class HumanMotionEngine {
 
   private sceneManager: SceneManager | null = null;
   private actors: CharacterActor[] = [];
-  private cameraPreset: CameraPresetId = 'broadcast';
+  private cameraPreset: CameraPresetId = 'player_track';
   private presentationMode: StadiumPresentationMode = 'cinematic';
-  private aspectMode: ProductionViewportAspect = '16:9';
+  private aspectMode: ProductionViewportAspect = '9:16';
   private focusActorId: string | 'ball' | 'centroid' = 'player_1';
   private performancePreset: PerformanceQualityPreset = 'high';
   private footIkEnabled = true;

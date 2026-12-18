@@ -69,12 +69,12 @@ export class SceneManager {
   private readonly arenaRig: MaydanArenaRig;
   private pitchMesh: Mesh;
   private activePitchBounds: PitchZoneBounds = { ...MAYDAN_3D_PITCH_BOUNDS };
-  private cameraPreset: CameraPresetId = 'broadcast';
+  private cameraPreset: CameraPresetId = 'player_track';
   private presentationMode: StadiumPresentationMode = 'cinematic';
   private cameraGoal: CameraGoal = {
     alpha: -Math.PI / 2,
     beta: 1.04,
-    radius: 11.5,
+    radius: 5.2,
     active: false,
   };
   private lastDtSec = 1 / 60;
@@ -159,13 +159,13 @@ export class SceneManager {
     this.shadowGenerator.usePercentageCloserFiltering = true;
     this.shadowGenerator.bias = 0.0005;
 
-    // Camera setup (expanded radius & far clip for exterior / aerial MAYDAN ARENA shots)
+    // Frame the athlete first. The wide stadium remains available through the camera presets.
     this.camera = new ArcRotateCamera(
       'maydan_human_camera',
-      -Math.PI / 2,
-      1.04,
-      13.5,
-      new Vector3(0, 1.0, -3.5),
+      -Math.PI / 2 + 0.32,
+      1.24,
+      5.2,
+      new Vector3(0, 1.0, -4.0),
       this.scene
     );
     this.camera.attachControl(canvas, true);
