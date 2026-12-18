@@ -67,6 +67,9 @@ test('Scene graph defaults to Reels framing and labels motion provenance honestl
   assert.equal(inferActionExecutionMetadata({ type: 'pass' }).executionSource, 'mocap-clip');
   assert.equal(inferActionExecutionMetadata({ type: 'shoot' }).executionSource, 'mocap-clip');
   assert.equal(inferActionExecutionMetadata({ type: 'receive' }).executionSource, 'procedural-approx');
+  assert.equal(inferActionExecutionMetadata({ type: 'header' }).executionSource, 'procedural-approx');
+  assert.match(inferActionExecutionMetadata({ type: 'header' }).clipOrMethodLabel, /Head-Height Ball Impulse/);
+  assert.equal(inferActionExecutionMetadata({ type: 'defender_clear' }).executionSource, 'procedural-approx');
   assert.equal(inferActionExecutionMetadata({ type: 'shield' }).executionSource, 'hybrid-clip');
   assert.equal(inferActionExecutionMetadata({ type: 'hold_face' }).executionSource, 'animation-library');
   assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'walk' }).executionSource, 'animation-library');
