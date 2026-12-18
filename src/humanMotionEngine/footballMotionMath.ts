@@ -217,26 +217,55 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.LeftToeBase = pose(3.2 + touch * 2, 0, 0);
       offsets.RightToeBase = pose(3.2 - touch * 2, 0, 0);
     } else if (style === 'sprint-push') {
+      const push = Math.sin(phaseRad);
       offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4, 0, 0);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5, 0, 0);
       offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 3, 0, -2);
       offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 3, 0, 2);
+      offsets.LeftUpLeg = pose(7 + Math.max(0, push) * 5, 0, 0);
+      offsets.RightUpLeg = pose(7 + Math.max(0, -push) * 5, 0, 0);
+      offsets.LeftFoot = pose(-5 * Math.max(0, push), 0, 0);
+      offsets.RightFoot = pose(-5 * Math.max(0, -push), 0, 0);
+      offsets.LeftToeBase = pose(5 + 3 * Math.max(0, push), 0, 0);
+      offsets.RightToeBase = pose(5 + 3 * Math.max(0, -push), 0, 0);
     } else if (style === 'inside-cut' || style === 'cut-inside' || style === 'outside-cut' || style === 'cut-outside') {
       const cutDirection = style === 'inside-cut' || style === 'cut-inside' ? 1 : -1;
-      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 3, cutDirection * 8.5, -cutDirection * 5.5);
-      offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5, -cutDirection * 5, cutDirection * 8.5);
-      offsets.Spine1 = pose(1.5, -cutDirection * 2.5, cutDirection * 3);
-      offsets.LeftUpLeg = pose(7, 0, -cutDirection * 5);
-      offsets.RightUpLeg = pose(7, 0, cutDirection * 5);
-      offsets.LeftFoot = pose(5, 0, -cutDirection * 3);
-      offsets.RightFoot = pose(5, 0, cutDirection * 3);
+      const load = smoothstep(0.06, 0.52, (sway + 1) * 0.5) *
+        (1 - smoothstep(0.68, 0.98, (sway + 1) * 0.5));
+      const plantLeft = sway >= 0;
+      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 3 + 2 * load, cutDirection * (8.5 + 2 * load), -cutDirection * (5.5 + 3 * load));
+      offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5 + 2 * load, -cutDirection * 5, cutDirection * 8.5);
+      offsets.Spine1 = pose(1.5 + load, -cutDirection * 2.5, cutDirection * 3);
+      offsets.Spine2 = pose(1, -cutDirection * 1.5, cutDirection * 2);
+      offsets.Neck = pose(-1.5, cutDirection * 3.5, 0);
+      offsets.Head = pose(-1, -cutDirection * 5, 0);
+      offsets.LeftUpLeg = pose(plantLeft ? 7 + 4 * load : 13 + 5 * load, 0, -cutDirection * (plantLeft ? 5 : 8));
+      offsets.RightUpLeg = pose(plantLeft ? 13 + 5 * load : 7 + 4 * load, 0, cutDirection * (plantLeft ? 8 : 5));
+      offsets.LeftLeg = pose(plantLeft ? 14 * load : 22 * load, 0, 0);
+      offsets.RightLeg = pose(plantLeft ? 22 * load : 14 * load, 0, 0);
+      offsets.LeftFoot = pose(plantLeft ? 3 : 9 * load, 0, -cutDirection * (plantLeft ? 10 : 3) * load);
+      offsets.RightFoot = pose(plantLeft ? 9 * load : 3, 0, cutDirection * (plantLeft ? 3 : 10) * load);
+      offsets.LeftToeBase = pose(plantLeft ? 2 : 9 * load, 0, 0);
+      offsets.RightToeBase = pose(plantLeft ? 9 * load : 2, 0, 0);
     } else if (style === 'body-feint' || style === 'beat-defender') {
-      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2, sway * 10, -sway * 5);
+      const feintLoad = smoothstep(0.1, 0.78, (sway + 1) * 0.5);
+      const release = 1 - smoothstep(0.52, 0.98, (sway + 1) * 0.5);
+      const fakeSide = sway >= 0 ? 1 : -1;
+      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2 + 2 * feintLoad, sway * 10, -sway * 5);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3, -sway * 8, sway * 7);
+      offsets.Spine1 = pose(2 * feintLoad, -sway * 3, sway * 2);
+      offsets.Neck = pose(-2 * feintLoad, sway * 5, 0);
+      offsets.Head = pose(-1, -sway * 8, 0);
       offsets.LeftArm = pose(-5 - sway * 4, 0, -10 - sway * 5);
       offsets.RightArm = pose(-5 + sway * 4, 0, 10 - sway * 5);
       offsets.LeftForeArm = pose(-15, 0, -3);
       offsets.RightForeArm = pose(-15, 0, 3);
+      offsets.LeftUpLeg = pose(fakeSide > 0 ? 11 * feintLoad : 5 * release, 0, fakeSide > 0 ? -8 * feintLoad : 0);
+      offsets.RightUpLeg = pose(fakeSide < 0 ? 11 * feintLoad : 5 * release, 0, fakeSide < 0 ? 8 * feintLoad : 0);
+      offsets.LeftFoot = pose(fakeSide > 0 ? -7 * feintLoad : 3 * release, 0, -fakeSide * 5 * feintLoad);
+      offsets.RightFoot = pose(fakeSide < 0 ? -7 * feintLoad : 3 * release, 0, fakeSide * 5 * feintLoad);
+      offsets.LeftToeBase = pose(3 + 4 * release, 0, 0);
+      offsets.RightToeBase = pose(3 + 4 * release, 0, 0);
     } else if (style === 'stepover') {
       const step = Math.sin(phaseRad * 2);
       const lift = smoothstep(-0.25, 0.92, Math.abs(step));
@@ -247,21 +276,55 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.RightLeg = pose(leftLead ? 4 : 19 * lift, 0, 0);
       offsets.LeftFoot = pose(leftLead ? -8 * lift : 2, 0, 0);
       offsets.RightFoot = pose(leftLead ? 2 : -8 * lift, 0, 0);
+      offsets.LeftToeBase = pose(leftLead ? 7 * lift : 2, 0, 0);
+      offsets.RightToeBase = pose(leftLead ? 2 : 7 * lift, 0, 0);
+      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2, sway * 3, -sway * 2);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 2, sway * 3, 0);
+      offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 3, 0, -10);
+      offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 3, 0, 10);
     } else if (style === 'stop-and-go') {
       const crouch = 1 - smoothstep(0.12, 0.84, (Math.sin(phaseRad) + 1) * 0.5);
+      const brake = 1 - smoothstep(0.3, 0.82, (Math.sin(phaseRad) + 1) * 0.5);
       offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 5 * crouch, 0, sway * 2);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 7 * crouch, 0, 0);
       offsets.LeftUpLeg = pose(5 + 5 * crouch, 0, 0);
       offsets.RightUpLeg = pose(5 + 5 * crouch, 0, 0);
+      offsets.LeftLeg = pose(12 * brake, 0, 0);
+      offsets.RightLeg = pose(12 * brake, 0, 0);
+      offsets.LeftFoot = pose(-7 * brake, 0, 0);
+      offsets.RightFoot = pose(-7 * brake, 0, 0);
+      offsets.LeftToeBase = pose(5 * brake, 0, 0);
+      offsets.RightToeBase = pose(5 * brake, 0, 0);
     } else if (style === 'turn-with-ball') {
-      offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, 11 * sway, -4 * sway);
+      const pivotLeft = sway >= 0;
+      const pivot = Math.abs(sway);
+      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 1.5, 11 * sway, -4 * sway);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3, -7 * sway, 5 * sway);
+      offsets.Spine1 = pose(2 * sway, -4 * sway, 2.5 * sway);
+      offsets.Spine2 = pose(1.2 * sway, -2.5 * sway, 1.2 * sway);
+      offsets.Neck = pose(-2 * sway, -6 * sway, 0);
+      offsets.Head = pose(-1 * sway, -9 * sway, 0);
+      offsets.LeftUpLeg = pose(pivotLeft ? 10 : 16 * pivot, 0, pivotLeft ? -5 : -8 * pivot);
+      offsets.RightUpLeg = pose(pivotLeft ? 16 * pivot : 10, 0, pivotLeft ? 8 * pivot : 5);
+      offsets.LeftLeg = pose(pivotLeft ? 8 * pivot : 20 * pivot, 0, 0);
+      offsets.RightLeg = pose(pivotLeft ? 20 * pivot : 8 * pivot, 0, 0);
+      offsets.LeftFoot = pose(pivotLeft ? 3 : 8 * pivot, 0, pivotLeft ? -12 * pivot : -3 * pivot);
+      offsets.RightFoot = pose(pivotLeft ? 8 * pivot : 3, 0, pivotLeft ? 3 * pivot : 12 * pivot);
+      offsets.LeftToeBase = pose(pivotLeft ? 7 * pivot : 3, 0, 0);
+      offsets.RightToeBase = pose(pivotLeft ? 3 : 7 * pivot, 0, 0);
     } else if (style === 'heavy-touch-recover') {
+      const brace = smoothstep(0.12, 0.68, (sway + 1) * 0.5);
       offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 5, 2 * sway, 0);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 8, -3 * sway, 0);
-      offsets.LeftArm = pose(-9, 0, -10);
-      offsets.RightArm = pose(-9, 0, 10);
+      offsets.Spine1 = pose(3 * brace, 0, 0);
+      offsets.LeftArm = pose(-9, 0, -10 - 5 * brace);
+      offsets.RightArm = pose(-9, 0, 10 + 5 * brace);
+      offsets.LeftUpLeg = pose(7 + 3 * brace, 0, 0);
+      offsets.RightUpLeg = pose(7 + 3 * brace, 0, 0);
+      offsets.LeftFoot = pose(4 * brace, 0, 0);
+      offsets.RightFoot = pose(4 * brace, 0, 0);
+      offsets.LeftToeBase = pose(3 + 4 * brace, 0, 0);
+      offsets.RightToeBase = pose(3 + 4 * brace, 0, 0);
     }
   }
 
