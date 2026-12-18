@@ -633,8 +633,10 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
       }
     }
     if (clearance) {
-      // Give the challenge its complete recovery tail before the clearance animation begins.
-      clearance.timeSec = Number((
+      // Keep the authored transition beat, but never start the clearance before the
+      // challenge's complete recovery tail has elapsed.
+      clearance.timeSec = Number(Math.max(
+        clearance.timeSec,
         (tackle?.timeSec ?? block?.timeSec ?? clearance.timeSec) + (tackle ? 0.96 : 0.48)
       ).toFixed(3));
     }
