@@ -62,6 +62,39 @@ test('football pose distinguishes defensive jockey, shielding and strike follow-
   assert.ok(Math.abs((strike.Spine?.yawDeg ?? 0)) > 0.1);
 });
 
+test('role-specific football mechanics distinguish goalkeeper, defender, midfielder, winger and striker', () => {
+  const goalkeeper = computeFootballMotionPose({ ...baseInput, role: 'GK' });
+  const centreBack = computeFootballMotionPose({ ...baseInput, role: 'CB', locomotionState: 'jockey' });
+  const midfielder = computeFootballMotionPose({ ...baseInput, role: 'CM' });
+  const winger = computeFootballMotionPose({ ...baseInput, role: 'RW' });
+  const striker = computeFootballMotionPose({ ...baseInput, role: 'ST' });
+
+  assert.notDeepEqual(goalkeeper.LeftArm, midfielder.LeftArm);
+  assert.notDeepEqual(centreBack.LeftUpLeg, midfielder.LeftUpLeg);
+  assert.notDeepEqual(winger.Spine, midfielder.Spine);
+  assert.notDeepEqual(striker.Spine, midfielder.Spine);
+});
+
+test('interception poses lunge to the ball side and shooting/pass counterbalance remains distinct', () => {
+  const leftIntercept = computeFootballMotionPose({
+    ...baseInput, isIntercepting: true, ballSide: -1, role: 'CDM',
+  });
+  const rightIntercept = computeFootballMotionPose({
+    ...baseInput, isIntercepting: true, ballSide: 1, role: 'CDM',
+  });
+  const shot = computeFootballMotionPose({
+    ...baseInput, activeAction: 'kick', actionProgress: 0.7, strikeFoot: 'right',
+  });
+  const pass = computeFootballMotionPose({
+    ...baseInput, activeAction: 'pass', actionProgress: 0.7, strikeFoot: 'right',
+  });
+
+  assert.notDeepEqual(leftIntercept.LeftUpLeg, rightIntercept.LeftUpLeg);
+  assert.notDeepEqual(leftIntercept.RightUpLeg, rightIntercept.RightUpLeg);
+  assert.notDeepEqual(shot.Spine, pass.Spine);
+  assert.ok(Math.abs((shot.RightToeBase?.pitchDeg ?? 0)) > Math.abs((pass.RightToeBase?.pitchDeg ?? 0)));
+});
+
 test('FootballMotionLayer restores its baseline and does not accumulate additive rotations', () => {
   const engine = new NullEngine();
   const scene = new Scene(engine);
