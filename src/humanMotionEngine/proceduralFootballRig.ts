@@ -157,8 +157,13 @@ export function createProceduralFootballerRig(
   matHair.specularColor = new Color3(0.08, 0.08, 0.08);
 
   const matBoot = new StandardMaterial('mat_maydan_boot', scene);
-  matBoot.diffuseColor = Color3.FromHexString('#0F1218');
-  matBoot.specularColor = new Color3(0.4, 0.35, 0.2);
+  matBoot.diffuseColor = Color3.FromHexString('#10151D');
+  matBoot.specularColor = new Color3(0.34, 0.32, 0.28);
+  matBoot.roughness = 0.74;
+
+  const matSock = new StandardMaterial('mat_maydan_sock', scene);
+  matSock.diffuseColor = Color3.FromHexString('#E8EAF0');
+  matSock.specularColor = new Color3(0.12, 0.12, 0.14);
 
   const meshes: AbstractMesh[] = [];
   const registerMesh = (mesh: AbstractMesh, parent: TransformNode, mat: StandardMaterial) => {
@@ -172,88 +177,147 @@ export function createProceduralFootballerRig(
     return mesh;
   };
 
-  // Pelvis / Shorts block
-  const pelvis = MeshBuilder.CreateBox('pelvis_mesh', { width: 0.29, height: 0.16, depth: 0.19 }, scene);
-  pelvis.position.set(0, 0.02, 0);
-  registerMesh(pelvis, hips.node, matShorts);
+  // Shared low-poly anatomy helper: rounded volumes create a continuous human silhouette.
+  const addEllipsoid = (
+    name: string,
+    parent: TransformNode,
+    mat: StandardMaterial,
+    width: number,
+    height: number,
+    depth: number,
+    position: Vector3,
+    segments = 20
+  ) => {
+    const mesh = MeshBuilder.CreateSphere(
+      name,
+      { diameterX: width, diameterY: height, diameterZ: depth, segments },
+      scene
+    );
+    mesh.position.copyFrom(position);
+    return registerMesh(mesh, parent, mat);
+  };
 
-  // Lower torso
-  const abdomen = MeshBuilder.CreateBox('abdomen_mesh', { width: 0.28, height: 0.24, depth: 0.18 }, scene);
-  abdomen.position.set(0, 0.11, 0);
-  registerMesh(abdomen, spine.node, matJersey);
+  // Pelvis and shorts: rounded hip volume with two tailored leg openings.
+  addEllipsoid('pelvis_mesh', hips.node, matShorts, 0.34, 0.22, 0.245, new Vector3(0, 0.015, 0), 24);
 
-  // Chest + Gold shoulder/chest stripes
-  const chestBox = MeshBuilder.CreateBox('chest_mesh', { width: 0.35, height: 0.27, depth: 0.21 }, scene);
-  chestBox.position.set(0, 0.12, 0);
-  registerMesh(chestBox, chest.node, matJersey);
+  // Athletic torso: a tapered waist blending into a broader chest and shoulders.
+  addEllipsoid('abdomen_mesh', spine.node, matJersey, 0.305, 0.31, 0.215, new Vector3(0, 0.105, 0), 24);
+  addEllipsoid('chest_mesh', chest.node, matJersey, 0.405, 0.355, 0.245, new Vector3(0, 0.115, 0), 24);
 
-  const chestSash = MeshBuilder.CreateBox('chest_gold_sash', { width: 0.356, height: 0.045, depth: 0.216 }, scene);
-  chestSash.position.set(0, 0.17, 0);
-  registerMesh(chestSash, chest.node, matGoldTrim);
-
-  const collar = MeshBuilder.CreateCylinder('collar_mesh', { diameter: 0.14, height: 0.06, tessellation: 12 }, scene);
-  collar.position.set(0, 0.25, 0);
+  // Subtle kit construction details instead of a hard block across the chest.
+  const collar = MeshBuilder.CreateCylinder(
+    'collar_mesh',
+    { diameterTop: 0.137, diameterBottom: 0.158, height: 0.045, tessellation: 24 },
+    scene
+  );
+  collar.position.set(0, 0.265, 0);
   registerMesh(collar, chest.node, matGoldTrim);
 
-  // Neck & Head + Athletic Hair
-  const neckMesh = MeshBuilder.CreateCylinder('neck_mesh', { diameter: 0.1, height: 0.1, tessellation: 12 }, scene);
-  neckMesh.position.set(0, 0.05, 0);
+  const chestCrest = MeshBuilder.CreateCylinder(
+    'chest_crest_gold',
+    { diameter: 0.072, height: 0.012, tessellation: 24 },
+    scene
+  );
+  chestCrest.position.set(-0.115, 0.19, 0.119);
+  chestCrest.rotation.x = Math.PI / 2;
+  registerMesh(chestCrest, chest.node, matGoldTrim);
+
+  const crestCore = MeshBuilder.CreateSphere(
+    'chest_crest_core',
+    { diameterX: 0.034, diameterY: 0.034, diameterZ: 0.012, segments: 16 },
+    scene
+  );
+  crestCore.position.set(-0.115, 0.19, 0.128);
+  registerMesh(crestCore, chest.node, matShorts);
+
+  // Smooth neck and deliberately featureless human head: no eyes, nose, mouth or facial marks.
+  const neckMesh = MeshBuilder.CreateCylinder(
+    'neck_mesh',
+    { diameterTop: 0.105, diameterBottom: 0.13, height: 0.15, tessellation: 24 },
+    scene
+  );
+  neckMesh.position.set(0, 0.055, 0);
   registerMesh(neckMesh, neck.node, matSkin);
 
-  const headMesh = MeshBuilder.CreateSphere('head_mesh', { diameterX: 0.19, diameterY: 0.23, diameterZ: 0.21, segments: 14 }, scene);
-  headMesh.position.set(0, 0.1, 0.01);
-  registerMesh(headMesh, head.node, matSkin);
+  addEllipsoid('head_mesh', head.node, matSkin, 0.188, 0.245, 0.205, new Vector3(0, 0.105, 0.012), 28);
+  // Small ears provide a human head silhouette without adding facial features.
+  addEllipsoid('ear_L', head.node, matSkin, 0.038, 0.066, 0.035, new Vector3(-0.092, 0.105, 0.005), 16);
+  addEllipsoid('ear_R', head.node, matSkin, 0.038, 0.066, 0.035, new Vector3(0.092, 0.105, 0.005), 16);
 
-  const hairCap = MeshBuilder.CreateSphere('hair_cap_mesh', { diameterX: 0.198, diameterY: 0.15, diameterZ: 0.215, segments: 12 }, scene);
-  hairCap.position.set(0, 0.16, -0.01);
-  registerMesh(hairCap, head.node, matHair);
+  // Close-cropped athletic hair: crown + rear volume, leaving the blank face fully clear.
+  addEllipsoid('hair_cap_mesh', head.node, matHair, 0.202, 0.112, 0.218, new Vector3(0, 0.188, -0.012), 24);
+  addEllipsoid('hair_back_mesh', head.node, matHair, 0.185, 0.145, 0.105, new Vector3(0, 0.075, -0.073), 20);
 
-  // Arms
+  // Arms: rounded shoulder caps, fitted short sleeves, natural tapered upper arms and forearms.
   const buildArm = (upperNode: TransformNode, foreNode: TransformNode, side: 'L' | 'R') => {
-    const sleeve = MeshBuilder.CreateCylinder(`sleeve_${side}`, { diameterTop: 0.11, diameterBottom: 0.095, height: 0.18, tessellation: 10 }, scene);
-    sleeve.position.set(0, -0.09, 0);
-    registerMesh(sleeve, upperNode, matJersey);
+    addEllipsoid('shoulder_' + side, upperNode, matJersey, 0.152, 0.17, 0.16, new Vector3(0, 0.015, 0), 20);
+    addEllipsoid('sleeve_' + side, upperNode, matJersey, 0.128, 0.235, 0.135, new Vector3(0, -0.09, 0), 20);
+    const cuff = MeshBuilder.CreateCylinder(
+      'sleeve_cuff_' + side,
+      { diameterTop: 0.101, diameterBottom: 0.108, height: 0.022, tessellation: 20 },
+      scene
+    );
+    cuff.position.set(0, -0.192, 0);
+    registerMesh(cuff, upperNode, matGoldTrim);
 
-    const upperSkin = MeshBuilder.CreateCylinder(`upper_arm_${side}`, { diameterTop: 0.088, diameterBottom: 0.078, height: 0.12, tessellation: 10 }, scene);
-    upperSkin.position.set(0, -0.22, 0);
-    registerMesh(upperSkin, upperNode, matSkin);
-
-    const foreSkin = MeshBuilder.CreateCylinder(`forearm_${side}`, { diameterTop: 0.076, diameterBottom: 0.062, height: 0.23, tessellation: 10 }, scene);
-    foreSkin.position.set(0, -0.11, 0);
-    registerMesh(foreSkin, foreNode, matSkin);
-
-    const hand = MeshBuilder.CreateBox(`hand_${side}`, { width: 0.055, height: 0.09, depth: 0.07 }, scene);
-    hand.position.set(0, -0.25, 0.01);
-    registerMesh(hand, foreNode, matSkin);
+    addEllipsoid('upper_arm_' + side, upperNode, matSkin, 0.092, 0.255, 0.092, new Vector3(0, -0.205, 0), 20);
+    addEllipsoid('forearm_' + side, foreNode, matSkin, 0.082, 0.265, 0.082, new Vector3(0, -0.115, 0), 20);
+    addEllipsoid('hand_' + side, foreNode, matSkin, 0.075, 0.105, 0.065, new Vector3(0, -0.255, 0.012), 18);
   };
   buildArm(upperArmL.node, forearmL.node, 'L');
   buildArm(upperArmR.node, forearmR.node, 'R');
 
-  // Legs + Socks + Gold-accented Boots
+  // Football shorts, athletic thighs, fitted socks and shaped boots.
   const buildLeg = (thighNode: TransformNode, shinNode: TransformNode, footNode: TransformNode, side: 'L' | 'R') => {
-    const shortLeg = MeshBuilder.CreateCylinder(`short_leg_${side}`, { diameterTop: 0.145, diameterBottom: 0.13, height: 0.24, tessellation: 12 }, scene);
-    shortLeg.position.set(0, -0.12, 0);
-    registerMesh(shortLeg, thighNode, matShorts);
+    addEllipsoid('short_leg_' + side, thighNode, matShorts, 0.16, 0.30, 0.17, new Vector3(0, -0.115, 0), 20);
+    addEllipsoid('thigh_skin_' + side, thighNode, matSkin, 0.135, 0.34, 0.135, new Vector3(0, -0.305, 0), 20);
 
-    const thighSkin = MeshBuilder.CreateCylinder(`thigh_skin_${side}`, { diameterTop: 0.12, diameterBottom: 0.105, height: 0.2, tessellation: 12 }, scene);
-    thighSkin.position.set(0, -0.32, 0);
-    registerMesh(thighSkin, thighNode, matSkin);
+    const sockShaft = MeshBuilder.CreateCylinder(
+      'sock_shaft_' + side,
+      { diameterTop: 0.112, diameterBottom: 0.088, height: 0.365, tessellation: 24 },
+      scene
+    );
+    sockShaft.position.set(0, -0.215, 0);
+    registerMesh(sockShaft, shinNode, matSock);
 
-    const sockTop = MeshBuilder.CreateCylinder(`sock_top_${side}`, { diameterTop: 0.108, diameterBottom: 0.104, height: 0.06, tessellation: 12 }, scene);
-    sockTop.position.set(0, -0.05, 0);
-    registerMesh(sockTop, shinNode, matGoldTrim);
+    const sockCuff = MeshBuilder.CreateCylinder(
+      'sock_cuff_' + side,
+      { diameterTop: 0.115, diameterBottom: 0.112, height: 0.034, tessellation: 24 },
+      scene
+    );
+    sockCuff.position.set(0, -0.045, 0);
+    registerMesh(sockCuff, shinNode, matGoldTrim);
 
-    const sockShaft = MeshBuilder.CreateCylinder(`sock_shaft_${side}`, { diameterTop: 0.104, diameterBottom: 0.08, height: 0.34, tessellation: 12 }, scene);
-    sockShaft.position.set(0, -0.24, 0);
-    registerMesh(sockShaft, shinNode, matShorts);
+    // Boot upper is rounded at the heel and toe; the thin outsole remains distinct.
+    addEllipsoid('boot_body_' + side, footNode, matBoot, 0.128, 0.092, 0.255, new Vector3(0, -0.018, 0.063), 22);
+    addEllipsoid('boot_toe_' + side, footNode, matBoot, 0.126, 0.075, 0.112, new Vector3(0, -0.022, 0.142), 18);
 
-    const bootBody = MeshBuilder.CreateBox(`boot_body_${side}`, { width: 0.095, height: 0.075, depth: 0.24 }, scene);
-    bootBody.position.set(0, -0.025, 0.055);
-    registerMesh(bootBody, footNode, matBoot);
+    const bootSole = MeshBuilder.CreateBox(
+      'boot_sole_' + side,
+      { width: 0.116, height: 0.018, depth: 0.228 },
+      scene
+    );
+    bootSole.position.set(0, -0.066, 0.058);
+    registerMesh(bootSole, footNode, matShorts);
 
-    const bootStripe = MeshBuilder.CreateBox(`boot_stripe_${side}`, { width: 0.1, height: 0.022, depth: 0.16 }, scene);
-    bootStripe.position.set(0, -0.02, 0.04);
+    const bootStripe = MeshBuilder.CreateBox(
+      'boot_stripe_' + side,
+      { width: 0.014, height: 0.012, depth: 0.13 },
+      scene
+    );
+    bootStripe.position.set(0, 0.025, 0.065);
     registerMesh(bootStripe, footNode, matGoldTrim);
+
+    // Three understated studs under the forefoot improve the football-boot silhouette.
+    for (let stud = 0; stud < 3; stud++) {
+      const studMesh = MeshBuilder.CreateCylinder(
+        'boot_stud_' + side + '_' + stud,
+        { diameter: 0.018, height: 0.018, tessellation: 10 },
+        scene
+      );
+      studMesh.position.set((stud - 1) * 0.034, -0.078, 0.105 + (stud % 2) * 0.035);
+      registerMesh(studMesh, footNode, matGoldTrim);
+    }
   };
   buildLeg(thighL.node, shinL.node, footL.node, 'L');
   buildLeg(thighR.node, shinR.node, footR.node, 'R');
@@ -602,7 +666,7 @@ export function createProceduralFootballerRig(
     ag.stop();
   }
 
-  const materials = [matJersey, matGoldTrim, matShorts, matSkin, matHair, matBoot];
+  const materials = [matJersey, matGoldTrim, matShorts, matSkin, matHair, matBoot, matSock];
 
   const metadata: CharacterAssetMetadata = {
     id: 'builtin_maydan_footballer',
@@ -617,7 +681,7 @@ export function createProceduralFootballerRig(
     animationClipNames: animationGroups.map((g) => g.name),
     characterHeightM: 1.8,
     loadedAt: Date.now(),
-    warnings: ['Fallback procedural mannequin: 28 rigid primitive meshes (unskinned).'],
+    warnings: ['Fallback faceless footballer uses rounded articulated human anatomy; face intentionally has no eyes, nose or mouth.'],
     skinning: {
       isSkinned: false,
       skinnedMeshCount: 0,
@@ -629,7 +693,7 @@ export function createProceduralFootballerRig(
     retargeting: {
       status: 'not-needed',
       method: 'Procedural Keyframe Fallback',
-      sourceRigName: 'MaydanProcedural15',
+      sourceRigName: 'MaydanProcedural16',
       sourceBoneCount: skeleton.bones.length,
       targetRigName: 'MaydanProcedural15',
       targetBoneCount: skeleton.bones.length,
