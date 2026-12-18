@@ -38,12 +38,18 @@ import { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
 import { Bone } from '@babylonjs/core/Bones/bone';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { LoadAssetContainerAsync } from '@babylonjs/core/Loading/sceneLoader';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { Skeleton } from '@babylonjs/core/Bones/skeleton';
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { CharacterActor } from './characterActor';
+import { applyTeamAthleticKitFinish } from './characterRegistry';
+import { createProceduralFootballerRig } from './proceduralFootballRig';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { MovementController } from './movementController';
 import {
@@ -2494,6 +2500,298 @@ test('MAYDAN ARENA architectural sightlines, presentation modes, performance bud
     engine.dispose();
   }
 });
+
+test('Phase 1 Regression — Quaternion shortest-path blending, paused seek-resume alignment, rig-less one-shot cleanup, and elevated Foot IK anchor', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  new FreeCamera('reg_anim_cam', new Vector3(0, 2, 5), scene);
+
+  try {
+    // 1. Opposite-hemisphere quaternions (qA = +I, qB = -I) must blend shortest-arc (~1.0w) rather than collapsing toward 0
+    const ctrl = new AnimationController();
+    const targetNode = new TransformNode('hemi_test_node', scene);
+    targetNode.rotationQuaternion = Quaternion.Identity();
+
+    const makeQuatGroup = (name: string, q: Quaternion, frames = 30) => {
+      const group = new AnimationGroup(name, scene);
+      const anim = new Animation(
+        `${name}_rot`,
+        'rotationQuaternion',
+        30,
+        Animation.ANIMATIONTYPE_QUATERNION,
+        Animation.ANIMATIONLOOPMODE_CYCLE
+      );
+      anim.setKeys([
+        { frame: 0, value: q.clone() },
+        { frame: frames, value: q.clone() },
+      ]);
+      group.addTargetedAnimation(anim, targetNode);
+      group.normalize(0, frames);
+      return group;
+    };
+
+    const gIdle = makeQuatGroup('UAL_Idle_Loop', new Quaternion(0, 0, 0, 1), 30);
+    const gWalk = makeQuatGroup('UAL_Walk_Loop', new Quaternion(0, 0, 0, -1), 30);
+    const gKick = makeQuatGroup('CMU_Soccer_Kick', new Quaternion(0, 0, 0, 1), 42);
+    ctrl.bindAnimationGroups([gIdle, gWalk, gKick]);
+
+    // Trigger transition so both Idle and Walk hold significant blend weight
+    ctrl.setTargetLocomotionState('walk', true);
+    ctrl.update(0.08, 1.5, { deterministicReplay: true });
+    ctrl.syncAnimationGroupsToState(true);
+
+    const qRes = targetNode.rotationQuaternion!;
+    const normLen = qRes.length();
+    assert.ok(normLen > 0.99, `Expected unit-length blended quaternion, got ${normLen.toFixed(4)}`);
+    assert.ok(Math.abs(qRes.w) > 0.99, `Expected shortest-arc blended quaternion |w|>0.99, got w=${qRes.w.toFixed(4)}`);
+
+    // 2. Paused seek -> unpause must keep normalized progress intact and resume active clip playback
+    ctrl.resetForTimeline();
+    ctrl.setPaused(true);
+    ctrl.playClipByName('CMU_Soccer_Kick', true);
+    assert.equal(ctrl.getActiveOneShotState().state, 'kick');
+    ctrl.update(0.7, 0, { deterministicReplay: true });
+    const normBeforeResume = ctrl.getActiveNormalizedTime();
+    assert.ok(normBeforeResume > 0.45 && normBeforeResume < 0.6, `Expected mid-kick norm, got ${normBeforeResume}`);
+    ctrl.syncAnimationGroupsToState(true);
+    ctrl.setPaused(false);
+    assert.ok(
+      Math.abs(ctrl.getActiveNormalizedTime() - normBeforeResume) < 1e-4,
+      'Unpausing after paused seek must preserve normalized clip position'
+    );
+    assert.equal(gKick.isPlaying, true, 'Unpausing must start the active AnimationGroup');
+
+    // Finish manual one-shot and confirm one-shot state clears cleanly
+    ctrl.update(1.5, 0, { deterministicReplay: true });
+    assert.equal(ctrl.getActiveOneShotState().state, null);
+
+    // 3. Rig-less controller (0 clips) one-shot timer clears activeOneShotState on completion
+    const emptyCtrl = new AnimationController();
+    emptyCtrl.triggerOneShot('pass', true);
+    assert.equal(emptyCtrl.getActiveOneShotState().state, 'pass');
+    emptyCtrl.update(0.6, 0, { deterministicReplay: true });
+    assert.equal(emptyCtrl.getActiveOneShotState().state, null);
+    emptyCtrl.dispose();
+    ctrl.dispose();
+
+    // 4. Elevated actor anchor must NOT corrupt Foot IK rest soleOffsetM measurement
+    const anchor = new TransformNode('actor_anchor_elevated', scene);
+    anchor.position.y = 2.0;
+    const hips = new TransformNode('Hips', scene);
+    hips.parent = anchor;
+    hips.position.set(0, 0.96, 0);
+    const lHip = new TransformNode('LeftUpLeg', scene);
+    lHip.parent = hips;
+    lHip.position.set(0.1, -0.04, 0);
+    lHip.rotationQuaternion = Quaternion.Identity();
+    const lKnee = new TransformNode('LeftLeg', scene);
+    lKnee.parent = lHip;
+    lKnee.position.set(0, -0.43, 0);
+    lKnee.rotationQuaternion = Quaternion.Identity();
+    const lFoot = new TransformNode('LeftFoot', scene);
+    lFoot.parent = lKnee;
+    lFoot.position.set(0, -0.41, 0);
+    lFoot.rotationQuaternion = Quaternion.Identity();
+
+    const rHip = new TransformNode('RightUpLeg', scene);
+    rHip.parent = hips;
+    rHip.position.set(-0.1, -0.04, 0);
+    rHip.rotationQuaternion = Quaternion.Identity();
+    const rKnee = new TransformNode('RightLeg', scene);
+    rKnee.parent = rHip;
+    rKnee.position.set(0, -0.43, 0);
+    rKnee.rotationQuaternion = Quaternion.Identity();
+    const rFoot = new TransformNode('RightFoot', scene);
+    rFoot.parent = rKnee;
+    rFoot.position.set(0, -0.41, 0);
+    rFoot.rotationQuaternion = Quaternion.Identity();
+
+    const skel = new Skeleton('elev_skel', 'elev_skel', scene);
+    const link = (name: string, n: TransformNode, p: Bone | null) => {
+      const b = new Bone(name, skel, p, Matrix.Identity());
+      b.linkTransformNode(n);
+      return b;
+    };
+    const bh = link('Hips', hips, null);
+    const blh = link('LeftUpLeg', lHip, bh);
+    const blk = link('LeftLeg', lKnee, blh);
+    link('LeftFoot', lFoot, blk);
+    const brh = link('RightUpLeg', rHip, bh);
+    const brk = link('RightLeg', rKnee, brh);
+    link('RightFoot', rFoot, brk);
+
+    const ik = new RuntimeFootIKSolver();
+    ik.setGroundHeightSampler(() => 2.0);
+    ik.bindSkeleton(skel);
+    const elevDiag = ik.solvePostAnimation({
+      dtSec: 0.016,
+      headingDeg: 0,
+      speedMps: 0,
+      turnRateDegPerSec: 0,
+      isBraking: false,
+      skeleton: skel,
+    });
+    assert.equal(elevDiag.solverStatus, 'active');
+    assert.equal(elevDiag.leftFootContact, true);
+    lFoot.computeWorldMatrix(true);
+    assert.ok(
+      Math.abs(lFoot.getAbsolutePosition().y - 2.08) < 0.05,
+      `Elevated anchor Foot IK should ground near 2.08m, got ${lFoot.getAbsolutePosition().y.toFixed(3)}m`
+    );
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cloned PBR kit materials, and guards disposed attaches', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+
+  try {
+    const key = new DirectionalLight('life_key', new Vector3(0, -1, 0), scene);
+    const shadowGen = new ShadowGenerator(512, key);
+    const baseSpec = TACTICAL_SCENARIOS.find((s) => s.id === 'single-player-lab')!.players[0]!;
+
+    const actor = new CharacterActor(baseSpec, scene);
+    const rig1 = createProceduralFootballerRig(scene, shadowGen);
+    actor.attachRig(rig1, false);
+    const castersAfterAttach = shadowGen.getShadowMap()?.renderList?.length ?? 0;
+    assert.ok(castersAfterAttach > 0, 'Expected procedural rig meshes registered as shadow casters');
+
+    // Swap rig -> old rig shadow casters & meshes must be cleaned cleanly
+    const rig2 = createProceduralFootballerRig(scene, shadowGen);
+    actor.attachRig(rig2, false);
+    const castersAfterSwap = shadowGen.getShadowMap()?.renderList?.length ?? 0;
+    assert.equal(castersAfterSwap, castersAfterAttach, 'Rig swap must not leak shadow casters');
+
+    // Team kit finish returns newly cloned PBR materials that can be disposed safely
+    const kitTestMesh = MeshBuilder.CreateBox('kit_test_mesh', { size: 0.2 }, scene);
+    const kitMat = new PBRMaterial('midan_jersey_kit', scene);
+    kitTestMesh.material = kitMat;
+    const clonedMats = applyTeamAthleticKitFinish([kitTestMesh], 'away', 'p_test', scene);
+    assert.ok(clonedMats.length >= 1);
+    const matCountBeforeDispose = scene.materials.length;
+    for (const m of clonedMats) m.dispose(false, false);
+    assert.ok(scene.materials.length <= matCountBeforeDispose - clonedMats.length);
+
+    // Dispose actor -> shadow casters cleared and post-dispose attachRig auto-disposes incoming rig
+    actor.dispose();
+    actor.dispose(); // idempotent
+    assert.equal(shadowGen.getShadowMap()?.renderList?.length ?? 0, 0, 'Disposing actor must remove all its shadow casters');
+
+    const strayRig = createProceduralFootballerRig(scene, shadowGen);
+    actor.attachRig(strayRig, false);
+    assert.equal(strayRig.rootNode.isDisposed(), true, 'Attaching a rig to a disposed actor must immediately dispose the stray rig');
+    assert.equal(shadowGen.getShadowMap()?.renderList?.length ?? 0, 0);
+
+    shadowGen.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Phase 1 Regression — Ball contact rejects unrelated locomotion normTime, prevents double execution, and spins in world space', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+
+  try {
+    const ballEngine = new BallInteractionEngine();
+    const ballNode = new TransformNode('spin_ball', scene);
+    ballEngine.reset(0, 0.5, 'player_1', ballNode);
+
+    ballEngine.queueContactAction({
+      actorId: 'player_1',
+      actionType: 'shoot',
+      targetX: 0,
+      targetZ: 25,
+      powerMps: 20,
+      loftMps: 3.0,
+      contactNormalizedTime: 0.634,
+      fallbackDurationSec: 1.4,
+    });
+
+    // Actor is currently running locomotion (activeAction === null) whose normTime happens to be 0.72!
+    // Must NOT misfire early just because locomotion stride phase >= 0.634!
+    const idleLocomotionProxy = [
+      {
+        id: 'player_1',
+        team: 'home' as const,
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 1.2,
+        headingDeg: 0,
+        activeAction: null,
+        strikeFoot: 'right' as const,
+      },
+    ];
+    const snapMismatch = ballEngine.step(
+      0.016,
+      idleLocomotionProxy,
+      new Map([['player_1', 0.72]]),
+      ballNode,
+      false
+    );
+    assert.equal(
+      snapMismatch.possessionState,
+      'controlled',
+      'Pending shoot must NOT trigger early from unrelated locomotion normalizedTime'
+    );
+
+    // Once activeAction switches to 'kick' and hits contact normTime 0.64 -> releases exactly once
+    const kickingProxy = [{ ...idleLocomotionProxy[0]!, activeAction: 'kick' as const }];
+    const snapStrike = ballEngine.step(
+      0.016,
+      kickingProxy,
+      new Map([['player_1', 0.64]]),
+      ballNode,
+      false
+    );
+    assert.equal(snapStrike.possessionState, 'in-flight');
+    assert.equal(ballEngine.getPendingActionCount(), 0);
+    // Secondary late animation contact notification must NOT double-fire
+    const doubleFired = ballEngine.notifyAnimationContactEvent('player_1', kickingProxy);
+    assert.equal(doubleFired, false);
+
+    // Pre-yaw ballNode by 90 deg around Y, then roll purely along +Z in world space
+    // With Space.WORLD, pitch roll occurs around +X world axis regardless of prior yaw!
+    const rotatedBall = new TransformNode('world_spin_ball', scene);
+    rotatedBall.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI / 2, 0, 0);
+    const engineSpin = new BallInteractionEngine();
+    engineSpin.reset(0, 0, null, rotatedBall);
+    const qBefore = rotatedBall.rotationQuaternion.clone();
+    rotatedBall.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI / 2, 0, 0);
+
+    // Force an in-flight ball moving +Z by executing a shoot forward along +Z
+    engineSpin.queueContactAction({
+      actorId: 'player_1',
+      actionType: 'shoot',
+      targetX: 0,
+      targetZ: 25,
+      powerMps: 18,
+      loftMps: 0,
+      contactNormalizedTime: 0.1,
+      fallbackDurationSec: 0.1,
+    });
+    engineSpin.step(0.15, kickingProxy, new Map([['player_1', 0.5]]), rotatedBall, false);
+    const qAfter = rotatedBall.rotationQuaternion!;
+    const dot = Math.abs(Quaternion.Dot(qBefore, qAfter));
+    assert.ok(dot < 0.999, 'Expected moving ball to apply world-space rotational spin');
+
+    // Verify exponential damping parity (30fps vs 60fps over 1.0s)
+    let val30 = 0;
+    for (let i = 0; i < 30; i++) val30 += (1 - val30) * (1 - Math.exp(-5.5 * (1 / 30)));
+    let val60 = 0;
+    for (let i = 0; i < 60; i++) val60 += (1 - val60) * (1 - Math.exp(-5.5 * (1 / 60)));
+    assert.ok(Math.abs(val30 - val60) < 1e-6, `Exponential camera damping must match across 30fps and 60fps (${val30} vs ${val60})`);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
 
 
 

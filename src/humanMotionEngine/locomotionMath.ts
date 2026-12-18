@@ -659,6 +659,7 @@ export function stepHumanLocomotion(
   opts?: {
     manualAction?: 'kick' | 'receive' | null;
     actionCooldownSec?: number;
+    lastActionType?: 'kick' | 'receive';
     bounds?: PitchZoneBounds;
   }
 ): LocomotionStepResult {
@@ -783,10 +784,10 @@ export function stepHumanLocomotion(
 
   // Determine semantic locomotion state with hysteresis
   let locomotionState: HumanLocomotionState = 'idle';
-  if (actionTriggered === 'kick' || (opts?.actionCooldownSec ?? 0) > 0.15) {
-    locomotionState = actionTriggered === 'receive' ? 'receive' : 'kick';
-  } else if (actionTriggered === 'receive') {
-    locomotionState = 'receive';
+  if (actionTriggered === 'kick' || actionTriggered === 'receive') {
+    locomotionState = actionTriggered;
+  } else if ((opts?.actionCooldownSec ?? 0) > 0.15) {
+    locomotionState = opts?.lastActionType === 'receive' ? 'receive' : 'kick';
   } else {
     locomotionState = resolveHysteresisLocomotionState({
       prevState: prev.locomotionState,
@@ -833,7 +834,7 @@ export function stepHumanLocomotion(
     const distToPlayer = Math.hypot(ballX - rawPos.x, ballZ - rawPos.z);
     if (hasBallControl || (distToPlayer < 1.25 && Math.hypot(ballVx, ballVz) < 6.0 && ballY < 0.45)) {
       hasBallControl = true;
-      const snapLerp = Math.min(1, dt * 16);
+      const snapLerp = 1 - Math.exp(-16 * dt);
       ballX = ballX + (footX - ballX) * snapLerp;
       ballZ = ballZ + (footZ - ballZ) * snapLerp;
       ballY = BALL_RADIUS_M;

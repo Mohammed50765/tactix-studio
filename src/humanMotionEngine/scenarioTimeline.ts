@@ -19,10 +19,18 @@ import {
   ScenarioEventCommand,
 } from './types';
 
+import { AwarenessPeerSnapshot } from './athleteReactionMath';
+import { BallActorProxy } from './ballPhysicsMath';
+import { TeamCoopActorInput } from './teamCooperationMath';
+
 export interface ScenarioCooperationRuntimeState {
   commandLockUntilByActor: Map<string, number>;
   lastPasserId: string | null;
   lastPassTimeSec: number;
+  scratchCoopActors: TeamCoopActorInput[];
+  scratchBodies: Array<{ x: number; z: number; vx: number; vz: number }>;
+  scratchProxies: BallActorProxy[];
+  scratchPeers: AwarenessPeerSnapshot[];
 }
 
 export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeState {
@@ -30,6 +38,10 @@ export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeStat
     commandLockUntilByActor: new Map<string, number>(),
     lastPasserId: null,
     lastPassTimeSec: -99,
+    scratchCoopActors: [],
+    scratchBodies: [],
+    scratchProxies: [],
+    scratchPeers: [],
   };
 }
 
@@ -206,13 +218,13 @@ export function executeScenarioCommandOnActors(
       const dz = solvedTargetZ - st.z;
       const headingDeg = (Math.atan2(dx, dz) * 180) / Math.PI;
       const aimDist = Math.hypot(dx, dz);
-      // Preserve a brief natural approach stride into the supporting plant foot for moving strikes
+      // Preserve a natural approach stride into the supporting plant foot for moving strikes
       if (st.speedMps > 1.2 && aimDist > 1.2) {
-        const stepDist = Math.min(0.65, st.speedMps * 0.14);
+        const stepDist = Math.min(1.45, st.speedMps * 0.30);
         actor.setMoveCommand({
           targetX: st.x + (dx / aimDist) * stepDist,
           targetZ: st.z + (dz / aimDist) * stepDist,
-          pace: 'walk',
+          pace: st.speedMps > 3.5 ? 'jog' : 'walk',
           facingOverrideDeg: headingDeg,
           dribbleStyle: null,
         });
@@ -316,24 +328,28 @@ export function stepScenarioSubstep(
     // Deterministic Role-Aware Team Cooperation (off-ball attacking runs, overlaps, pressing & cover)
     if (scenario.enableTeamCooperation && ctx.actors.length > 2) {
       const currentBall = ctx.ballEngine.getState();
+      const coopActors = coopState ? coopState.scratchCoopActors : [];
+      coopActors.length = 0;
+      for (const a of ctx.actors) {
+        const st = a.getAgentState();
+        const lockUntil = coopState?.commandLockUntilByActor.get(a.id) ?? -1;
+        coopActors.push({
+          id: a.id,
+          team: a.team,
+          role: a.role,
+          x: st.x,
+          z: st.z,
+          vx: st.vx,
+          vz: st.vz,
+          speedMps: st.speedMps,
+          headingDeg: st.headingDeg,
+          hasBall: currentBall.ownerActorId === a.id,
+          isExplicitlyCommanded: lockUntil > simTimeSec,
+        });
+      }
+
       const directives = computeTeamCooperationDirectives({
-        actors: ctx.actors.map((a) => {
-          const st = a.getAgentState();
-          const lockUntil = coopState?.commandLockUntilByActor.get(a.id) ?? -1;
-          return {
-            id: a.id,
-            team: a.team,
-            role: a.role,
-            x: st.x,
-            z: st.z,
-            vx: st.vx,
-            vz: st.vz,
-            speedMps: st.speedMps,
-            headingDeg: st.headingDeg,
-            hasBall: currentBall.ownerActorId === a.id,
-            isExplicitlyCommanded: lockUntil > simTimeSec,
-          };
-        }),
+        actors: coopActors,
         playerSpecs: scenario.players,
         ball: currentBall,
         bounds,
@@ -367,23 +383,35 @@ export function stepScenarioSubstep(
     }
 
     if (ctx.actors.length > 1) {
-      const bodies = ctx.actors.map((a) => {
-        const st = a.getAgentState();
-        return { x: st.x, z: st.z, vx: st.vx, vz: st.vz };
-      });
+      const bodies = coopState ? coopState.scratchBodies : [];
+      for (let i = 0; i < ctx.actors.length; i++) {
+        const st = ctx.actors[i]!.getAgentState();
+        const body = bodies[i];
+        if (body) {
+          body.x = st.x;
+          body.z = st.z;
+          body.vx = st.vx;
+          body.vz = st.vz;
+        } else {
+          bodies.push({ x: st.x, z: st.z, vx: st.vx, vz: st.vz });
+        }
+      }
+      bodies.length = ctx.actors.length;
       resolveActorSeparations(bodies, 0.94, bounds);
-      ctx.actors.forEach((a, idx) => {
-        const b = bodies[idx];
-        if (b) a.applySeparationPosition(b.x, b.z, b.vx, b.vz);
-      });
+      for (let i = 0; i < ctx.actors.length; i++) {
+        const b = bodies[i];
+        if (b) ctx.actors[i]!.applySeparationPosition(b.x, b.z, b.vx, b.vz);
+      }
     }
 
     const normTimeMap = ctx.normTimeMap ?? new Map<string, number>();
     normTimeMap.clear();
+    const proxies = coopState ? coopState.scratchProxies : [];
+    proxies.length = 0;
     for (const actor of ctx.actors) {
       normTimeMap.set(actor.id, actor.animationController.getActiveNormalizedTime());
+      proxies.push(actor.getBallProxy());
     }
-    const proxies = ctx.actors.map((a) => a.getBallProxy());
     const ballAfterStep = ctx.ballEngine.step(
       dtSec,
       proxies,
@@ -398,7 +426,11 @@ export function stepScenarioSubstep(
       ctx.ballShadowDisc
     );
 
-    const awarenessPeers = ctx.actors.map((a) => a.getAwarenessPeerSnapshot());
+    const awarenessPeers = coopState ? coopState.scratchPeers : [];
+    awarenessPeers.length = 0;
+    for (const actor of ctx.actors) {
+      awarenessPeers.push(actor.getAwarenessPeerSnapshot());
+    }
     for (const actor of ctx.actors) {
       actor.updateAwareness(awarenessPeers, ballAfterStep, dtSec);
     }

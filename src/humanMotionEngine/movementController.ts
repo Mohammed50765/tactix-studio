@@ -22,6 +22,7 @@ export class MovementController {
   };
   private pendingAction: 'kick' | 'receive' | null = null;
   private actionCooldownSec = 0;
+  private lastActionType: 'kick' | 'receive' = 'kick';
   private lastDrillActionTriggered: 'kick' | 'receive' | null = null;
   private paused = false;
 
@@ -158,6 +159,7 @@ export class MovementController {
       return;
     }
     this.pendingAction = action;
+    this.lastActionType = action;
     this.actionCooldownSec = 0.55;
     this.animationController.triggerOneShot(action);
   }
@@ -171,6 +173,7 @@ export class MovementController {
     this.input.targetWaypoint = null;
     this.pendingAction = null;
     this.actionCooldownSec = 0;
+    this.lastActionType = 'kick';
     this.lastDrillActionTriggered = null;
     this.animationController.clearManualClipOverride();
     this.animationController.setTargetLocomotionState('idle');
@@ -190,6 +193,7 @@ export class MovementController {
       const result = stepHumanLocomotion(this.snapshot, this.input, dtSec, {
         manualAction: this.pendingAction,
         actionCooldownSec: this.actionCooldownSec,
+        lastActionType: this.lastActionType,
       });
       this.pendingAction = null;
 
@@ -203,6 +207,7 @@ export class MovementController {
           this.actionCooldownSec <= 0
         ) {
           this.actionCooldownSec = 0.55;
+          this.lastActionType = result.actionTriggered;
           this.lastDrillActionTriggered = result.actionTriggered;
           if (this.callbacks?.onActionRequested) {
             this.callbacks.onActionRequested(result.actionTriggered, 'drill');

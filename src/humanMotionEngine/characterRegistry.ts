@@ -81,7 +81,7 @@ export function applyTeamAthleticKitFinish(
   team: TeamSide,
   instanceTag: string,
   scene: Scene
-): void {
+): PBRMaterial[] {
   const kit = MAYDAN_TEAM_KITS[team];
   const materialCache = new Map<string, PBRMaterial>();
 
@@ -166,6 +166,7 @@ export function applyTeamAthleticKitFinish(
 
   // Ensure scene reference stays cleanly tracked
   void scene;
+  return Array.from(materialCache.values());
 }
 
 /**

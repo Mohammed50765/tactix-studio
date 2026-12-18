@@ -138,11 +138,13 @@ export function closestPointOnSegment2D(
 export function shouldExecuteContactAction(
   action: PendingFootballContactAction,
   activeClipNormalizedTime: number | null,
-  dtSec: number
+  dtSec: number,
+  options?: { clipMatchesAction?: boolean }
 ): boolean {
   if (action.executed) return false;
   const nextElapsed = action.elapsedSec + dtSec;
-  if (activeClipNormalizedTime !== null) {
+  const clipMatchesAction = options?.clipMatchesAction ?? true;
+  if (clipMatchesAction && activeClipNormalizedTime !== null) {
     if (activeClipNormalizedTime >= action.contactNormalizedTime) {
       return true;
     }
@@ -340,8 +342,11 @@ export function stepBallPhysics(
         const strikeRightX = strikeDirZ;
         const strikeRightZ = -strikeDirX;
         const footSign = owner.strikeFoot === 'left' ? -1 : 1;
-        const pocketX = owner.x + strikeDirX * 0.58 + strikeRightX * (0.13 * footSign);
-        const pocketZ = owner.z + strikeDirZ * 0.58 + strikeRightZ * (0.13 * footSign);
+        const leadScale = Math.min(0.06, 0.045);
+        const pocketX =
+          owner.x + strikeDirX * 0.58 + strikeRightX * (0.13 * footSign) + owner.vx * leadScale;
+        const pocketZ =
+          owner.z + strikeDirZ * 0.58 + strikeRightZ * (0.13 * footSign) + owner.vz * leadScale;
         const windupLerp = 1 - Math.exp(-13.5 * dt);
         const nextX = prev.x + (pocketX - prev.x) * windupLerp;
         const nextZ = prev.z + (pocketZ - prev.z) * windupLerp;
@@ -428,7 +433,7 @@ export function stepBallPhysics(
           }
         }
 
-        const closeLerp = Math.min(1, dt * 11.5);
+        const closeLerp = 1 - Math.exp(-11.5 * dt);
         const nextX = prev.x + (targetX - prev.x) * closeLerp;
         const nextZ = prev.z + (targetZ - prev.z) * closeLerp;
 
@@ -668,16 +673,19 @@ export function stepBallPhysics(
     x = -bounds.halfWidthM;
     vx = Math.abs(vx) * 0.62;
   }
+  const netDampZ = Math.exp(-10.5 * dt);
+  const netDampX = Math.exp(-23.0 * dt);
+  const netDampY = Math.exp(-47.0 * dt);
   if (z > bounds.halfLengthM) {
     if (inGoalMouth) {
       if (z >= bounds.halfLengthM + 0.85) {
         z = bounds.halfLengthM + 0.85;
         vz = -Math.abs(vz) * 0.14;
       } else {
-        vz *= 0.84;
+        vz *= netDampZ;
       }
-      vx *= 0.68;
-      vy *= 0.45;
+      vx *= netDampX;
+      vy *= netDampY;
     } else {
       z = bounds.halfLengthM;
       vz = -Math.abs(vz) * 0.62;
@@ -688,10 +696,10 @@ export function stepBallPhysics(
         z = -bounds.halfLengthM - 0.85;
         vz = Math.abs(vz) * 0.14;
       } else {
-        vz *= 0.84;
+        vz *= netDampZ;
       }
-      vx *= 0.68;
-      vy *= 0.45;
+      vx *= netDampX;
+      vy *= netDampY;
     } else {
       z = -bounds.halfLengthM;
       vz = Math.abs(vz) * 0.62;

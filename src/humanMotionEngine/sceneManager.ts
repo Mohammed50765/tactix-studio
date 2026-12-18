@@ -2,7 +2,7 @@ import '@babylonjs/core/Culling/ray';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera';
 import { Engine } from '@babylonjs/core/Engines/engine';
-import { PointerEventTypes } from '@babylonjs/core/Events/pointerEvents';
+import { PointerEventTypes, PointerInfo } from '@babylonjs/core/Events/pointerEvents';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
@@ -14,6 +14,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { Observer } from '@babylonjs/core/Misc/observable';
 import { Scene } from '@babylonjs/core/scene';
 import { BALL_RADIUS_M, clampToPitchBounds } from './locomotionMath';
 import { PERFORMANCE_PRESETS, resolveHardwareScalingLevel } from './performanceProfiles';
@@ -80,11 +81,14 @@ export class SceneManager {
   private performancePreset: PerformanceQualityPreset = 'high';
   private resizeObserver: ResizeObserver | null = null;
   private resizeRafId: number | null = null;
+  private beforeRenderObserver: Observer<Scene> | null = null;
+  private pointerObserver: Observer<PointerInfo> | null = null;
   private liveLoopActive = false;
   private disposed = false;
 
-  // Scratch vector for zero-allocation camera tracking
+  // Scratch vectors for zero-allocation camera updates
   private readonly desiredCameraTarget = new Vector3();
+  private readonly tmpCameraTargetVec = new Vector3();
 
   private readonly liveRenderLoopTick = () => {
     if (this.disposed || !this.liveLoopActive) return;
@@ -194,14 +198,14 @@ export class SceneManager {
     this.waypointRing = this.buildWaypointRing();
 
     // Post-animation hook: executes strictly AFTER scene.animate() and BEFORE GPU render!
-    this.scene.onBeforeRenderObservable.add(() => {
+    this.beforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
       if (this.disposed) return;
       this.callbacks.onPostAnimationFrame?.(this.lastDtSec);
     });
 
     // Ground click-to-move raycasting
     let pointerDownPos: { x: number; y: number } | null = null;
-    this.scene.onPointerObservable.add((pointerInfo) => {
+    this.pointerObserver = this.scene.onPointerObservable.add((pointerInfo) => {
       if (pointerInfo.type === PointerEventTypes.POINTERDOWN) {
         pointerDownPos = {
           x: pointerInfo.event.clientX,
@@ -309,7 +313,8 @@ export class SceneManager {
     this.camera.inertialAlphaOffset = 0;
     this.camera.inertialBetaOffset = 0;
     this.camera.inertialRadiusOffset = 0;
-    this.camera.setTarget(new Vector3(snap.targetX, snap.targetY, snap.targetZ));
+    this.tmpCameraTargetVec.set(snap.targetX, snap.targetY, snap.targetZ);
+    this.camera.setTarget(this.tmpCameraTargetVec);
     this.camera.alpha = snap.alpha;
     this.camera.beta = snap.beta;
     this.camera.radius = snap.radius;
@@ -626,20 +631,23 @@ export class SceneManager {
     this.camera.inertialAlphaOffset = 0;
     this.camera.inertialBetaOffset = 0;
     this.camera.inertialRadiusOffset = 0;
-    this.camera.setTarget(new Vector3(target.x, target.y, target.z));
+    this.tmpCameraTargetVec.set(target.x, target.y, target.z);
+    this.camera.setTarget(this.tmpCameraTargetVec);
     this.camera.alpha = angles.alpha;
     this.camera.beta = angles.beta;
     this.camera.radius = angles.radius;
   }
 
   public updateCameraTracking(focusPos: { x: number; z: number }, dtSec: number): void {
-    const lerp = Math.min(1, dtSec * 5.5);
+    const safeDt = Math.max(0, dtSec);
+    // Exponential damping ensures identical convergence across 30fps export and 60fps+ live playback
+    const lerp = 1 - Math.exp(-5.5 * safeDt);
     const target = this.resolveTargetForPreset(this.cameraPreset, focusPos);
     this.desiredCameraTarget.set(target.x, target.y, target.z);
     Vector3.LerpToRef(this.camera.target, this.desiredCameraTarget, lerp, this.camera.target);
 
     if (this.cameraGoal.active) {
-      const camLerp = Math.min(1, dtSec * 3.8);
+      const camLerp = 1 - Math.exp(-3.8 * safeDt);
       this.camera.alpha += (this.cameraGoal.alpha - this.camera.alpha) * camLerp;
       this.camera.beta += (this.cameraGoal.beta - this.camera.beta) * camLerp;
       this.camera.radius += (this.cameraGoal.radius - this.camera.radius) * camLerp;
@@ -664,15 +672,55 @@ export class SceneManager {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.liveLoopActive = false;
     if (this.resizeRafId !== null) {
       cancelAnimationFrame(this.resizeRafId);
       this.resizeRafId = null;
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    if (this.beforeRenderObserver) {
+      this.scene.onBeforeRenderObservable.remove(this.beforeRenderObserver);
+      this.beforeRenderObserver = null;
+    }
+    if (this.pointerObserver) {
+      this.scene.onPointerObservable.remove(this.pointerObserver);
+      this.pointerObserver = null;
+    }
     this.canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost, false);
     this.canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored, false);
+    this.camera.detachControl();
+    this.engine.stopRenderLoop(this.liveRenderLoopTick);
     this.engine.stopRenderLoop();
+
+    for (const childMesh of this.ballNode.getChildMeshes()) {
+      this.shadowGenerator.removeShadowCaster(childMesh);
+      const mat = childMesh.material;
+      if (mat instanceof PBRMaterial) {
+        mat.albedoTexture?.dispose();
+        mat.bumpTexture?.dispose();
+        mat.dispose(false, true);
+      } else {
+        mat?.dispose(false, true);
+      }
+      childMesh.dispose();
+    }
+    if (!this.ballNode.isDisposed()) {
+      this.ballNode.dispose();
+    }
+    const discMat = this.ballShadowDisc.material;
+    if (discMat instanceof StandardMaterial) {
+      discMat.opacityTexture?.dispose();
+      discMat.dispose(false, true);
+    }
+    if (!this.ballShadowDisc.isDisposed()) {
+      this.ballShadowDisc.dispose();
+    }
+    this.waypointRing.material?.dispose(false, true);
+    if (!this.waypointRing.isDisposed()) {
+      this.waypointRing.dispose();
+    }
+    this.shadowGenerator.dispose();
     this.arenaRig.dispose();
     this.scene.dispose();
     this.engine.dispose();

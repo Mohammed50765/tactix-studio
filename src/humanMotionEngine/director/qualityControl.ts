@@ -62,6 +62,16 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
   const halfL = MAYDAN_3D_PITCH_BOUNDS.halfLengthM - 0.8;
 
   // 1. Tactical completeness & bounds
+  if (!Number.isFinite(graph.durationSec) || graph.durationSec < 2 || graph.durationSec > 45) {
+    issues.push({
+      id: 'qc_invalid_duration',
+      category: 'timeline-and-audio-sync',
+      severity: 'critical',
+      repairable: true,
+      message: `Scene duration "${graph.durationSec}" is outside safe range [2..45]s.`,
+    });
+  }
+
   if (graph.players.length < 2) {
     issues.push({
       id: 'qc_min_players',
@@ -72,7 +82,18 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
     });
   }
 
+  const seenPlayerIds = new Set<string>();
   for (const p of graph.players) {
+    if (seenPlayerIds.has(p.id)) {
+      issues.push({
+        id: `qc_duplicate_player_${p.id}`,
+        category: 'tactical-completeness',
+        severity: 'critical',
+        repairable: true,
+        message: `Duplicate player ID "${p.id}" detected.`,
+      });
+    }
+    seenPlayerIds.add(p.id);
     if (Math.abs(p.startX) > halfW || Math.abs(p.startZ) > halfL) {
       issues.push({
         id: `qc_oob_player_${p.id}`,
@@ -82,6 +103,19 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
         message: `Player ${p.label} starts near/outside safe pitch bounds (${p.startX}, ${p.startZ}).`,
       });
     }
+  }
+
+  if (
+    graph.ballStart.ownerActorId &&
+    !seenPlayerIds.has(graph.ballStart.ownerActorId)
+  ) {
+    issues.push({
+      id: 'qc_bad_ball_owner',
+      category: 'ball-and-possession',
+      severity: 'critical',
+      repairable: true,
+      message: `Initial ball owner "${graph.ballStart.ownerActorId}" does not match any player.`,
+    });
   }
 
   let minStartSep = Number.POSITIVE_INFINITY;
@@ -105,7 +139,7 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
 
   // 2. Movement & animation availability
   for (const act of graph.actions) {
-    const actorExists = graph.players.some((p) => p.id === act.actorId);
+    const actorExists = seenPlayerIds.has(act.actorId);
     if (!actorExists) {
       issues.push({
         id: `qc_missing_actor_${act.id}`,
@@ -114,6 +148,35 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
         repairable: true,
         message: `Action "${act.id}" references missing actor "${act.actorId}".`,
       });
+    }
+    if (act.targetActorId && !seenPlayerIds.has(act.targetActorId)) {
+      issues.push({
+        id: `qc_bad_target_actor_${act.id}`,
+        category: 'ball-and-possession',
+        severity: 'critical',
+        repairable: true,
+        message: `Action "${act.id}" targets unknown actor "${act.targetActorId}".`,
+      });
+    }
+    if (!Number.isFinite(act.timeSec) || act.timeSec < 0 || act.timeSec > graph.durationSec) {
+      issues.push({
+        id: `qc_oob_action_time_${act.id}`,
+        category: 'timeline-and-audio-sync',
+        severity: 'critical',
+        repairable: true,
+        message: `Action "${act.id}" time ${act.timeSec}s falls outside [0..${graph.durationSec}]s.`,
+      });
+    } else if (act.type === 'shoot' || act.type === 'pass') {
+      const minLead = act.type === 'shoot' ? 0.9 : 0.6;
+      if (graph.durationSec > minLead + 0.5 && act.timeSec > graph.durationSec - minLead) {
+        issues.push({
+          id: `qc_late_strike_${act.id}`,
+          category: 'ball-and-possession',
+          severity: 'warning',
+          repairable: true,
+          message: `Action "${act.id}" (${act.type}) triggers at ${act.timeSec}s without enough lead time before ${graph.durationSec}s end.`,
+        });
+      }
     }
     if (
       (act.targetX !== undefined && Math.abs(act.targetX) > halfW) ||
@@ -324,12 +387,34 @@ function repairSceneGraphOnce(
   const halfL = MAYDAN_3D_PITCH_BOUNDS.halfLengthM - 1.0;
   const applied: string[] = [];
 
-  let nextPlayers = graph.players.map((p) => ({
-    ...p,
-    startX: clampCoord(p.startX, halfW),
-    startZ: clampCoord(p.startZ, halfL),
-  }));
+  const safeDurationSec = Number.isFinite(graph.durationSec)
+    ? Number(Math.max(2, Math.min(45, graph.durationSec)).toFixed(2))
+    : 10;
+  if (issues.some((i) => i.id === 'qc_invalid_duration')) {
+    applied.push(`Normalized invalid scene duration to ${safeDurationSec}s.`);
+  }
 
+  const seenIds = new Set<string>();
+  let nextPlayers = graph.players.map((p, idx) => {
+    let uniqueId = p.id;
+    if (seenIds.has(uniqueId)) {
+      uniqueId = `${p.id}_${idx + 1}`;
+      while (seenIds.has(uniqueId)) {
+        uniqueId = `${uniqueId}_x`;
+      }
+    }
+    seenIds.add(uniqueId);
+    return {
+      ...p,
+      id: uniqueId,
+      startX: clampCoord(p.startX, halfW),
+      startZ: clampCoord(p.startZ, halfL),
+    };
+  });
+
+  if (issues.some((i) => i.id.startsWith('qc_duplicate_player_'))) {
+    applied.push('Deduplicated overlapping player IDs.');
+  }
   if (issues.some((i) => i.id.startsWith('qc_oob_player_'))) {
     applied.push('Clamped out-of-bounds player starting positions onto safe turf.');
   }
@@ -391,19 +476,68 @@ function repairSceneGraphOnce(
   }
 
   const validIds = new Set(nextPlayers.map((p) => p.id));
+  let nextBallStart = graph.ballStart;
+  if (issues.some((i) => i.id === 'qc_bad_ball_owner')) {
+    const fallbackOwner = nextPlayers.find((p) => p.startsWithBall)?.id ?? nextPlayers[0]?.id ?? null;
+    nextBallStart = {
+      ...graph.ballStart,
+      ownerActorId: fallbackOwner,
+    };
+    applied.push('Reassigned orphaned initial ball owner to valid active player.');
+  }
+
+  const issueIds = new Set(issues.map((i) => i.id));
   const nextActions = graph.actions
     .filter((a) => validIds.has(a.actorId))
     .map((a) => {
-      if (a.type === 'shoot') return a;
+      const badTime =
+        issueIds.has(`qc_oob_action_time_${a.id}`) ||
+        issueIds.has(`qc_late_strike_${a.id}`);
+      const badTargetActor = issueIds.has(`qc_bad_target_actor_${a.id}`);
+      const leadMargin =
+        a.type === 'shoot' ? 0.98 : a.type === 'pass' ? 0.72 : 0.05;
+      const clampedTime = badTime
+        ? Number(
+            Math.max(
+              0.05,
+              Math.min(
+                Math.max(0.05, safeDurationSec - leadMargin),
+                Number.isFinite(a.timeSec) ? a.timeSec : safeDurationSec * 0.5
+              )
+            ).toFixed(2)
+          )
+        : a.timeSec;
+      const cleanedTargetActorId =
+        badTargetActor && a.targetActorId && !validIds.has(a.targetActorId)
+          ? undefined
+          : a.targetActorId;
+      if (a.type === 'shoot') {
+        return {
+          ...a,
+          timeSec: clampedTime,
+          targetActorId: cleanedTargetActorId,
+        };
+      }
       return {
         ...a,
+        timeSec: clampedTime,
+        targetActorId: cleanedTargetActorId,
         targetX: a.targetX !== undefined ? clampCoord(a.targetX, halfW) : undefined,
         targetZ: a.targetZ !== undefined ? clampCoord(a.targetZ, halfL) : undefined,
       };
     });
 
-  if (issues.some((i) => i.id.startsWith('qc_missing_actor_') || i.id.startsWith('qc_oob_target_'))) {
-    applied.push('Pruned dangling action references and clamped movement targets to turf limits.');
+  if (
+    issues.some(
+      (i) =>
+        i.id.startsWith('qc_missing_actor_') ||
+        i.id.startsWith('qc_oob_target_') ||
+        i.id.startsWith('qc_bad_target_actor_') ||
+        i.id.startsWith('qc_oob_action_time_') ||
+        i.id.startsWith('qc_late_strike_')
+    )
+  ) {
+    applied.push('Repaired dangling actor references, action timing bounds, and clamped movement targets.');
   }
 
   // Repair disconnected pass by calibrating pass power or snapping receiver final position
@@ -439,7 +573,7 @@ function repairSceneGraphOnce(
         id: `${graph.id}_beat_1`,
         order: 1,
         startSec: 0,
-        endSec: graph.durationSec,
+        endSec: safeDurationSec,
         titleAr: graph.titleAr,
         titleEn: graph.titleEn,
         narrationAr: graph.teachingObjectiveAr,
@@ -453,7 +587,7 @@ function repairSceneGraphOnce(
     ];
     applied.push('Generated fallback narrative beat covering full timeline.');
   } else if (issues.some((i) => i.id.startsWith('qc_beat_timing_'))) {
-    const slice = graph.durationSec / nextBeats.length;
+    const slice = safeDurationSec / nextBeats.length;
     nextBeats = nextBeats.map((b, idx) => ({
       ...b,
       order: idx + 1,
@@ -465,21 +599,43 @@ function repairSceneGraphOnce(
 
   let repaired: TacticalSceneGraph = {
     ...graph,
+    durationSec: safeDurationSec,
+    ballStart: nextBallStart,
     players: nextPlayers,
     actions: nextActions,
     beats: nextBeats,
   };
 
-  if (
-    issues.some(
-      (i) =>
-        i.id === 'qc_static_camera' ||
-        i.id.startsWith('qc_bad_cam_focus_') ||
-        i.id === 'qc_missing_overlays'
-    )
-  ) {
-    repaired = applyCinematicDirection(repaired);
-    applied.push('Regenerated cinematic camera shot list, overlays, and synced audio cues.');
+  // Surgical camera & overlay repairs: never overwrite valid user cameras, overlays, or audioCues
+  const needsStaticCameraRegen = issues.some((i) => i.id === 'qc_static_camera');
+  const needsCameraFocusPatch = issues.some((i) => i.id.startsWith('qc_bad_cam_focus_'));
+  const needsOverlayRegen = issues.some((i) => i.id === 'qc_missing_overlays');
+
+  if (needsStaticCameraRegen || needsOverlayRegen) {
+    const directed = applyCinematicDirection(repaired);
+    if (needsStaticCameraRegen) {
+      repaired = { ...repaired, cameras: directed.cameras };
+      applied.push('Generated multi-shot camera coverage for multi-beat scene.');
+    }
+    if (needsOverlayRegen) {
+      repaired = { ...repaired, overlays: directed.overlays };
+      applied.push('Generated broadcast caption overlays for video export.');
+    }
+  }
+
+  if (needsCameraFocusPatch && !needsStaticCameraRegen) {
+    repaired = {
+      ...repaired,
+      cameras: repaired.cameras.map((cam) =>
+        cam.focusActorId &&
+        cam.focusActorId !== 'ball' &&
+        cam.focusActorId !== 'centroid' &&
+        !validIds.has(cam.focusActorId)
+          ? { ...cam, focusActorId: 'centroid' }
+          : cam
+      ),
+    };
+    applied.push('Patched invalid camera focusActorId references without altering valid shots.');
   }
 
   if (issues.some((i) => i.id.startsWith('qc_caption_too_long_') || i.id.startsWith('qc_rtl_flag_'))) {

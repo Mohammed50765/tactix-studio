@@ -56,6 +56,8 @@ const CURATED_UAL_CLIPS: CuratedClipSpec[] = [
   { sourceClipName: 'Roll_RM', targetClipName: 'UAL_Roll_RM', mappedStateOverride: 'custom', referenceSpeedOverride: 0 },
 ];
 
+let nextAssetInstanceSeq = 1;
+
 // Per-Scene AssetContainer cache so multi-player spawning avoids redundant HTTP & glTF parses
 interface SceneAssetCache {
   xbotContainerPromise?: Promise<AssetContainer>;
@@ -80,7 +82,13 @@ function getSceneAssetCache(scene: Scene): SceneAssetCache {
 function getCachedXbotContainer(scene: Scene): Promise<AssetContainer> {
   const cache = getSceneAssetCache(scene);
   if (!cache.xbotContainerPromise) {
-    cache.xbotContainerPromise = LoadAssetContainerAsync(DEFAULT_SKINNED_CHARACTER_URL, scene);
+    const pending = LoadAssetContainerAsync(DEFAULT_SKINNED_CHARACTER_URL, scene).catch((err) => {
+      if (cache.xbotContainerPromise === pending) {
+        cache.xbotContainerPromise = undefined;
+      }
+      throw err;
+    });
+    cache.xbotContainerPromise = pending;
   }
   return cache.xbotContainerPromise;
 }
@@ -88,7 +96,13 @@ function getCachedXbotContainer(scene: Scene): Promise<AssetContainer> {
 function getCachedUalContainer(scene: Scene): Promise<AssetContainer> {
   const cache = getSceneAssetCache(scene);
   if (!cache.ualContainerPromise) {
-    cache.ualContainerPromise = LoadAssetContainerAsync(DEFAULT_UAL_LIBRARY_URL, scene);
+    const pending = LoadAssetContainerAsync(DEFAULT_UAL_LIBRARY_URL, scene).catch((err) => {
+      if (cache.ualContainerPromise === pending) {
+        cache.ualContainerPromise = undefined;
+      }
+      throw err;
+    });
+    cache.ualContainerPromise = pending;
   }
   return cache.ualContainerPromise;
 }
@@ -187,7 +201,7 @@ export async function loadDefaultSkinnedHumanoid(
   options?: SkinnedRigLoadOptions
 ): Promise<LoadedCharacterRig> {
   const team: TeamSide = options?.team ?? 'home';
-  const instanceTag = options?.instanceTag ?? `p_${Date.now().toString(36)}`;
+  const instanceTag = options?.instanceTag ?? `p_${nextAssetInstanceSeq++}`;
   const includeCmuMocap = options?.includeCmuMocap ?? true;
 
   const [xbotContainer, ualContainer] = await Promise.all([
@@ -233,7 +247,7 @@ export async function loadDefaultSkinnedHumanoid(
     }
   }
 
-  applyTeamAthleticKitFinish(collectedMeshes, team, instanceTag, scene);
+  const clonedKitMaterials = applyTeamAthleticKitFinish(collectedMeshes, team, instanceTag, scene);
 
   for (const ag of instantiated.animationGroups) {
     ag.stop();
@@ -313,13 +327,11 @@ export async function loadDefaultSkinnedHumanoid(
 
   const primarySkeleton = instantiated.skeletons[0];
   if (primarySkeleton) {
-    // Temporarily expose clean bone/node names on this actor's skeleton for canonical mapping
-    // Note: AnimatorAvatar matches target TransformNode names inside wrapperRoot
-    const originalNames = new Map<TransformNode, string>();
+    // Expose clean bone/node names on this actor's skeleton so canonical AnimatorAvatar & FootIK mapping resolve cleanly.
+    // Note: AnimatorAvatar matches target TransformNode names inside wrapperRoot.
     for (const bone of primarySkeleton.bones) {
       const tn = bone._linkedTransformNode;
       if (tn && tn.name.startsWith(cleanPrefix)) {
-        originalNames.set(tn, tn.name);
         tn.name = stripPrefix(tn.name);
       }
       if (bone.name.startsWith(cleanPrefix)) {
@@ -327,50 +339,45 @@ export async function loadDefaultSkinnedHumanoid(
       }
     }
 
-    try {
-      for (const ag of ualContainer.animationGroups) {
-        ag.stop();
-      }
-      const retargetRes = retargetAnimationLibraryToAvatar({
-        targetRootNode: wrapperRoot,
+    for (const ag of ualContainer.animationGroups) {
+      ag.stop();
+    }
+    const retargetRes = retargetAnimationLibraryToAvatar({
+      targetRootNode: wrapperRoot,
+      targetSkeleton: primarySkeleton,
+      targetRigName: 'Xbot_Mixamorig_67',
+      targetWorldScale: norm.scaleFactor,
+      sourceAnimationGroups: ualContainer.animationGroups,
+      sourceTransformNodes: ualContainer.transformNodes,
+      sourceRigName: 'Quaternius_UAL_DEF_53',
+      sourceLabel: 'Quaternius Universal Animation Library',
+      licenseLabel: 'CC0 1.0 Public Domain',
+      curatedClips: CURATED_UAL_CLIPS,
+    });
+
+    retargetedGroups = retargetRes.retargetedGroups;
+    retargetedProvenance = retargetRes.clipProvenance;
+    retargetingReport = retargetRes.report;
+    warnings.push(...retargetingReport.warnings);
+
+    // Load and retarget genuine CMU Optical Motion Capture BVH clips!
+    if (includeCmuMocap) {
+      const cmuRes = await loadAndRetargetCmuMocapClips({
+        specs: VERIFIED_CMU_MOCAP_CLIPS,
         targetSkeleton: primarySkeleton,
         targetRigName: 'Xbot_Mixamorig_67',
-        targetWorldScale: norm.scaleFactor,
-        sourceAnimationGroups: ualContainer.animationGroups,
-        sourceTransformNodes: ualContainer.transformNodes,
-        sourceRigName: 'Quaternius_UAL_DEF_53',
-        sourceLabel: 'Quaternius Universal Animation Library',
-        licenseLabel: 'CC0 1.0 Public Domain',
-        curatedClips: CURATED_UAL_CLIPS,
+        scene,
       });
-
-      retargetedGroups = retargetRes.retargetedGroups;
-      retargetedProvenance = retargetRes.clipProvenance;
-      retargetingReport = retargetRes.report;
-      warnings.push(...retargetingReport.warnings);
-
-      // Load and retarget genuine CMU Optical Motion Capture BVH clips!
-      if (includeCmuMocap) {
-        const cmuRes = await loadAndRetargetCmuMocapClips({
-          specs: VERIFIED_CMU_MOCAP_CLIPS,
-          targetSkeleton: primarySkeleton,
-          targetRigName: 'Xbot_Mixamorig_67',
-          scene,
-        });
-        cmuGroups.push(...cmuRes.groups);
-        cmuProvenance.push(...cmuRes.provenance);
-        warnings.push(...cmuRes.warnings);
-        retargetingReport = {
-          ...retargetingReport,
-          retargetedClipCount: retargetingReport.retargetedClipCount + cmuRes.groups.length,
-          rootMotionHandledCount:
-            retargetingReport.rootMotionHandledCount +
-            cmuRes.provenance.filter((p) => p.rootMotionMode === 'root-motion-stripped').length,
-        };
-      }
-    } finally {
-      // Keep clean bone names inside this wrapperRoot so FootIKSolver resolves canonical chains cleanly
-      originalNames.clear();
+      cmuGroups.push(...cmuRes.groups);
+      cmuProvenance.push(...cmuRes.provenance);
+      warnings.push(...cmuRes.warnings);
+      retargetingReport = {
+        ...retargetingReport,
+        retargetedClipCount: retargetingReport.retargetedClipCount + cmuRes.groups.length,
+        rootMotionHandledCount:
+          retargetingReport.rootMotionHandledCount +
+          cmuRes.provenance.filter((p) => p.rootMotionMode === 'root-motion-stripped').length,
+      };
     }
   }
 
@@ -416,11 +423,17 @@ export async function loadDefaultSkinnedHumanoid(
     animationGroups: allGroups,
     metadata,
     dispose: () => {
+      for (const m of collectedMeshes) {
+        shadowGenerator?.removeShadowCaster(m);
+      }
       for (const ag of allGroups) {
         ag.stop();
         ag.dispose();
       }
       instantiated.dispose();
+      for (const mat of clonedKitMaterials) {
+        mat.dispose(false, false);
+      }
       if (!wrapperRoot.isDisposed()) {
         wrapperRoot.dispose();
       }
@@ -446,7 +459,8 @@ export async function loadGlbCharacterFromFile(
     name: file.name,
   });
 
-  const wrapperRoot = new TransformNode(`glb_import_root_${Date.now()}`, scene);
+  const glbTag = nextAssetInstanceSeq++;
+  const wrapperRoot = new TransformNode(`glb_import_root_${glbTag}`, scene);
   const warnings: string[] = [];
 
   for (const mesh of result.meshes) {
@@ -553,7 +567,7 @@ export async function loadGlbCharacterFromFile(
   }
 
   const metadata: CharacterAssetMetadata = {
-    id: `glb_${Date.now()}`,
+    id: `glb_${glbTag}`,
     name: file.name.replace(/\.(glb|gltf)$/i, ''),
     sourceType: 'glb-import',
     fileName: file.name,
@@ -583,6 +597,7 @@ export async function loadGlbCharacterFromFile(
         ag.dispose();
       }
       for (const m of result.meshes) {
+        shadowGenerator?.removeShadowCaster(m);
         if (!m.isDisposed()) m.dispose(false, true);
       }
       for (const tn of result.transformNodes) {
@@ -591,7 +606,9 @@ export async function loadGlbCharacterFromFile(
       for (const skel of result.skeletons) {
         skel.dispose();
       }
-      wrapperRoot.dispose();
+      if (!wrapperRoot.isDisposed()) {
+        wrapperRoot.dispose();
+      }
     },
   };
 }

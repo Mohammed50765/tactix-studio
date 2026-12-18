@@ -255,3 +255,103 @@ test('First Production Test readiness: 32s 7-a-side 2-3-1 Arabic press-escape pi
   assert.ok(qc.report.metrics.passesCompletedOrIntercepted >= 4);
   assert.ok(qc.report.metrics.shotsFired >= 1);
 });
+
+test('Phase 1 Regression — Director reserves strike windup lead margin, QC flags duplicate/bad-owner/late-strike defects, and surgical repair preserves valid user cameras & overlays', () => {
+  const shortPlan = analyzeFootballScriptDeterministic({
+    script: 'في التنظيم 4-3-3، تمريرة جدارية سريعة ثم تسديدة نحو المرمى.',
+    targetDurationSec: 6,
+    language: 'ar',
+    aspect: '9:16',
+  });
+  const shortGraph = buildAutonomousSceneGraph(shortPlan);
+  const shootAction = shortGraph.actions.find((a) => a.type === 'shoot');
+  assert.ok(shootAction, 'Expected shoot action on short 6s graph');
+  assert.ok(
+    shootAction.timeSec <= shortGraph.durationSec - 0.95,
+    `Shot timeSec (${shootAction.timeSec}) must leave >=0.95s lead time inside ${shortGraph.durationSec}s`
+  );
+
+  // Build scene with custom user cameras (only 1 broken focusActorId), custom overlay & audioCue,
+  // plus duplicate player ID, orphaned ballStart owner, and a late-strike timeSec
+  const directed = applyCinematicDirection(shortGraph);
+  const customGraph: TacticalSceneGraph = {
+    ...directed,
+    ballStart: {
+      ...directed.ballStart,
+      ownerActorId: 'non_existent_owner',
+    },
+    players: [
+      ...directed.players,
+      {
+        ...directed.players[0]!,
+        startX: directed.players[0]!.startX + 2.2,
+        startZ: directed.players[0]!.startZ + 2.2,
+      },
+    ],
+    actions: directed.actions.map((a) =>
+      a.type === 'shoot' ? { ...a, timeSec: directed.durationSec - 0.15 } : a
+    ),
+    cameras: [
+      {
+        id: 'user_cam_1',
+        timeSec: 0,
+        preset: 'touchline',
+        focusActorId: 'centroid',
+        durationSec: 3,
+        transition: 'smooth',
+        labelEn: 'User Custom Touchline Shot',
+      },
+      {
+        id: 'user_cam_bad',
+        timeSec: 3,
+        preset: 'follow',
+        focusActorId: 'ghost_player',
+        durationSec: 3,
+        transition: 'cut',
+        labelEn: 'Needs Focus Patch Only',
+      },
+    ],
+    overlays: [
+      {
+        id: 'user_custom_ov',
+        startSec: 0,
+        endSec: 4,
+        kind: 'caption',
+        textAr: 'تحليل تكتيكي مخصص',
+        textEn: 'Custom tactical note',
+        position: 'bottom',
+        tone: 'gold',
+        rtl: true,
+      },
+    ],
+    audioCues: [
+      {
+        id: 'user_custom_cue',
+        timeSec: 0.5,
+        kind: 'whistle',
+        label: 'Custom whistle',
+        gain: 0.25,
+      },
+    ],
+  };
+
+  const qc = runQualityControlAndAutoRepair(customGraph, 2);
+  assert.ok(qc.report.initialIssues.some((i) => i.id.startsWith('qc_duplicate_player_')));
+  assert.ok(qc.report.initialIssues.some((i) => i.id === 'qc_bad_ball_owner'));
+  assert.ok(qc.report.initialIssues.some((i) => i.id.startsWith('qc_late_strike_')));
+  assert.ok(qc.report.initialIssues.some((i) => i.id === 'qc_bad_cam_focus_user_cam_bad'));
+
+  assert.equal(qc.report.passed, true, `Repaired custom scene must pass QC: ${JSON.stringify(qc.report.remainingIssues)}`);
+  assert.equal(new Set(qc.graph.players.map((p) => p.id)).size, qc.graph.players.length, 'Player IDs must be unique after repair');
+  assert.ok(
+    qc.graph.players.some((p) => p.id === qc.graph.ballStart.ownerActorId),
+    'Orphaned ballStart.ownerActorId must be reassigned to an existing player'
+  );
+  // Surgical check: valid custom camera, overlay, and audioCue must NOT be wiped!
+  assert.equal(qc.graph.cameras.length, 2);
+  assert.equal(qc.graph.cameras[0]?.labelEn, 'User Custom Touchline Shot');
+  assert.equal(qc.graph.cameras[1]?.focusActorId, 'centroid');
+  assert.equal(qc.graph.overlays[0]?.id, 'user_custom_ov');
+  assert.equal(qc.graph.audioCues[0]?.id, 'user_custom_cue');
+});
+

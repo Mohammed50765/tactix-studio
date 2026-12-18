@@ -37,6 +37,8 @@ export interface CharacterActorCallbacks {
  * locomotion state, and runtime Two-Bone Foot IK solver while sharing the Scene and Ball.
  */
 export class CharacterActor {
+  private static nextInstanceSeq = 1;
+
   public readonly id: string;
   public readonly label: string;
   public readonly jerseyNumber: number;
@@ -56,8 +58,50 @@ export class CharacterActor {
   private receiveCushionTimerSec = 0;
   private receiveCushionDurationSec = 0.36;
 
-  // Scratch quaternion to avoid per-frame allocations
+  // Scratch structures to avoid per-frame allocations
   private readonly tmpHeadingQuat = new Quaternion();
+  private readonly tmpStepoverCue: { foot: 'left' | 'right'; liftProgress: number } = {
+    foot: 'right',
+    liftProgress: 0,
+  };
+  private readonly tmpAwarenessPayload = {
+    headYawDeg: 0,
+    headPitchDeg: 0,
+    neckYawDeg: 0,
+    neckPitchDeg: 0,
+    torsoLeanOffsetRad: 0,
+    torsoBankOffsetRad: 0,
+    torsoTwistOffsetRad: 0,
+    anticipationCrouchM: 0,
+  };
+  private readonly tmpActionContext: {
+    activeAction: 'kick' | 'pass' | 'receive' | null;
+    strikeFoot: 'left' | 'right';
+    actionNormalizedTime: number;
+    ballPos: { x: number; y: number; z: number } | null;
+    receiveCushionWeight: number;
+    isShielding: boolean;
+    stepoverCue: { foot: 'left' | 'right'; liftProgress: number } | null;
+    awareness: {
+      headYawDeg: number;
+      headPitchDeg: number;
+      neckYawDeg: number;
+      neckPitchDeg: number;
+      torsoLeanOffsetRad: number;
+      torsoBankOffsetRad: number;
+      torsoTwistOffsetRad: number;
+      anticipationCrouchM: number;
+    };
+  } = {
+    activeAction: null,
+    strikeFoot: 'right',
+    actionNormalizedTime: 0,
+    ballPos: null,
+    receiveCushionWeight: 0,
+    isShielding: false,
+    stepoverCue: null,
+    awareness: this.tmpAwarenessPayload,
+  };
 
   constructor(
     spec: ScenarioPlayerSpec,
@@ -112,6 +156,10 @@ export class CharacterActor {
   }
 
   public attachRig(rig: LoadedCharacterRig, showOverheadBadge: boolean): void {
+    if (this.disposed) {
+      rig.dispose();
+      return;
+    }
     this.badge?.dispose();
     this.rig?.dispose();
 
@@ -119,13 +167,18 @@ export class CharacterActor {
     rig.rootNode.parent = this.anchorNode;
     rig.rootNode.position.x = 0;
     rig.rootNode.position.z = 0;
-    rig.rootNode.rotationQuaternion = Quaternion.Identity();
+    if (rig.rootNode.rotationQuaternion) {
+      rig.rootNode.rotationQuaternion.set(0, 0, 0, 1);
+    } else {
+      rig.rootNode.rotationQuaternion = Quaternion.Identity();
+    }
 
     this.animationController.bindAnimationGroups(
       rig.animationGroups,
       rig.metadata.clipProvenance
     );
     this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
+    this.animationController.syncAnimationGroupsToState();
     this.footIkSolver.bindSkeleton(rig.skeletons[0] ?? null);
 
     this.badge = createPlayerTacticalBadge({
@@ -144,9 +197,10 @@ export class CharacterActor {
     showOverheadBadge: boolean
   ): Promise<LoadedCharacterRig> {
     try {
+      const seqTag = (CharacterActor.nextInstanceSeq++).toString(36);
       const rig = await loadDefaultSkinnedHumanoid(this.scene, shadowGenerator, {
         team: this.team,
-        instanceTag: `${this.id}_${Date.now().toString(36)}`,
+        instanceTag: `${this.id}_${seqTag}`,
         includeCmuMocap: true,
       });
       if (this.disposed) {
@@ -374,6 +428,7 @@ export class CharacterActor {
    * onto Babylon scene nodes.
    */
   public syncVisualStateFromSimulation(): void {
+    this.footIkSolver.invalidatePreIKPose();
     this.syncAnchorTransform();
     this.animationController.syncAnimationGroupsToState();
   }
@@ -430,13 +485,29 @@ export class CharacterActor {
   ): FootIKDiagnostics {
     const oneShot = this.animationController.getActiveOneShotState();
     const stridePhase = this.animationController.getActiveNormalizedTime();
-    const stepoverCue =
-      this.agentState.dribbleStyle === 'stepover' && this.agentState.speedMps > 0.8
-        ? {
-            foot: (stridePhase < 0.5 ? 'right' : 'left') as 'left' | 'right',
-            liftProgress: stridePhase < 0.5 ? stridePhase * 2 : (stridePhase - 0.5) * 2,
-          }
-        : null;
+    if (this.agentState.dribbleStyle === 'stepover' && this.agentState.speedMps > 0.8) {
+      this.tmpStepoverCue.foot = stridePhase < 0.5 ? 'right' : 'left';
+      this.tmpStepoverCue.liftProgress = stridePhase < 0.5 ? stridePhase * 2 : (stridePhase - 0.5) * 2;
+      this.tmpActionContext.stepoverCue = this.tmpStepoverCue;
+    } else {
+      this.tmpActionContext.stepoverCue = null;
+    }
+
+    this.tmpAwarenessPayload.headYawDeg = this.awarenessState.headYawDeg;
+    this.tmpAwarenessPayload.headPitchDeg = this.awarenessState.headPitchDeg;
+    this.tmpAwarenessPayload.neckYawDeg = this.awarenessState.neckYawDeg;
+    this.tmpAwarenessPayload.neckPitchDeg = this.awarenessState.neckPitchDeg;
+    this.tmpAwarenessPayload.torsoLeanOffsetRad = this.awarenessState.torsoLeanOffsetRad;
+    this.tmpAwarenessPayload.torsoBankOffsetRad = this.awarenessState.torsoBankOffsetRad;
+    this.tmpAwarenessPayload.torsoTwistOffsetRad = this.awarenessState.torsoTwistOffsetRad;
+    this.tmpAwarenessPayload.anticipationCrouchM = this.awarenessState.anticipationCrouchM;
+
+    this.tmpActionContext.activeAction = oneShot.state;
+    this.tmpActionContext.strikeFoot = oneShot.foot;
+    this.tmpActionContext.actionNormalizedTime = oneShot.normalizedTime;
+    this.tmpActionContext.ballPos = ballPos ?? null;
+    this.tmpActionContext.receiveCushionWeight = this.getReceiveCushionWeight();
+    this.tmpActionContext.isShielding = this.agentState.isShielding;
 
     return this.footIkSolver.solvePostAnimation({
       dtSec,
@@ -446,25 +517,7 @@ export class CharacterActor {
       turnRateDegPerSec: this.agentState.turnRateDegPerSec,
       isBraking: this.agentState.locomotionState === 'brake',
       skeleton: this.rig?.skeletons[0] ?? null,
-      actionContext: {
-        activeAction: oneShot.state,
-        strikeFoot: oneShot.foot,
-        actionNormalizedTime: oneShot.normalizedTime,
-        ballPos: ballPos ?? null,
-        receiveCushionWeight: this.getReceiveCushionWeight(),
-        isShielding: this.agentState.isShielding,
-        stepoverCue,
-        awareness: {
-          headYawDeg: this.awarenessState.headYawDeg,
-          headPitchDeg: this.awarenessState.headPitchDeg,
-          neckYawDeg: this.awarenessState.neckYawDeg,
-          neckPitchDeg: this.awarenessState.neckPitchDeg,
-          torsoLeanOffsetRad: this.awarenessState.torsoLeanOffsetRad,
-          torsoBankOffsetRad: this.awarenessState.torsoBankOffsetRad,
-          torsoTwistOffsetRad: this.awarenessState.torsoTwistOffsetRad,
-          anticipationCrouchM: this.awarenessState.anticipationCrouchM,
-        },
-      },
+      actionContext: this.tmpActionContext,
     });
   }
 
@@ -522,6 +575,8 @@ export class CharacterActor {
     this.disposed = true;
     this.unsubContact?.();
     this.unsubContact = null;
+    this.footIkSolver.bindSkeleton(null);
+    this.animationController.dispose();
     this.badge?.dispose();
     this.badge = null;
     this.rig?.dispose();

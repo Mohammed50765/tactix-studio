@@ -703,13 +703,16 @@ export function createProceduralFootballerRig(
         ag.dispose();
       }
       for (const m of meshes) {
+        shadowGenerator?.removeShadowCaster(m);
         if (!m.isDisposed()) m.dispose(false, true);
       }
       for (const mat of materials) {
         mat.dispose();
       }
       skeleton.dispose();
-      rootNode.dispose();
+      if (!rootNode.isDisposed()) {
+        rootNode.dispose();
+      }
     },
   };
 }

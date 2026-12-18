@@ -1,4 +1,5 @@
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Space } from '@babylonjs/core/Maths/math.axis';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -24,9 +25,29 @@ export class BallInteractionEngine {
   private pendingActions: PendingFootballContactAction[] = [];
   private nextActionSeq = 1;
 
-  // Reusable scratch axis to avoid per-frame Vector3 allocations
+  // Reusable scratch axis & buffers to avoid per-frame allocations
   private readonly spinAxis = new Vector3(1, 0, 0);
   private readonly upAxis = new Vector3(0, 1, 0);
+  private readonly enrichedActorsBuffer: BallActorProxy[] = [];
+
+  private doesActorClipMatchAction(
+    actor: BallActorProxy | undefined,
+    action: PendingFootballContactAction
+  ): boolean {
+    if (!actor) return false;
+    // Preserve compatibility with lightweight synthetic BallActorProxy objects that omit `activeAction`
+    if (actor.activeAction === undefined) return true;
+    if (action.actionType === 'shoot' || action.actionType === 'clear') {
+      return actor.activeAction === 'kick';
+    }
+    if (action.actionType === 'pass') {
+      return actor.activeAction === 'pass' || actor.activeAction === 'kick';
+    }
+    if (action.actionType === 'receive' || action.actionType === 'trap' || action.actionType === 'intercept') {
+      return actor.activeAction === 'receive';
+    }
+    return false;
+  }
 
   private syncShadowDisc(ballShadowDisc?: Mesh | null): void {
     if (!ballShadowDisc) return;
@@ -113,7 +134,7 @@ export class BallInteractionEngine {
     const action = this.pendingActions.find((a) => a.actorId === actorId && !a.executed);
     if (!action) return false;
     const actor = actors.find((a) => a.id === actorId);
-    if (!actor) return false;
+    if (!actor || !this.doesActorClipMatchAction(actor, action)) return false;
 
     action.executed = true;
     this.state = applyFootballContactImpulse(this.state, actor, action);
@@ -131,12 +152,13 @@ export class BallInteractionEngine {
     ballShadowDisc?: Mesh | null
   ): BallStateSnapshot {
     if (!paused) {
-      // Evaluate pending contact actions against each actor's active clip normalized time
+      // Evaluate pending contact actions against each actor's matching active clip normalized time
       for (const action of this.pendingActions) {
         if (action.executed) continue;
+        const actor = actors.find((a) => a.id === action.actorId);
         const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
-        if (shouldExecuteContactAction(action, normTime, dtSec)) {
-          const actor = actors.find((a) => a.id === action.actorId);
+        const clipMatchesAction = this.doesActorClipMatchAction(actor, action);
+        if (shouldExecuteContactAction(action, normTime, dtSec, { clipMatchesAction })) {
           if (actor) {
             action.executed = true;
             this.state = applyFootballContactImpulse(this.state, actor, action);
@@ -149,37 +171,42 @@ export class BallInteractionEngine {
 
       // Enrich actor proxies with any remaining pending windup target so the ball settles
       // smoothly into the striking foot pocket prior to release
-      const enrichedActors =
-        this.pendingActions.length > 0
-          ? actors.map((proxy) => {
-              const pending = this.pendingActions.find(
-                (a) => a.actorId === proxy.id && !a.executed
-              );
-              if (!pending) return proxy;
-              return {
-                ...proxy,
-                activeAction:
-                  pending.actionType === 'shoot' || pending.actionType === 'clear'
-                    ? ('kick' as const)
-                    : pending.actionType === 'pass'
-                      ? ('pass' as const)
-                      : ('receive' as const),
-                strikeFoot: pending.strikeFoot ?? proxy.strikeFoot,
-                pendingStrikeTargetX: pending.targetX,
-                pendingStrikeTargetZ: pending.targetZ,
-              };
-            })
-          : actors;
+      let physicsActors = actors;
+      if (this.pendingActions.length > 0) {
+        this.enrichedActorsBuffer.length = 0;
+        for (const proxy of actors) {
+          const pending = this.pendingActions.find(
+            (a) => a.actorId === proxy.id && !a.executed
+          );
+          if (!pending) {
+            this.enrichedActorsBuffer.push(proxy);
+          } else {
+            this.enrichedActorsBuffer.push({
+              ...proxy,
+              activeAction:
+                pending.actionType === 'shoot' || pending.actionType === 'clear'
+                  ? ('kick' as const)
+                  : pending.actionType === 'pass'
+                    ? ('pass' as const)
+                    : ('receive' as const),
+              strikeFoot: pending.strikeFoot ?? proxy.strikeFoot,
+              pendingStrikeTargetX: pending.targetX,
+              pendingStrikeTargetZ: pending.targetZ,
+            });
+          }
+        }
+        physicsActors = this.enrichedActorsBuffer;
+      }
 
       const prevOwnerId = this.state.ownerActorId;
       // Step authoritative 3D ball physics with active pitch bounds
-      this.state = stepBallPhysics(this.state, enrichedActors, dtSec, bounds);
+      this.state = stepBallPhysics(this.state, physicsActors, dtSec, bounds);
       if (!prevOwnerId && this.state.ownerActorId && onAutoReceive) {
         onAutoReceive(this.state.ownerActorId);
       }
     }
 
-    // Apply visual transform & full 3D rolling + Magnus spin to Babylon ball TransformNode
+    // Apply visual transform & full 3D rolling + Magnus spin to Babylon ball TransformNode in world space
     if (ballNode) {
       ballNode.position.set(this.state.x, this.state.y, this.state.z);
       const speed = Math.hypot(this.state.vx, this.state.vz);
@@ -188,10 +215,10 @@ export class BallInteractionEngine {
           this.spinAxis.set(this.state.vz / speed, 0, -this.state.vx / speed);
           const angularScale = this.state.y > BALL_RADIUS_M + 0.08 ? 0.42 : 1.0;
           const angularRad = (speed / BALL_RADIUS_M) * angularScale * dtSec;
-          ballNode.rotate(this.spinAxis, angularRad);
+          ballNode.rotate(this.spinAxis, angularRad, Space.WORLD);
         }
         if (Math.abs(this.state.spinY) > 0.05) {
-          ballNode.rotate(this.upAxis, this.state.spinY * dtSec);
+          ballNode.rotate(this.upAxis, this.state.spinY * dtSec, Space.WORLD);
         }
       }
     }

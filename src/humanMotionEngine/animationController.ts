@@ -63,6 +63,30 @@ export class AnimationController {
   private effectiveCadenceRatio = 1.0;
   private paused = false;
 
+  // Reusable scratch structures to avoid per-frame GC allocations
+  private readonly scratchWeightMap: Record<string, number> = {};
+  private readonly scratchClipNames: string[] = [];
+  private readonly scratchBlendQuat = new Quaternion();
+  private readonly scratchBlendVec = new Vector3();
+  private readonly blendAccumQuat = new Quaternion();
+  private readonly scratchSyncedEntries: Array<{
+    clip: ManagedClip;
+    targetFrame: number;
+    weight: number;
+  }> = [];
+  private readonly blendTargetSamples = new Map<
+    object,
+    Map<
+      string,
+      {
+        dataType: number;
+        sampleCount: number;
+        weights: number[];
+        values: unknown[];
+      }
+    >
+  >();
+
   public onContactEvent(listener: AnimationContactEventListener): () => void {
     this.contactListeners.add(listener);
     return () => {
@@ -74,6 +98,11 @@ export class AnimationController {
     groups: AnimationGroup[],
     provenanceList?: ClipProvenanceMetadata[]
   ): void {
+    for (const oldClip of this.clips) {
+      oldClip.group.stop();
+      oldClip.group.setWeightForAllAnimatables(0);
+    }
+
     const provByName = new Map<string, ClipProvenanceMetadata>();
     for (const p of provenanceList ?? []) {
       provByName.set(p.clipName, p);
@@ -326,7 +355,19 @@ export class AnimationController {
     const clip = this.clips.find((c) => c.group.name === name);
     if (!clip) return;
     this.manualClipOverride = manualLock ? name : null;
-    this.oneShotRemainingSec = clip.loop ? 0 : clip.durationSec;
+    if (clip.loop) {
+      this.oneShotRemainingSec = 0;
+      this.oneShotTotalDurationSec = 0;
+      this.activeOneShotState = null;
+    } else {
+      this.oneShotRemainingSec = clip.durationSec;
+      this.oneShotTotalDurationSec = clip.durationSec;
+      this.activeOneShotState =
+        clip.mappedState === 'kick' || clip.mappedState === 'pass' || clip.mappedState === 'receive'
+          ? clip.mappedState
+          : null;
+      this.activeOneShotFoot = clip.primaryFoot === 'left' ? 'left' : 'right';
+    }
     this.activateClip(clip, clip.loop);
   }
 
@@ -378,7 +419,15 @@ export class AnimationController {
     this.currentNormalizedTime = startNorm;
     clip.normalizedTime = startNorm;
     this.firedOneShotEventIds.clear();
-    if (skipGroupPlayback || this.paused) return;
+    if (skipGroupPlayback) return;
+    if (this.paused) {
+      clip.weight = 1;
+      for (const c of this.clips) {
+        if (c !== clip) c.weight = 0;
+      }
+      this.syncAnimationGroupsToState(true);
+      return;
+    }
     const speed = this.playbackSpeed * this.effectiveCadenceRatio;
     if (!clip.group.isPlaying || !loop) {
       clip.group.reset();
@@ -400,13 +449,29 @@ export class AnimationController {
   }
 
   public setPaused(paused: boolean): void {
+    const wasPaused = this.paused;
     this.paused = paused;
-    for (const clip of this.clips) {
-      if (paused) {
-        clip.group.pause();
-      } else if (clip.weight > 0.01 || clip.group.name === this.activeClipName) {
-        clip.group.play(clip.loop);
-        clip.group.speedRatio = this.playbackSpeed * this.effectiveCadenceRatio;
+    if (paused) {
+      for (const clip of this.clips) {
+        if (clip.group.isPlaying) {
+          clip.group.pause();
+        }
+      }
+      return;
+    }
+
+    if (wasPaused) {
+      // Re-sync weights, target frame, speedRatio, and active playback cleanly on resume
+      // so seeked or rig-swapped paused states never drift or play stale poses.
+      this.syncAnimationGroupsToState(false);
+    } else {
+      for (const clip of this.clips) {
+        if (clip.weight > 0.01 || clip.group.name === this.activeClipName) {
+          if (!clip.group.isPlaying) {
+            clip.group.play(clip.loop);
+          }
+          clip.group.speedRatio = this.playbackSpeed * this.effectiveCadenceRatio;
+        }
       }
     }
   }
@@ -426,6 +491,10 @@ export class AnimationController {
     if (this.clips.length === 0) {
       if (this.oneShotRemainingSec > 0) {
         this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
+        if (this.oneShotRemainingSec === 0) {
+          this.activeOneShotState = null;
+          this.oneShotTotalDurationSec = 0;
+        }
       }
       return;
     }
@@ -479,11 +548,12 @@ export class AnimationController {
     if (this.oneShotRemainingSec > 0) {
       this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
 
-      // Smooth action continuity: once pass/kick follow-through completes (norm >= 0.82),
-      // blend cleanly back into active movement instead of freezing through idle tail frames
+      // Smooth action continuity: once pass/kick follow-through completes (norm >= 0.82) AND
+      // registered contact events have fired (or reached tail 0.90), blend cleanly back into active movement
       const isStrikeFollowThroughDone =
         (this.activeOneShotState === 'pass' || this.activeOneShotState === 'kick') &&
         this.currentNormalizedTime >= 0.82 &&
+        (this.firedOneShotEventIds.size > 0 || this.currentNormalizedTime >= 0.9) &&
         currentSpeedMps > 0.45 &&
         this.targetState !== 'idle' &&
         this.targetState !== 'kick' &&
@@ -506,15 +576,19 @@ export class AnimationController {
       }
     }
 
-    const weightMap: Record<string, number> = {};
+    for (const key in this.scratchWeightMap) {
+      delete this.scratchWeightMap[key];
+    }
+    this.scratchClipNames.length = 0;
     for (const c of this.clips) {
-      weightMap[c.group.name] = c.weight;
+      this.scratchWeightMap[c.group.name] = c.weight;
+      this.scratchClipNames.push(c.group.name);
     }
 
     const activeBlendDuration = this.getEffectiveBlendDurationSec(activeClip);
     const nextWeights = computeNormalizedBlendWeights(
-      weightMap,
-      this.clips.map((c) => c.group.name),
+      this.scratchWeightMap,
+      this.scratchClipNames,
       this.activeClipName,
       dtSec,
       activeBlendDuration
@@ -571,7 +645,8 @@ export class AnimationController {
       weightSum += Math.max(0, c.weight);
     }
 
-    const syncedEntries: Array<{ clip: ManagedClip; targetFrame: number; weight: number }> = [];
+    const syncedEntries = this.scratchSyncedEntries;
+    syncedEntries.length = 0;
 
     for (const clip of this.clips) {
       if (!relevantSet.has(clip)) {
@@ -615,49 +690,46 @@ export class AnimationController {
     // When multiple clips are cross-fading, synchronously blend every targeted `(target, property)`
     // across active clips so paused frames, seek jumps, and Foot IK see the true weighted pose.
     if (syncedEntries.length > 1) {
-      const targetPropSamples = new Map<
-        object,
-        Map<
-          string,
-          {
-            dataType: number;
-            samples: Array<{ weight: number; value: unknown }>;
-          }
-        >
-      >();
+      for (const propMap of this.blendTargetSamples.values()) {
+        for (const bucket of propMap.values()) {
+          bucket.sampleCount = 0;
+        }
+      }
 
       for (const entry of syncedEntries) {
         for (const ta of entry.clip.group.targetedAnimations) {
           if (!ta.target || !ta.animation) continue;
           const prop = ta.animation.targetProperty;
           if (!prop) continue;
-          let propMap = targetPropSamples.get(ta.target);
+          let propMap = this.blendTargetSamples.get(ta.target);
           if (!propMap) {
             propMap = new Map();
-            targetPropSamples.set(ta.target, propMap);
+            this.blendTargetSamples.set(ta.target, propMap);
           }
           let bucket = propMap.get(prop);
           if (!bucket) {
-            bucket = { dataType: ta.animation.dataType, samples: [] };
+            bucket = { dataType: ta.animation.dataType, sampleCount: 0, weights: [], values: [] };
             propMap.set(prop, bucket);
+          } else {
+            bucket.dataType = ta.animation.dataType;
           }
           const clampedFrame = Math.max(
             entry.clip.group.from,
             Math.min(entry.clip.group.to, entry.targetFrame)
           );
-          bucket.samples.push({
-            weight: entry.weight,
-            value: ta.animation.evaluate(clampedFrame),
-          });
+          const idx = bucket.sampleCount++;
+          bucket.weights[idx] = entry.weight;
+          bucket.values[idx] = ta.animation.evaluate(clampedFrame);
         }
       }
 
-      for (const [target, propMap] of targetPropSamples.entries()) {
+      for (const [target, propMap] of this.blendTargetSamples.entries()) {
         const targetRecord = target as Record<string, unknown>;
         for (const [prop, bucket] of propMap.entries()) {
-          if (bucket.samples.length === 0) continue;
-          if (bucket.samples.length === 1) {
-            const single = bucket.samples[0]!.value;
+          const count = bucket.sampleCount;
+          if (count === 0) continue;
+          if (count === 1) {
+            const single = bucket.values[0];
             const dest = targetRecord[prop];
             if (dest && typeof (dest as { copyFrom?: (v: unknown) => void }).copyFrom === 'function') {
               (dest as { copyFrom: (v: unknown) => void }).copyFrom(single);
@@ -668,51 +740,66 @@ export class AnimationController {
           }
 
           let totalW = 0;
-          for (const s of bucket.samples) totalW += s.weight;
+          for (let i = 0; i < count; i++) {
+            totalW += bucket.weights[i]!;
+          }
           if (totalW <= 1e-6) continue;
 
           if (bucket.dataType === Animation.ANIMATIONTYPE_QUATERNION) {
-            let accum: Quaternion | null = null;
+            let hasAccum = false;
             let accumW = 0;
-            for (const s of bucket.samples) {
-              const q = s.value as Quaternion;
+            for (let i = 0; i < count; i++) {
+              const q = bucket.values[i] as Quaternion;
+              const w = bucket.weights[i]!;
               if (!q) continue;
-              if (!accum) {
-                accum = q.clone();
-                accumW = s.weight;
+              if (!hasAccum) {
+                this.blendAccumQuat.copyFrom(q);
+                accumW = w;
+                hasAccum = true;
               } else {
-                accumW += s.weight;
-                Quaternion.SlerpToRef(accum, q, s.weight / accumW, accum);
+                accumW += w;
+                // Align quaternion hemisphere polarity to guarantee shortest-arc SLERP (zero 360° flips)
+                if (Quaternion.Dot(this.blendAccumQuat, q) < 0) {
+                  this.scratchBlendQuat.set(-q.x, -q.y, -q.z, -q.w);
+                  Quaternion.SlerpToRef(
+                    this.blendAccumQuat,
+                    this.scratchBlendQuat,
+                    w / accumW,
+                    this.blendAccumQuat
+                  );
+                } else {
+                  Quaternion.SlerpToRef(this.blendAccumQuat, q, w / accumW, this.blendAccumQuat);
+                }
               }
             }
-            if (accum) {
+            if (hasAccum) {
               const dest = targetRecord[prop];
               if (dest instanceof Quaternion) {
-                dest.copyFrom(accum);
+                dest.copyFrom(this.blendAccumQuat);
               } else {
-                targetRecord[prop] = accum;
+                targetRecord[prop] = this.blendAccumQuat.clone();
               }
             }
           } else if (bucket.dataType === Animation.ANIMATIONTYPE_VECTOR3) {
-            const accum = new Vector3(0, 0, 0);
-            for (const s of bucket.samples) {
-              const v = s.value as Vector3;
+            this.scratchBlendVec.set(0, 0, 0);
+            for (let i = 0; i < count; i++) {
+              const v = bucket.values[i] as Vector3;
               if (!v) continue;
-              const nw = s.weight / totalW;
-              accum.x += v.x * nw;
-              accum.y += v.y * nw;
-              accum.z += v.z * nw;
+              const nw = bucket.weights[i]! / totalW;
+              this.scratchBlendVec.x += v.x * nw;
+              this.scratchBlendVec.y += v.y * nw;
+              this.scratchBlendVec.z += v.z * nw;
             }
             const dest = targetRecord[prop];
             if (dest instanceof Vector3) {
-              dest.copyFrom(accum);
+              dest.copyFrom(this.scratchBlendVec);
             } else {
-              targetRecord[prop] = accum;
+              targetRecord[prop] = this.scratchBlendVec.clone();
             }
           } else if (bucket.dataType === Animation.ANIMATIONTYPE_FLOAT) {
             let sum = 0;
-            for (const s of bucket.samples) {
-              sum += Number(s.value) * (s.weight / totalW);
+            for (let i = 0; i < count; i++) {
+              sum += Number(bucket.values[i]) * (bucket.weights[i]! / totalW);
             }
             targetRecord[prop] = sum;
           }
@@ -779,5 +866,22 @@ export class AnimationController {
       paused: this.paused,
       clips,
     };
+  }
+
+  public dispose(): void {
+    for (const clip of this.clips) {
+      clip.group.stop();
+      clip.group.setWeightForAllAnimatables(0);
+    }
+    this.clips = [];
+    this.activeClipName = null;
+    this.manualClipOverride = null;
+    this.oneShotRemainingSec = 0;
+    this.activeOneShotState = null;
+    this.oneShotTotalDurationSec = 0;
+    this.firedOneShotEventIds.clear();
+    this.contactListeners.clear();
+    this.scratchSyncedEntries.length = 0;
+    this.blendTargetSamples.clear();
   }
 }

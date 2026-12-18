@@ -325,7 +325,10 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
 
   const actions: SceneGraphActionNode[] = choreography.actions.map((act) => {
     const beat = beats[act.beatIdx] ?? beats[0]!;
-    const timeSec = Number(Math.max(0.05, Math.min(durationSec - 0.65, act.normTime * durationSec)).toFixed(2));
+    const leadMarginSec =
+      act.type === 'shoot' ? 0.98 : act.type === 'pass' ? 0.72 : 0.45;
+    const maxTimeSec = Math.max(0.05, durationSec - leadMarginSec);
+    const timeSec = Number(Math.max(0.05, Math.min(maxTimeSec, act.normTime * durationSec)).toFixed(2));
     const meta = inferActionExecutionMetadata({ type: act.type, pace: act.pace });
 
     let facingDeg = act.facingDeg;

@@ -61,12 +61,12 @@ export class HumanMotionEngine {
   private readonly activeMode: MaydanProductionMode = 'human-player';
   private readonly fallbackAnimationController = new AnimationController();
   private readonly movementController = new MovementController(this.fallbackAnimationController, {
-    onActionRequested: (action) => {
-      if (this.isExportingVideo) return;
+    onActionRequested: (action, source) => {
+      if (this.isExportingVideo && source !== 'drill') return;
       if (this.scenarioEngine.getScenario().id !== 'single-player-lab') {
         return;
       }
-      this.triggerAction(action);
+      this.triggerAction(action, this.isExportingVideo || this.isReconstructingTimeline);
     },
     onManualClipClearRequested: () => {
       this.getPrimaryActor()?.animationController.clearManualClipOverride();
@@ -94,6 +94,7 @@ export class HumanMotionEngine {
   private loadGeneration = 0;
   private disposed = false;
   private activeSceneGraph: TacticalSceneGraph | null = null;
+  private aspectResizeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly coopState = createScenarioCoopRuntimeState();
 
   // Scratch collections reused per frame to minimize GC pressure
@@ -153,7 +154,12 @@ export class HumanMotionEngine {
   }
 
   private collectBallProxies(): BallActorProxy[] {
-    return this.actors.map((a) => a.getBallProxy());
+    const buf = this.coopState.scratchProxies;
+    buf.length = 0;
+    for (const actor of this.actors) {
+      buf.push(actor.getBallProxy());
+    }
+    return buf;
   }
 
   private handleActorContactEvent(actorId: string): void {
@@ -288,12 +294,10 @@ export class HumanMotionEngine {
     // Smooth camera tracking
     this.sceneManager.updateCameraTracking(this.computeCameraFocusPoint(), rawDtSec);
 
-    // Collect telemetry & diagnostics
-    this.refreshDiagnosticsSnapshot();
-
     const now = performance.now();
     if (now - this.lastNotifyAt >= 120) {
       this.lastNotifyAt = now;
+      this.refreshDiagnosticsSnapshot();
       this.emitState(false);
     }
   }
@@ -587,7 +591,7 @@ export class HumanMotionEngine {
   }
 
   public loadProceduralRig(): void {
-    if (!this.sceneManager) return;
+    if (!this.sceneManager || this.disposed) return;
     this.loadGeneration += 1;
     const isMulti = this.actors.length > 1;
     if (this.actors.length === 0) {
@@ -599,7 +603,11 @@ export class HumanMotionEngine {
     }
     for (const actor of this.actors) {
       actor.loadProceduralFallback(this.sceneManager.shadowGenerator, isMulti);
+      actor.animationController.setPlaybackSpeed(this.timeScale);
+      actor.animationController.setPaused(this.paused);
+      actor.syncVisualStateFromSimulation();
     }
+    this.syncFootIkBudgetAndDiagnostics(true);
     const primaryRig = this.actors[0]?.getRig();
     if (primaryRig) {
       this.diagnostics.setAssetMetadata(primaryRig.metadata);
@@ -609,12 +617,13 @@ export class HumanMotionEngine {
         `Switched to fallback ${primaryRig.metadata.name} (${primaryRig.metadata.boneCount} bones)`
       );
     }
+    this.refreshDiagnosticsSnapshot();
     this.emitState(true);
   }
 
   public async importCharacterFile(file: File): Promise<{ ok: boolean; error?: string }> {
     assertHumanPlayerModeActive(this.activeMode);
-    if (!this.sceneManager) {
+    if (!this.sceneManager || this.disposed) {
       return { ok: false, error: 'Babylon 3D scene is not initialized.' };
     }
     const gen = ++this.loadGeneration;
@@ -632,13 +641,18 @@ export class HumanMotionEngine {
       const primary = this.getPrimaryActor();
       if (primary) {
         primary.attachRig(nextRig, this.actors.length > 1);
+        primary.animationController.setPlaybackSpeed(this.timeScale);
+        primary.animationController.setPaused(this.paused);
+        primary.syncVisualStateFromSimulation();
       }
+      this.syncFootIkBudgetAndDiagnostics(true);
       this.diagnostics.setAssetMetadata(nextRig.metadata);
       this.diagnostics.log(
         nextRig.metadata.warnings.length > 0 ? 'warn' : 'info',
         'GLBLoader',
         `Loaded "${nextRig.metadata.name}" (${nextRig.metadata.meshCount} meshes, ${nextRig.metadata.boneCount} bones, skinned=${nextRig.metadata.skinning?.isSkinned ?? false}, ${nextRig.metadata.animationClipNames.length} clips)`
       );
+      this.refreshDiagnosticsSnapshot();
       this.emitState(true);
       return { ok: true };
     } catch (err) {
@@ -734,7 +748,11 @@ export class HumanMotionEngine {
   public setAspectMode(aspect: ProductionViewportAspect): void {
     this.aspectMode = aspect;
     this.emitState(true);
-    setTimeout(() => {
+    if (this.aspectResizeTimer !== null) {
+      clearTimeout(this.aspectResizeTimer);
+    }
+    this.aspectResizeTimer = setTimeout(() => {
+      this.aspectResizeTimer = null;
       if (!this.disposed) this.sceneManager?.engine.resize();
     }, 30);
   }
@@ -756,13 +774,28 @@ export class HumanMotionEngine {
   }
 
   public playClip(clipName: string): void {
+    const primary = this.getPrimaryActor();
+    if (this.paused) {
+      primary?.footIkSolver.invalidatePreIKPose();
+    }
     this.getActiveAnimationController().playClipByName(clipName, true);
+    if (this.paused) {
+      this.syncFootIkBudgetAndDiagnostics(true);
+      this.refreshDiagnosticsSnapshot();
+    }
     this.diagnostics.log('info', 'Animation', `Playing clip "${clipName}"`);
     this.emitState(true);
   }
 
   public setAutoLocomotionMode(): void {
     this.getActiveAnimationController().clearManualClipOverride();
+    if (this.paused) {
+      const primary = this.getPrimaryActor();
+      primary?.footIkSolver.invalidatePreIKPose();
+      primary?.animationController.syncAnimationGroupsToState(true);
+      this.syncFootIkBudgetAndDiagnostics(true);
+      this.refreshDiagnosticsSnapshot();
+    }
     this.diagnostics.log('info', 'Animation', 'Switched to locomotion-driven animation blending');
     this.emitState(true);
   }
@@ -792,6 +825,8 @@ export class HumanMotionEngine {
   public setDrill(drillId: FootballDrillId): void {
     if (this.scenarioEngine.getScenario().id !== 'single-player-lab') {
       void this.loadScenario('single-player-lab').then(() => {
+        if (this.disposed || this.isExportingVideo) return;
+        if (this.scenarioEngine.getScenario().id !== 'single-player-lab') return;
         this.getPrimaryActor()?.animationController.clearManualClipOverride();
         this.movementController.setDrill(drillId);
         this.emitState(true);
@@ -804,7 +839,10 @@ export class HumanMotionEngine {
     this.emitState(true);
   }
 
-  public triggerAction(action: 'kick' | 'pass' | 'receive'): void {
+  public triggerAction(
+    action: 'kick' | 'pass' | 'receive',
+    skipGroupPlayback = false
+  ): void {
     const primary = this.getPrimaryActor();
     if (!primary) return;
 
@@ -819,7 +857,11 @@ export class HumanMotionEngine {
       ballState.x,
       ballState.z
     );
-    const triggerInfo = primary.animationController.triggerOneShot(action, false, preferredFoot);
+    const triggerInfo = primary.animationController.triggerOneShot(
+      action,
+      skipGroupPlayback,
+      preferredFoot
+    );
     if (action === 'receive') {
       primary.triggerProceduralReceiveCue(Math.max(0.36, triggerInfo.durationSec));
     }
@@ -1010,7 +1052,7 @@ export class HumanMotionEngine {
         for (const actor of this.actors) {
           this.normTimeMap.set(actor.id, actor.animationController.getActiveNormalizedTime());
         }
-        this.ballEngine.step(
+        const ballAfterStep = this.ballEngine.step(
           stepDt,
           this.collectBallProxies(),
           this.normTimeMap,
@@ -1023,6 +1065,9 @@ export class HumanMotionEngine {
           exportBounds,
           this.sceneManager?.ballShadowDisc ?? null
         );
+        if (primary && stepDt > 0) {
+          primary.updateAwareness([], ballAfterStep, stepDt);
+        }
       };
 
       const result = await exportHumanMotion3DVideo({
@@ -1212,9 +1257,14 @@ export class HumanMotionEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.loadGeneration += 1;
+    if (this.aspectResizeTimer !== null) {
+      clearTimeout(this.aspectResizeTimer);
+      this.aspectResizeTimer = null;
+    }
     if (typeof window !== 'undefined') {
       this.movementController.detachKeyboard(window);
     }
+    this.fallbackAnimationController.dispose();
     this.disposeAllActors();
     this.sceneManager?.dispose();
     this.sceneManager = null;
