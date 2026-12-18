@@ -139,6 +139,40 @@ test('goalkeeper and defender actions produce distinct side-aware poses and dete
   for (const root of [rootDiveLeft, rootDiveRight, rootTackleLeft]) {
     assert.ok(Number.isFinite(root.x) && Number.isFinite(root.y) && Number.isFinite(root.z));
   }
+
+  const diveContact = computeFootballRootOffset({
+    ...baseInput, activeAction: 'goalkeeper_dive_left', actionProgress: 0.58,
+  });
+  const divePushUp = computeFootballRootOffset({
+    ...baseInput, activeAction: 'goalkeeper_dive_left', actionProgress: 0.84,
+  });
+  const diveReset = computeFootballRootOffset({
+    ...baseInput, activeAction: 'goalkeeper_dive_left', actionProgress: 0.99,
+  });
+  const tackleContact = computeFootballRootOffset({
+    ...baseInput, activeAction: 'defender_tackle_right', actionProgress: 0.55,
+  });
+  const tacklePushUp = computeFootballRootOffset({
+    ...baseInput, activeAction: 'defender_tackle_right', actionProgress: 0.84,
+  });
+  const tackleReset = computeFootballRootOffset({
+    ...baseInput, activeAction: 'defender_tackle_right', actionProgress: 0.99,
+  });
+  assert.ok(Math.abs(divePushUp.x) < Math.abs(diveContact.x), 'Goalkeeper dive lateral reach must reduce during the push-up recovery');
+  assert.ok(Math.abs(diveReset.x) < 0.02 && Math.abs(diveReset.y) < 0.02, 'Goalkeeper must return to the original root position at action completion');
+  assert.ok(Math.abs(tacklePushUp.x) < Math.abs(tackleContact.x), 'Sliding tackle must retract toward the standing base during recovery');
+  assert.ok(Math.abs(tackleReset.x) < 0.02 && Math.abs(tackleReset.y) < 0.02, 'Defender must complete the get-up without residual root drift');
+
+  const tackleSlidePose = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_tackle_left', actionProgress: 0.5,
+  });
+  const tackleBracePose = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_tackle_left', actionProgress: 0.78,
+  });
+  assert.notDeepEqual(tackleSlidePose.LeftForeArm, tackleBracePose.LeftForeArm,
+    'The forearms must change from sliding reach to planted-hand recovery support');
+  assert.notDeepEqual(tackleSlidePose.RightUpLeg, tackleBracePose.RightUpLeg,
+    'The trailing leg must tuck under the body to support the get-up phase');
 });
 
 test('goalkeeper catch opens and spreads fingers while punch closes both hands into fists', () => {
