@@ -230,6 +230,37 @@ export function applyFootballContactImpulse(
     };
   }
 
+  if (action.actionType === 'header' || action.animationState === 'header') {
+    const headX = actor.x + dirX * 0.34;
+    const headZ = actor.z + dirZ * 0.34;
+    const targetDx = hasExplicitTarget ? action.targetX! - headX : dirX;
+    const targetDz = hasExplicitTarget ? action.targetZ! - headZ : dirZ;
+    const targetLength = Math.hypot(targetDx, targetDz) || 1;
+    const aimX = targetDx / targetLength;
+    const aimZ = targetDz / targetLength;
+    const speed = Math.max(5, Math.min(24, action.powerMps || 11.5));
+    return {
+      ...ball,
+      x: headX,
+      y: 1.92,
+      z: headZ,
+      vx: aimX * speed + actor.vx * 0.12,
+      vy: Math.max(1.2, Math.min(8.5, action.loftMps || 4.2)),
+      vz: aimZ * speed + actor.vz * 0.12,
+      spinX: 0,
+      spinY: action.curveSpin,
+      spinZ: 0,
+      possessionState: 'in-flight',
+      ownerActorId: null,
+      keeperPossession: false,
+      lastTouchActorId: actor.id,
+      lastEventLabel: `HEADER (${actor.id} @${action.contactNormalizedTime.toFixed(2)})`,
+      lastContactNormalizedTime: action.contactNormalizedTime,
+      firstTouchCushionSec: 0,
+      dribbleTouchCooldownSec: 0,
+    };
+  }
+
   if (action.actionType === 'receive' || action.actionType === 'trap' || action.actionType === 'intercept') {
     // Cushion & redirect incoming ball velocity smoothly along the actor's opening stride
     const actorSpeed = Math.hypot(actor.vx, actor.vz);
