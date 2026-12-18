@@ -426,6 +426,45 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.RightHand = pose(12 * brace, 0, tackleSide * 4 * brace);
     offsets.Neck = pose(-3 * sweep - 5 * brace + 2 * recovery, 0, 0);
     offsets.Head = pose(-5 * sweep + 2 * recovery, -tackleSide * 3 * sweep, 0);
+  } else if (input.activeAction === 'defender_clear') {
+    const load = 1 - smoothstep(0.12, 0.48, actionProgress);
+    const strike = Math.sin(Math.PI * smoothstep(0.28, 0.76, actionProgress));
+    const recovery = smoothstep(0.72, 1, actionProgress);
+    offsets.Hips = pose(5 + 3 * load - 2 * recovery, -strikeSign * 4 * strike, -strikeSign * 3 * strike);
+    offsets.Spine = pose(7 + 4 * load + 3 * strike - 5 * recovery, strikeSign * 7 * strike, -strikeSign * 5 * strike);
+    offsets.Spine1 = pose(2 + 2 * strike, strikeSign * 3 * strike, -strikeSign * 2 * strike);
+    offsets.LeftArm = pose(-12 + 8 * strike, 0, -16 * strike);
+    offsets.RightArm = pose(-12 + 8 * strike, 0, 16 * strike);
+    if (input.strikeFoot === 'left') {
+      offsets.RightUpLeg = pose(-5 * load + 4 * recovery, 0, 0);
+      offsets.LeftUpLeg = pose(17 * strike + 8 * recovery, 0, -4 * strike);
+      offsets.LeftLeg = pose(24 * strike + 12 * recovery, 0, 0);
+      offsets.LeftFoot = pose(-13 * strike, 0, 0);
+    } else {
+      offsets.LeftUpLeg = pose(-5 * load + 4 * recovery, 0, 0);
+      offsets.RightUpLeg = pose(17 * strike + 8 * recovery, 0, 4 * strike);
+      offsets.RightLeg = pose(24 * strike + 12 * recovery, 0, 0);
+      offsets.RightFoot = pose(-13 * strike, 0, 0);
+    }
+  } else if (input.activeAction === 'header') {
+    const crouch = 1 - smoothstep(0.12, 0.38, actionProgress);
+    const jump = Math.sin(Math.PI * smoothstep(0.18, 0.82, actionProgress));
+    const impact = Math.exp(-Math.pow((actionProgress - 0.56) / 0.13, 2));
+    const land = smoothstep(0.7, 1, actionProgress);
+    offsets.Hips = pose(5 * crouch - 2 * jump + 3 * land, 0, -side * 2 * jump);
+    offsets.Spine = pose(-8 * jump + 10 * impact + 4 * land, side * 3 * jump, 0);
+    offsets.Spine1 = pose(-4 * jump + 7 * impact + 2 * land, side * 2 * jump, 0);
+    offsets.Spine2 = pose(-2 * jump + 4 * impact, side * jump, 0);
+    offsets.Neck = pose(8 * jump - 18 * impact + 4 * land, -side * 2 * impact, 0);
+    offsets.Head = pose(5 * jump - 24 * impact + 3 * land, -side * 3 * impact, 0);
+    offsets.LeftUpLeg = pose(-12 * crouch + 18 * jump + 8 * land, 0, -4 * jump);
+    offsets.RightUpLeg = pose(-12 * crouch + 18 * jump + 8 * land, 0, 4 * jump);
+    offsets.LeftLeg = pose(22 * crouch - 18 * jump + 26 * land, 0, 0);
+    offsets.RightLeg = pose(22 * crouch - 18 * jump + 26 * land, 0, 0);
+    offsets.LeftArm = pose(-18 * jump, 0, -24 * jump);
+    offsets.RightArm = pose(-18 * jump, 0, 24 * jump);
+    offsets.LeftForeArm = pose(-12 * jump, 0, -8 * jump);
+    offsets.RightForeArm = pose(-12 * jump, 0, 8 * jump);
   } else if (input.activeAction === 'defender_intercept') {
     const step = Math.sin(actionProgress * Math.PI);
     offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 5 * step, side * 2 * step, 0);
