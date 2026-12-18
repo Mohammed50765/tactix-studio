@@ -80,8 +80,14 @@ export function resetScenarioActorsAndBall(
   coopState?: ScenarioCooperationRuntimeState
 ): void {
   const scenario = scenarioEngine.getScenario();
+  if (coopState) {
+    coopState.actorById.clear();
+    for (const actor of actors) {
+      if (!coopState.actorById.has(actor.id)) coopState.actorById.set(actor.id, actor);
+    }
+  }
   for (const spec of scenario.players) {
-    const actor = actors.find((a) => a.id === spec.id);
+    const actor = coopState?.actorById.get(spec.id) ?? actors.find((a) => a.id === spec.id);
     if (actor) {
       actor.resetToSpec(spec);
     }
