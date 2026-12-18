@@ -80,7 +80,7 @@ test('global rate-limit reset header reflects only the exhausted global window',
   clock = 40_000;
   const blocked = runLimiter(limiter, '192.0.2.12');
   assert.equal(blocked.statusCode, 429);
-  assert.equal(blocked.headers['rateLimit-reset'], '30');
+  assert.equal(blocked.headers['ratelimit-reset'], '30');
   assert.equal(blocked.headers['retry-after'], '30');
 });
 
