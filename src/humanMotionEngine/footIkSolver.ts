@@ -869,12 +869,12 @@ export class RuntimeFootIKSolver {
       // Measure actual post-IK world foot clearance above ground + sole offset for truthful diagnostics
       this.leftLeg.ankle.computeWorldMatrix(true);
       this.rightLeg.ankle.computeWorldMatrix(true);
-      const postLeftHeightM = Number(
-        Math.max(0, this.leftLeg.ankle.getAbsolutePosition().y - (leftGroundY + this.soleOffsetM)).toFixed(3)
-      );
-      const postRightHeightM = Number(
-        Math.max(0, this.rightLeg.ankle.getAbsolutePosition().y - (rightGroundY + this.soleOffsetM)).toFixed(3)
-      );
+      this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
+      this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
+      const postLeftHeightM =
+        Math.round(Math.max(0, this.tmpLAnkleVec.y - (leftGroundY + this.soleOffsetM)) * 1000) / 1000;
+      const postRightHeightM =
+        Math.round(Math.max(0, this.tmpRAnkleVec.y - (rightGroundY + this.soleOffsetM)) * 1000) / 1000;
 
       this.diagnostics = {
         enabled: true,
