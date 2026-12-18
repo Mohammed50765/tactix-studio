@@ -2988,6 +2988,28 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     assert.equal(leftKick?.contactEvents?.[0]?.foot, 'left');
     assert.ok(rig1.metadata.animationClipNames.includes('Pass'), 'Procedural fallback must include a dedicated right-foot passing animation');
     assert.ok(rig1.metadata.animationClipNames.includes('Pass_Left'), 'Procedural fallback must include a mirrored left-foot passing animation');
+    for (const clip of [
+      'Goalkeeper_Dive_Left', 'Goalkeeper_Dive_Right', 'Goalkeeper_Claim',
+      'Goalkeeper_Punch', 'Defender_Block', 'Defender_Tackle_Left',
+      'Defender_Tackle_Right', 'Defender_Intercept',
+    ]) {
+      assert.ok(rig1.metadata.animationClipNames.includes(clip), `Procedural fallback must include ${clip}`);
+    }
+    for (const [clipName, mappedState] of [
+      ['Goalkeeper_Dive_Left', 'goalkeeper_dive_left'],
+      ['Goalkeeper_Dive_Right', 'goalkeeper_dive_right'],
+      ['Goalkeeper_Claim', 'goalkeeper_claim'],
+      ['Goalkeeper_Punch', 'goalkeeper_punch'],
+      ['Defender_Block', 'defender_block'],
+      ['Defender_Tackle_Left', 'defender_tackle_left'],
+      ['Defender_Tackle_Right', 'defender_tackle_right'],
+      ['Defender_Intercept', 'defender_intercept'],
+    ] as const) {
+      const clip = rig1.metadata.clipProvenance?.find((entry) => entry.clipName === clipName);
+      assert.equal(clip?.mappedState, mappedState, `${clipName} must map to ${mappedState}`);
+      assert.equal(clip?.loop, false, `${clipName} must be a one-shot action`);
+      assert.equal(clip?.category, 'football-defense');
+    }
     const rightPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass');
     const leftPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass_Left');
     assert.equal(rightPass?.mappedState, 'pass');
