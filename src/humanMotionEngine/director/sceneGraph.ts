@@ -117,6 +117,27 @@ export function inferActionExecutionMetadata(
   if (cmd.type === 'pass') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Pass (@0.447)' };
   }
+  if (cmd.type === 'goalkeeper_set') {
+    return { executionSource: 'hybrid-clip', clipOrMethodLabel: 'UAL_Crouch_Idle + Goalkeeper Ready Pose' };
+  }
+  if (cmd.type === 'goalkeeper_save') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Timed Goalkeeper Dive + Animation-Synced Deflection' };
+  }
+  if (cmd.type === 'goalkeeper_claim') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Two-Hand Goalkeeper Claim + Ball Capture' };
+  }
+  if (cmd.type === 'goalkeeper_punch') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Goalkeeper Punch + Ball Deflection' };
+  }
+  if (cmd.type === 'defender_tackle') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Timed Sliding/Lateral Tackle + Ball Recovery' };
+  }
+  if (cmd.type === 'defender_block') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Defensive Shot Block + Ball Deflection' };
+  }
+  if (cmd.type === 'defender_clear') {
+    return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick + High Defensive Clearance' };
+  }
   if (cmd.type === 'shoot') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick (@0.634)' };
   }
@@ -189,6 +210,11 @@ export function compileSceneGraphToScenario(
       powerMps: act.powerMps,
       loftMps: act.loftMps,
       curveSpin: act.curveSpin,
+      foot: act.foot,
+      direction: act.direction,
+      dribbleStyle: act.dribbleStyle,
+      passLoftType: act.passLoftType,
+      desiredApexM: act.desiredApexM,
       noteAr: act.noteAr,
       noteEn: act.noteEn,
     }));
