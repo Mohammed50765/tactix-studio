@@ -102,6 +102,7 @@ export function createInitialBallState(
     spinZ: 0,
     possessionState: ownerActorId ? 'controlled' : 'free',
     ownerActorId,
+    keeperPossession: false,
     lastTouchActorId: ownerActorId,
     lastEventLabel: ownerActorId ? 'Ball at feet (controlled)' : 'Free ball',
     lastContactNormalizedTime: null,
@@ -200,6 +201,35 @@ export function applyFootballContactImpulse(
     contactFootZ = actor.z + uz * clampedR * 0.65 + (dirZ * 0.58 + rightZ * (0.12 * footSign)) * 0.35;
   }
 
+  if (
+    action.animationState === 'goalkeeper_claim' &&
+    (action.actionType === 'receive' || action.actionType === 'trap')
+  ) {
+    // A secure goalkeeper catch is held between the hands at chest height, not trapped at the boots.
+    const chestX = actor.x + dirX * 0.22;
+    const chestZ = actor.z + dirZ * 0.22;
+    return {
+      ...ball,
+      x: chestX,
+      y: 1.42,
+      z: chestZ,
+      vx: actor.vx,
+      vy: 0,
+      vz: actor.vz,
+      spinX: 0,
+      spinY: 0,
+      spinZ: 0,
+      possessionState: 'controlled',
+      ownerActorId: actor.id,
+      keeperPossession: true,
+      lastTouchActorId: actor.id,
+      lastEventLabel: `Goalkeeper secure claim (${actor.id}) @${action.contactNormalizedTime.toFixed(2)}`,
+      lastContactNormalizedTime: action.contactNormalizedTime,
+      firstTouchCushionSec: 0,
+      dribbleTouchCooldownSec: 0,
+    };
+  }
+
   if (action.actionType === 'receive' || action.actionType === 'trap' || action.actionType === 'intercept') {
     // Cushion & redirect incoming ball velocity smoothly along the actor's opening stride
     const actorSpeed = Math.hypot(actor.vx, actor.vz);
@@ -220,6 +250,7 @@ export function applyFootballContactImpulse(
       spinZ: 0,
       possessionState: 'controlled',
       ownerActorId: actor.id,
+      keeperPossession: false,
       lastTouchActorId: actor.id,
       lastEventLabel:
         action.actionType === 'intercept'
@@ -253,6 +284,7 @@ export function applyFootballContactImpulse(
       spinY: action.curveSpin,
       possessionState: 'in-flight',
       ownerActorId: null,
+      keeperPossession: false,
       lastTouchActorId: actor.id,
       lastEventLabel: `Deflection (${actor.id})`,
       lastContactNormalizedTime: action.contactNormalizedTime,
@@ -345,6 +377,24 @@ export function stepBallPhysics(
       // 1) Pre-contact windup pocket for queued pass / shoot so boot meets ball naturally with zero pop
       const isStrikeWindup =
         owner.activeAction === 'pass' || owner.activeAction === 'kick';
+
+      // Keep a claimed ball attached to the goalkeeper's hands/chest while he repositions.
+      // An explicit kick/pass/clear takes priority and releases it through normal strike windup.
+      if (prev.keeperPossession && !isStrikeWindup) {
+        return {
+          ...prev,
+          x: owner.x + fwdX * 0.22,
+          y: 1.42,
+          z: owner.z + fwdZ * 0.22,
+          vx: owner.vx,
+          vy: 0,
+          vz: owner.vz,
+          possessionState: 'controlled',
+          firstTouchCushionSec: 0,
+          dribbleTouchCooldownSec: 0,
+        };
+      }
+
       if (isStrikeWindup) {
         let strikeDirX = fwdX;
         let strikeDirZ = fwdZ;
