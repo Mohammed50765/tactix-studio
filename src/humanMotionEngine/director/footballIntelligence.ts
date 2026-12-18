@@ -10,7 +10,8 @@ export type TacticalConceptId =
   | 'high-line-recovery'
   | 'one-two-wall-pass'
   | 'central-switch-and-shoot'
-  | 'press-escape-231';
+  | 'press-escape-231'
+  | 'press-escape-222';
 
 export interface AnalyzedRoleSpec {
   id: string;
@@ -92,10 +93,10 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
 ];
 
 function detectFormation(text: string): { home: string; away: string } {
-  const match = text.match(/\b(4-3-3|4-2-3-1|4-4-2|3-5-2|3-4-3|4-1-4-1|5-3-2|3-2-1|2-3-1)\b/);
+  const match = text.match(/\b(4-3-3|4-2-3-1|4-4-2|3-5-2|3-4-3|4-1-4-1|5-3-2|3-2-1|2-3-1|2-2-2)\b/);
   const home = match?.[1] ?? '4-3-3';
   const away =
-    home === '2-3-1' || home === '3-2-1'
+    home === '2-2-2' || home === '2-3-1' || home === '3-2-1'
       ? '2-3-1'
       : home === '4-4-2'
         ? '4-3-3'
@@ -111,6 +112,9 @@ function detectConcept(text: string): {
   const lower = text.toLowerCase();
   const uncertainties: string[] = [];
 
+  if (/(?:^|[\s(])2-2-2(?=$|[\s),.،])/i.test(lower)) {
+    return { conceptId: 'press-escape-222', confidence: 'high', uncertainties };
+  }
   if (/(?:^|[\s(])2-3-1(?=$|[\s),.،])|سباعيات|7-a-side|كسر\s*الضغط|الخروج\s*من\s*الضغط|فك\s*الضغط|escape\s*(high\s*)?press|break\s*(the\s*)?press/i.test(lower)) {
     return { conceptId: 'press-escape-231', confidence: 'high', uncertainties };
   }
@@ -193,6 +197,17 @@ function buildRolesForConcept(conceptId: TacticalConceptId): AnalyzedRoleSpec[] 
         { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يثبت المدافعين ويفتح زاوية التسديد', tacticalDutyEn: 'Decoy striker pinning central defense' },
         { id: 'away_lb', label: 'LB #3', jerseyNumber: 3, team: 'away', role: 'LB', tacticalDutyAr: 'يرحل بسرعة لغلق زاوية الاختراق', tacticalDutyEn: 'Shifting fullback closing wide space' },
         { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'يحرس العمق', tacticalDutyEn: 'Central defender holding penalty spot' },
+      ];
+    case 'press-escape-222':
+      return [
+        { id: 'home_lcb', label: 'LCB #5', jerseyNumber: 5, team: 'home', role: 'CB', tacticalDutyAr: 'يبني اللعب ويسحب أول لاعب ضاغط', tacticalDutyEn: 'Left center-back inviting the first presser' },
+        { id: 'home_rcb', label: 'RCB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يوفر التمريرة الآمنة خلف الضغط', tacticalDutyEn: 'Covering center-back offering the safe reset pass' },
+        { id: 'home_cm_left', label: 'CM #8', jerseyNumber: 8, team: 'home', role: 'CM', tacticalDutyAr: 'يستلم بين الخطوط ويربط التمريرات', tacticalDutyEn: 'Left central midfielder connecting the combination' },
+        { id: 'home_cm_right', label: 'CM #10', jerseyNumber: 10, team: 'home', role: 'CM', tacticalDutyAr: 'يفتح زاوية الدعم ويمرر للأمام', tacticalDutyEn: 'Right central midfielder creating the forward outlet' },
+        { id: 'home_st_left', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يثبت قلب الدفاع ويفتح الممر', tacticalDutyEn: 'First striker pinning the center-back and opening the lane' },
+        { id: 'home_st_right', label: 'ST #11', jerseyNumber: 11, team: 'home', role: 'ST', tacticalDutyAr: 'ينطلق خلف الخط لاستلام التمريرة الحاسمة', tacticalDutyEn: 'Second striker attacking space beyond the line' },
+        { id: 'away_st', label: 'PRESS #9', jerseyNumber: 9, team: 'away', role: 'ST', tacticalDutyAr: 'يضغط على حامل الكرة بزاوية', tacticalDutyEn: 'Lead presser angling onto the ball carrier' },
+        { id: 'away_cm', label: 'PRESS #8', jerseyNumber: 8, team: 'away', role: 'CM', tacticalDutyAr: 'يغلق مسار التمرير الداخلي', tacticalDutyEn: 'Central presser screening the inside passing lane' },
       ];
     case 'press-escape-231':
       return [
@@ -615,6 +630,63 @@ function buildTemplateCopy(
         ],
       };
 
+    case 'press-escape-222': {
+      const base = buildTemplateCopy('press-escape-231', scriptSnippet, roles);
+      const beatCopy = [
+        {
+          titleAr: 'استدراج الضغط بالتمرير القصير من الخلف',
+          titleEn: 'Invite the First Press from the Back Pair',
+          narrationAr: 'يتقدم قلب الدفاع خطوة بالكرة ليجذب المهاجم الضاغط، ثم يمرر إلى لاعب الوسط القريب مع إبقاء المدافع الثاني خياراً آمناً.',
+          narrationEn: 'The left center-back carries forward to draw the lead presser, then releases the nearby midfielder while the partner remains a safe reset option.',
+          captionAr: 'استدراج الضغط من الخلف',
+          captionEn: 'Invite the First Press',
+          explanationAr: 'التمرير الآمن بين قلبي الدفاع يجبر المنافس على التقدم ويفتح زاوية للوسط.',
+          explanationEn: 'A secure back-pair connection draws the press forward and opens a midfield passing angle.',
+        },
+        {
+          titleAr: 'ثنائية لاعبي الوسط لكسر خط الضغط',
+          titleEn: 'Midfield Combination to Break the Press',
+          narrationAr: 'يتحرك لاعب الوسط الثاني بزاوية خلف خط الضغط، يستلم من زميله ويعيدها بلمسة واحدة، بينما ينقسم المهاجمان لفتح ممر عمودي.',
+          narrationEn: 'The second midfielder moves behind the pressing line, receives and returns the ball first-time while the two strikers split to open a vertical lane.',
+          captionAr: 'ثنائية في قلب الملعب',
+          captionEn: 'Midfield Wall Combination',
+          explanationAr: 'تبادل المراكز بين لاعبي الوسط يسحب لاعب الارتكاز المنافس ويخلق مساحة أمام المهاجمين.',
+          explanationEn: 'A quick midfield wall pass pulls the opposing pivot out and creates space for the front pair.',
+        },
+        {
+          titleAr: 'تدوير الكرة نحو المساحة العكسية',
+          titleEn: 'Turn Away and Switch into the Free Lane',
+          narrationAr: 'بعد تمريرة الاسترجاع، يستدير لاعب الوسط باللمسة التالية ويحوّل اللعب قطرياً إلى الزميل المتقدم في الجهة الأخرى قبل إغلاق المصيدة.',
+          narrationEn: 'After the bounce pass, the midfielder turns with the next touch and switches diagonally into the advancing teammate before the trap closes.',
+          captionAr: 'استدارة وتحويل اتجاه اللعب',
+          captionEn: 'Turn and Switch',
+          explanationAr: 'الاستلام بنصف دورة يسمح بتجاوز أول موجة ضغط بدل إعادة الكرة إلى المنطقة المزدحمة.',
+          explanationEn: 'A half-turn receive escapes the first pressing wave instead of returning into congestion.',
+        },
+        {
+          titleAr: 'انطلاق المهاجم الثاني خلف الدفاع',
+          titleEn: 'Second Striker Attacks the Space Beyond',
+          narrationAr: 'يثبت المهاجم الأول قلب الدفاع بتحرك قصير، وينطلق المهاجم الثاني خلف الخط، فتصل إليه الكرة في المساحة لينهي الهجمة بتسديدة.',
+          narrationEn: 'The first striker pins the center-back with a short movement while the second attacks beyond the line, receives into space and finishes.',
+          captionAr: 'انطلاق ثانٍ وإنهاء',
+          captionEn: 'Second Run and Finish',
+          explanationAr: 'وجود مهاجمين يتيح تثبيت مدافع وتهديد العمق في التوقيت نفسه.',
+          explanationEn: 'The front pair can pin one defender and threaten depth at the same time.',
+        },
+      ];
+      return {
+        ...base,
+        conceptId,
+        conceptLabelAr: 'كسر الضغط في خطة 2-2-2 للسباعيات',
+        conceptLabelEn: '7v7 2-2-2 Press Escape & Front-Pair Combination',
+        teachingObjectiveAr: 'استخدام لاعبي الوسط في ثنائية سريعة لكسر الضغط، ثم استغلال المهاجم الثاني للمساحة خلف الدفاع.',
+        teachingObjectiveEn: 'Use the two central midfielders in a quick combination to bypass pressure, then release the second striker beyond the defensive line.',
+        beats: base.beats.map((beat, index) => ({
+          ...beat,
+          ...(beatCopy[index] ?? {}),
+        })),
+      };
+    }
     case 'press-escape-231':
       return {
         conceptId,
@@ -957,6 +1029,7 @@ export async function analyzeFootballScriptWithAi(params: {
       'one-two-wall-pass',
       'central-switch-and-shoot',
       'press-escape-231',
+      'press-escape-222',
     ];
     const resolvedConcept =
       a.conceptId && validConceptIds.includes(a.conceptId)

@@ -84,6 +84,25 @@ test('Phase 7: TacticalSceneGraph serialization, scenario lift/compile round-tri
   assert.ok(ovMid.topBanner !== null);
 });
 
+test('Football Intelligence recognizes the 7v7 2-2-2 shape and generates a matching two-striker press-escape plan', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'في خطة 2-2-2 للسباعيات، اكسر الضغط بثنائية بين لاعبي الوسط ثم انطلق بالمهاجم الثاني خلف الدفاع.',
+    targetDurationSec: 14,
+    language: 'ar',
+    aspect: '9:16',
+  });
+
+  assert.equal(plan.homeFormation, '2-2-2');
+  assert.equal(plan.awayFormation, '2-3-1');
+  assert.equal(plan.conceptId, 'press-escape-222');
+  assert.equal(plan.roles.filter((role) => role.team === 'home').length, 6);
+  assert.equal(plan.roles.filter((role) => role.team === 'home' && role.role === 'CM').length, 2);
+  assert.equal(plan.roles.filter((role) => role.role === 'ST').length, 3);
+  assert.equal(plan.beats.length, 4);
+  assert.match(plan.conceptLabelAr, /2-2-2/);
+  assert.match(plan.beats[3]?.narrationAr ?? '', /المهاجم الثاني/);
+});
+
 test('Phase 8: Football Intelligence extracts concepts/formations cleanly and flags unsupported mocap moves without fabricating clips', () => {
   const arabicPlan = analyzeFootballScriptDeterministic({
     script: 'في خطة 4-2-3-1 يضغط لاعب الارتكاز بزاوية مغلقة لقطع التمريرة ثم ارتداد هجومي سريع وتنتهي بضربة رأسية.',
