@@ -58,6 +58,60 @@ test('Scene graph defaults to Reels framing and labels motion provenance honestl
   assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'jog' }).executionSource, 'animation-library');
 });
 
+test('Goalkeeper script produces a ready stance, on-target shot, and direction-matched save command', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'الحارس يتمركز ويخفض جسمه، ثم يسدد المهاجم نحو يمين المرمى، فيندفع الحارس إلى اليمين ويتصدى للكرة.',
+    targetDurationSec: 12,
+    language: 'ar',
+    aspect: '9:16',
+  });
+
+  assert.equal(plan.conceptId, 'goalkeeper-save-sequence');
+  assert.ok(plan.roles.some((role) => role.role === 'GK'));
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'set')));
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'save' && event.direction === 'right')));
+
+  const graph = buildAutonomousSceneGraph(plan);
+  const setAction = graph.actions.find((action) => action.type === 'goalkeeper_set');
+  const saveAction = graph.actions.find((action) => action.type === 'goalkeeper_save');
+  const shotAction = graph.actions.find((action) => action.type === 'shoot');
+  assert.ok(setAction, 'Goalkeeper ready command must be executable');
+  assert.ok(saveAction, 'Scripted goalkeeper save must become an executable scene action');
+  assert.ok(shotAction, 'The opponent shot must precede the save in the same generated scene');
+  assert.equal(saveAction.direction, 'right');
+  assert.ok(shotAction.timeSec < saveAction.timeSec, 'Shot release must precede goalkeeper contact');
+
+  const scenario = compileSceneGraphToScenario(graph);
+  assert.ok(scenario.events.some((event) => event.type === 'goalkeeper_set'));
+  assert.ok(scenario.events.some((event) => event.type === 'goalkeeper_save' && event.direction === 'right'));
+});
+
+test('Defender tackle script produces a lateral tackle and high clearance as executable commands', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'يحاول المهاجم تجاوز قلب الدفاع، فينفذ المدافع تدخلاً زاحفاً إلى اليسار ويستخلص الكرة ثم يبعدها عالية خارج منطقة الخطر.',
+    targetDurationSec: 12,
+    language: 'ar',
+    aspect: '9:16',
+  });
+
+  assert.equal(plan.conceptId, 'defender-tackle-sequence');
+  assert.ok(plan.roles.some((role) => role.role === 'CB'));
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'tackle' && event.direction === 'left')));
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'clear' && event.direction === 'high')));
+
+  const graph = buildAutonomousSceneGraph(plan);
+  const tackle = graph.actions.find((action) => action.type === 'defender_tackle');
+  const clearance = graph.actions.find((action) => action.type === 'defender_clear');
+  assert.ok(tackle, 'Scripted tackle must become an executable scene action');
+  assert.ok(clearance, 'Scripted clearance must become an executable scene action');
+  assert.equal(tackle.direction, 'left');
+  assert.ok(tackle.timeSec < clearance.timeSec, 'The clearance must follow the tackle');
+
+  const scenario = compileSceneGraphToScenario(graph);
+  assert.ok(scenario.events.some((event) => event.type === 'defender_tackle' && event.direction === 'left'));
+  assert.ok(scenario.events.some((event) => event.type === 'defender_clear' && event.direction === 'high'));
+});
+
 test('Phase 7: TacticalSceneGraph serialization, scenario lift/compile round-trip, and deterministic camera/overlay evaluation', () => {
   const baseScenario = getTacticalScenarioById('transition-counter-recovery');
   const lifted = liftScenarioToSceneGraph(baseScenario, {
