@@ -66,6 +66,16 @@ export class BallInteractionEngine {
     return false;
   }
 
+  private isScriptedContactWithinReach(
+    actor: BallActorProxy | undefined,
+    action: PendingFootballContactAction
+  ): boolean {
+    if (!action.animationState || !actor) return true;
+    const horizontalDistance = Math.hypot(this.state.x - actor.x, this.state.z - actor.z);
+    const maxDistance = action.actionType === 'receive' ? 2.1 : 2.25;
+    return horizontalDistance <= maxDistance && this.state.y <= 3.4;
+  }
+
   private syncShadowDisc(ballShadowDisc?: Mesh | null): void {
     if (!ballShadowDisc) return;
     ballShadowDisc.position.set(this.state.x, 0.014, this.state.z);
@@ -162,6 +172,7 @@ export class BallInteractionEngine {
     if (!action || action.executed) return false;
     const actor = actors.find((a) => a.id === actorId);
     if (!actor || !this.doesActorClipMatchAction(actor, action)) return false;
+    if (!this.isScriptedContactWithinReach(actor, action)) return false;
 
     action.executed = true;
     this.state = applyFootballContactImpulse(this.state, actor, action);
@@ -190,6 +201,21 @@ export class BallInteractionEngine {
       for (const action of this.pendingActions) {
         if (action.executed) continue;
         const actor = this.actorById.get(action.actorId);
+        if (
+          action.animationState &&
+          actor?.activeAction !== undefined &&
+          actor.activeAction !== action.animationState
+        ) {
+          // A timed defensive action that has already left its one-shot window must never
+          // teleport a ball that arrives late or apply an unrelated animation's contact.
+          action.executed = true;
+          continue;
+        }
+        if (!this.isScriptedContactWithinReach(actor, action)) {
+          action.elapsedSec += dt;
+          if (action.elapsedSec > action.fallbackDurationSec + 0.85) action.executed = true;
+          continue;
+        }
         const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
         const clipMatchesAction = this.doesActorClipMatchAction(actor, action);
         if (shouldExecuteContactAction(action, normTime, dt, { clipMatchesAction })) {
