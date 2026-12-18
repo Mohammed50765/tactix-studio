@@ -2977,6 +2977,18 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
 
     const actor = new CharacterActor(baseSpec, scene);
     const rig1 = createProceduralFootballerRig(scene, shadowGen);
+    for (const requiredPart of ['head_mesh', 'hair_cap_mesh', 'chest_mesh', 'ear_L', 'sleeve_L', 'sock_shaft_L', 'boot_body_L']) {
+      assert.ok(rig1.meshes.some((mesh) => mesh.name === requiredPart), `Procedural faceless athlete must include ${requiredPart}`);
+    }
+    assert.equal(
+      rig1.meshes.some((mesh) => /(eye|nose|mouth|face_feature)/i.test(mesh.name)),
+      false,
+      'Procedural character must never create facial features'
+    );
+    assert.ok(
+      rig1.metadata.warnings.some((warning) => warning.includes('no eyes, nose or mouth')),
+      'Procedural metadata must document the deliberately featureless face'
+    );
     actor.attachRig(rig1, false);
     const castersAfterAttach = shadowGen.getShadowMap()?.renderList?.length ?? 0;
     assert.ok(castersAfterAttach > 0, 'Expected procedural rig meshes registered as shadow casters');
@@ -2993,9 +3005,19 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     kitTestMesh.material = kitMat;
     const clonedMats = applyTeamAthleticKitFinish([kitTestMesh], 'away', 'p_test', scene);
     assert.ok(clonedMats.length >= 1);
+
+    const bodyTestMesh = MeshBuilder.CreateSphere('skin_tone_test_mesh', { diameter: 0.2 }, scene);
+    bodyTestMesh.material = new PBRMaterial('midan_body_porcelain', scene);
+    const skinMats = applyTeamAthleticKitFinish([bodyTestMesh], 'home', 'skin_test', scene);
+    const skinMat = skinMats[0]!;
+    assert.ok(Math.abs(skinMat.albedoColor.r - 193 / 255) < 0.005, 'Faceless body should use natural warm human skin, not porcelain white');
+    assert.ok(Math.abs(skinMat.albedoColor.g - 139 / 255) < 0.005);
+    assert.equal(skinMat.metallic, 0, 'Human skin must not be metallic');
+    assert.equal(skinMat.roughness, 0.72, 'Skin finish should stay softly matte');
+
     const matCountBeforeDispose = scene.materials.length;
-    for (const m of clonedMats) m.dispose(false, false);
-    assert.ok(scene.materials.length <= matCountBeforeDispose - clonedMats.length);
+    for (const m of [...clonedMats, ...skinMats]) m.dispose(false, false);
+    assert.ok(scene.materials.length <= matCountBeforeDispose - clonedMats.length - skinMats.length);
 
     // Dispose actor -> shadow casters cleared and post-dispose attachRig auto-disposes incoming rig
     actor.dispose();
