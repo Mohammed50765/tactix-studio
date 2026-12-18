@@ -36,7 +36,8 @@ export type HumanLocomotionState =
   | 'defender_block'
   | 'defender_tackle_left'
   | 'defender_tackle_right'
-  | 'defender_intercept';
+  | 'defender_intercept'
+  | 'defender_clear' | 'header';
 
 export type FootballOneShotState =
   | 'kick'
@@ -49,7 +50,9 @@ export type FootballOneShotState =
   | 'defender_block'
   | 'defender_tackle_left'
   | 'defender_tackle_right'
-  | 'defender_intercept';
+  | 'defender_intercept'
+  | 'defender_clear'
+  | 'header';
 
 export type AnimationCategory =
   | 'locomotion'
@@ -74,7 +77,9 @@ export type ContactEventType =
   | 'goalkeeper-punch-contact'
   | 'defender-block-contact'
   | 'defender-tackle-contact'
-  | 'defender-intercept-contact';
+  | 'defender-intercept-contact'
+  | 'defender-clear-contact'
+  | 'header-contact';
 
 export interface AnimationContactEvent {
   id: string;
@@ -135,7 +140,8 @@ export type FootballActionType =
   | 'shield'
   | 'intercept'
   | 'deflect'
-  | 'clear';
+  | 'clear'
+  | 'header';
 
 export type PerformanceQualityPreset = 'high' | 'balanced' | 'android-mobile';
 
