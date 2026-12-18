@@ -3246,7 +3246,7 @@ test('Goalkeeper claim secures the ball at chest height and keeps it attached wh
     false
   );
   assert.equal(carried.keeperPossession, true);
-  assert.ok(Math.abs(carried.x - (movingKeeper.x + 0.22)) < 1e-6);
+  assert.ok(Math.abs(carried.x - movingKeeper.x) < 1e-6);
   assert.ok(Math.abs(carried.z - (movingKeeper.z + 0.22)) < 1e-6);
   assert.ok(Math.abs(carried.y - 1.42) < 1e-6);
 });
