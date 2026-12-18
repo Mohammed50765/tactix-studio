@@ -561,6 +561,7 @@ export class CharacterActor {
       activeAction: oneShot.state && !this.animationController.hasClipForState(oneShot.state)
         ? oneShot.state
         : null,
+      handAction: oneShot.state,
       goalkeeperReady: this.goalkeeperReady,
       actionProgress: oneShot.normalizedTime,
       strikeFoot: oneShot.foot,
