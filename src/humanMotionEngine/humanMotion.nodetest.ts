@@ -3031,6 +3031,11 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     const actor = new CharacterActor(baseSpec, scene);
     const rig1 = createProceduralFootballerRig(scene, shadowGen);
     assert.equal(rig1.metadata.boneCount, 54, 'Procedural fallback must expose its full articulated 54-bone skeleton');
+    assert.equal(rig1.metadata.animationClipNames.length, 19, 'Procedural fallback must expose all 19 authored action and locomotion clips');
+    assert.equal(rig1.metadata.retargeting?.sourceRigName, 'MaydanProcedural54');
+    assert.equal(rig1.metadata.retargeting?.targetRigName, 'MaydanProcedural54');
+    assert.equal(rig1.metadata.retargeting?.sourceBoneCount, 54);
+    assert.equal(rig1.metadata.retargeting?.targetBoneCount, 54);
     assert.ok(rig1.metadata.animationClipNames.includes('Kick'), 'Procedural fallback must include a dedicated right-foot shooting animation');
     assert.ok(rig1.metadata.animationClipNames.includes('Kick_Left'), 'Procedural fallback must include a mirrored left-foot shooting animation');
     const rightKick = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Kick');
