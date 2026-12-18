@@ -79,7 +79,7 @@ function addPosTrack(
 
 /**
  * Builds an articulated 1.80m MAYDAN humanoid footballer with a real BABYLON.Skeleton,
- * 15 hierarchical Bones linked to TransformNodes, and 8 skeletal AnimationGroups
+ * 53 hierarchical Bones linked to TransformNodes, and 8 skeletal AnimationGroups
  * so Human Motion Engine works immediately offline with zero external dependencies.
  */
 export function createProceduralFootballerRig(
@@ -114,25 +114,50 @@ export function createProceduralFootballerRig(
     return bundle;
   };
 
-  // 15-bone athletic football skeleton (~1.80m stature)
-  const hips = createJoint('Hips', null, new Vector3(0, 0.94, 0));
+  // 53-bone articulated football fallback. The primary skinned athlete remains a 67-bone Mixamo rig.
+  // Joint offsets preserve the original 1.80m silhouette while adding real hand, finger and toe chains.
+  createJoint('Root', null, Vector3.Zero());
+  const hips = createJoint('Hips', 'Root', new Vector3(0, 0.94, 0));
   const spine = createJoint('Spine', 'Hips', new Vector3(0, 0.14, 0));
-  const chest = createJoint('Chest', 'Spine', new Vector3(0, 0.24, 0));
+  const spine2 = createJoint('Spine2', 'Spine', new Vector3(0, 0.12, 0));
+  const chest = createJoint('Chest', 'Spine2', new Vector3(0, 0.12, 0));
   const neck = createJoint('Neck', 'Chest', new Vector3(0, 0.24, 0));
   const head = createJoint('Head', 'Neck', new Vector3(0, 0.11, 0));
 
-  const upperArmL = createJoint('UpperArm_L', 'Chest', new Vector3(-0.22, 0.18, 0));
+  const clavicleL = createJoint('Clavicle_L', 'Chest', new Vector3(-0.16, 0.18, 0));
+  const upperArmL = createJoint('UpperArm_L', 'Clavicle_L', new Vector3(-0.06, 0, 0));
   const forearmL = createJoint('Forearm_L', 'UpperArm_L', new Vector3(0, -0.27, 0));
-  const upperArmR = createJoint('UpperArm_R', 'Chest', new Vector3(0.22, 0.18, 0));
+  const handL = createJoint('Hand_L', 'Forearm_L', new Vector3(0, -0.255, 0.012));
+  const clavicleR = createJoint('Clavicle_R', 'Chest', new Vector3(0.16, 0.18, 0));
+  const upperArmR = createJoint('UpperArm_R', 'Clavicle_R', new Vector3(0.06, 0, 0));
   const forearmR = createJoint('Forearm_R', 'UpperArm_R', new Vector3(0, -0.27, 0));
+  const handR = createJoint('Hand_R', 'Forearm_R', new Vector3(0, -0.255, 0.012));
+
+  // Four three-segment fingers and a two-segment thumb per hand: 28 articulated digit bones.
+  for (const side of ['L', 'R'] as const) {
+    const handName = side === 'L' ? 'Hand_L' : 'Hand_R';
+    const outward = side === 'L' ? -1 : 1;
+    const thumb1 = createJoint(`Thumb1_${side}`, handName, new Vector3(outward * 0.044, -0.004, 0.012));
+    createJoint(`Thumb2_${side}`, `Thumb1_${side}`, new Vector3(outward * 0.026, -0.026, 0));
+    for (const [index, finger] of (['Index', 'Middle', 'Ring', 'Pinky'] as const).entries()) {
+      const x = outward * (0.031 - index * 0.019);
+      createJoint(`${finger}1_${side}`, handName, new Vector3(x, -0.078, 0.006));
+      createJoint(`${finger}2_${side}`, `${finger}1_${side}`, new Vector3(0, -0.031, 0));
+      createJoint(`${finger}3_${side}`, `${finger}2_${side}`, new Vector3(0, -0.027, 0));
+    }
+  }
 
   const thighL = createJoint('Thigh_L', 'Hips', new Vector3(-0.105, -0.05, 0));
   const shinL = createJoint('Shin_L', 'Thigh_L', new Vector3(0, -0.42, 0));
   const footL = createJoint('Foot_L', 'Shin_L', new Vector3(0, -0.41, 0));
+  const toeL = createJoint('Toe_L', 'Foot_L', new Vector3(0, -0.006, 0.11));
+  createJoint('ToeTip_L', 'Toe_L', new Vector3(0, 0, 0.055));
 
   const thighR = createJoint('Thigh_R', 'Hips', new Vector3(0.105, -0.05, 0));
   const shinR = createJoint('Shin_R', 'Thigh_R', new Vector3(0, -0.42, 0));
   const footR = createJoint('Foot_R', 'Shin_R', new Vector3(0, -0.41, 0));
+  const toeR = createJoint('Toe_R', 'Foot_R', new Vector3(0, -0.006, 0.11));
+  createJoint('ToeTip_R', 'Toe_R', new Vector3(0, 0, 0.055));
 
   // MAYDAN Obsidian & Gold kit materials
   const matJersey = new StandardMaterial('mat_maydan_jersey', scene);
@@ -248,8 +273,13 @@ export function createProceduralFootballerRig(
   addEllipsoid('hair_cap_mesh', head.node, matHair, 0.202, 0.112, 0.218, new Vector3(0, 0.188, -0.012), 24);
   addEllipsoid('hair_back_mesh', head.node, matHair, 0.185, 0.145, 0.105, new Vector3(0, 0.075, -0.073), 20);
 
-  // Arms: rounded shoulder caps, fitted short sleeves, natural tapered upper arms and forearms.
-  const buildArm = (upperNode: TransformNode, foreNode: TransformNode, side: 'L' | 'R') => {
+  // Arms: articulated clavicle, upper arm, forearm, wrist, palm and individual fingers.
+  const buildArm = (
+    upperNode: TransformNode,
+    foreNode: TransformNode,
+    handNode: TransformNode,
+    side: 'L' | 'R'
+  ) => {
     addEllipsoid('shoulder_' + side, upperNode, matJersey, 0.152, 0.17, 0.16, new Vector3(0, 0.015, 0), 20);
     addEllipsoid('sleeve_' + side, upperNode, matJersey, 0.128, 0.235, 0.135, new Vector3(0, -0.09, 0), 20);
     const cuff = MeshBuilder.CreateCylinder(
@@ -262,13 +292,42 @@ export function createProceduralFootballerRig(
 
     addEllipsoid('upper_arm_' + side, upperNode, matSkin, 0.092, 0.255, 0.092, new Vector3(0, -0.205, 0), 20);
     addEllipsoid('forearm_' + side, foreNode, matSkin, 0.082, 0.265, 0.082, new Vector3(0, -0.115, 0), 20);
-    addEllipsoid('hand_' + side, foreNode, matSkin, 0.075, 0.105, 0.065, new Vector3(0, -0.255, 0.012), 18);
-  };
-  buildArm(upperArmL.node, forearmL.node, 'L');
-  buildArm(upperArmR.node, forearmR.node, 'R');
+    addEllipsoid('hand_' + side, handNode, matSkin, 0.084, 0.105, 0.052, new Vector3(0, -0.034, 0.008), 20);
 
-  // Football shorts, athletic thighs, fitted socks and shaped boots.
-  const buildLeg = (thighNode: TransformNode, shinNode: TransformNode, footNode: TransformNode, side: 'L' | 'R') => {
+    const outward = side === 'L' ? -1 : 1;
+    addEllipsoid('thumb_proximal_' + side, joints[`Thumb1_${side}`]!.node, matSkin, 0.026, 0.05, 0.026, new Vector3(0, -0.018, 0), 14);
+    addEllipsoid('thumb_distal_' + side, joints[`Thumb2_${side}`]!.node, matSkin, 0.022, 0.042, 0.022, new Vector3(0, -0.015, 0), 14);
+    for (const [index, finger] of (['Index', 'Middle', 'Ring', 'Pinky'] as const).entries()) {
+      const width = index === 3 ? 0.017 : 0.019;
+      for (const segment of [1, 2, 3] as const) {
+        const node = joints[`${finger}${segment}_${side}`]!.node;
+        addEllipsoid(
+          `finger_${finger.toLowerCase()}_${segment}_${side}`,
+          node,
+          matSkin,
+          width,
+          segment === 3 ? 0.029 : 0.034,
+          0.018,
+          new Vector3(0, -0.014, 0),
+          12
+        );
+      }
+    }
+    // A subtle wrist tendon strip makes the wrist/palm transition read as human rather than a mitten.
+    addEllipsoid('wrist_tendon_' + side, handNode, matSkin, 0.058, 0.052, 0.042, new Vector3(0, 0.015, 0.002), 16);
+  };
+  buildArm(upperArmL.node, forearmL.node, handL.node, 'L');
+  buildArm(upperArmR.node, forearmR.node, handR.node, 'R');
+
+  // Football shorts, athletic thighs, fitted socks, articulated toe joints and shaped boots.
+  const buildLeg = (
+    thighNode: TransformNode,
+    shinNode: TransformNode,
+    footNode: TransformNode,
+    toeNode: TransformNode,
+    toeTipNode: TransformNode,
+    side: 'L' | 'R'
+  ) => {
     addEllipsoid('short_leg_' + side, thighNode, matShorts, 0.16, 0.30, 0.17, new Vector3(0, -0.115, 0), 20);
     addEllipsoid('thigh_skin_' + side, thighNode, matSkin, 0.135, 0.34, 0.135, new Vector3(0, -0.305, 0), 20);
 
@@ -288,9 +347,10 @@ export function createProceduralFootballerRig(
     sockCuff.position.set(0, -0.045, 0);
     registerMesh(sockCuff, shinNode, matGoldTrim);
 
-    // Boot upper is rounded at the heel and toe; the thin outsole remains distinct.
+    // The boot's forefoot is attached to the toe joint so it can articulate during plant and push-off.
     addEllipsoid('boot_body_' + side, footNode, matBoot, 0.128, 0.092, 0.255, new Vector3(0, -0.018, 0.063), 22);
-    addEllipsoid('boot_toe_' + side, footNode, matBoot, 0.126, 0.075, 0.112, new Vector3(0, -0.022, 0.142), 18);
+    addEllipsoid('boot_toe_' + side, toeNode, matBoot, 0.126, 0.075, 0.112, new Vector3(0, -0.016, 0.032), 18);
+    addEllipsoid('boot_toe_tip_' + side, toeTipNode, matBoot, 0.084, 0.052, 0.058, new Vector3(0, -0.01, 0.018), 14);
 
     const bootSole = MeshBuilder.CreateBox(
       'boot_sole_' + side,
@@ -308,7 +368,6 @@ export function createProceduralFootballerRig(
     bootStripe.position.set(0, 0.025, 0.065);
     registerMesh(bootStripe, footNode, matGoldTrim);
 
-    // Three understated studs under the forefoot improve the football-boot silhouette.
     for (let stud = 0; stud < 3; stud++) {
       const studMesh = MeshBuilder.CreateCylinder(
         'boot_stud_' + side + '_' + stud,
@@ -319,8 +378,8 @@ export function createProceduralFootballerRig(
       registerMesh(studMesh, footNode, matGoldTrim);
     }
   };
-  buildLeg(thighL.node, shinL.node, footL.node, 'L');
-  buildLeg(thighR.node, shinR.node, footR.node, 'R');
+  buildLeg(thighL.node, shinL.node, footL.node, toeL.node, joints['ToeTip_L']!.node, 'L');
+  buildLeg(thighR.node, shinR.node, footR.node, toeR.node, joints['ToeTip_R']!.node, 'R');
 
   // --- 8 Authentic Football Skeletal AnimationGroups ---
   const fps = 30;
@@ -670,7 +729,7 @@ export function createProceduralFootballerRig(
 
   const metadata: CharacterAssetMetadata = {
     id: 'builtin_maydan_footballer',
-    name: 'MAYDAN Striker #9 (Procedural Fallback Rig)',
+    name: 'MAYDAN Faceless Athlete (53-Bone Procedural Fallback Rig)',
     sourceType: 'procedural-rig',
     fileName: null,
     licenseSummary: 'Built-in MAYDAN Procedural Fallback',
@@ -693,7 +752,7 @@ export function createProceduralFootballerRig(
     retargeting: {
       status: 'not-needed',
       method: 'Procedural Keyframe Fallback',
-      sourceRigName: 'MaydanProcedural15',
+      sourceRigName: 'MaydanProcedural53',
       sourceBoneCount: skeleton.bones.length,
       targetRigName: 'MaydanProcedural15',
       targetBoneCount: skeleton.bones.length,
