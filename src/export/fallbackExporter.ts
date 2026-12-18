@@ -133,6 +133,9 @@ export async function exportViaMediaRecorder(
   let audioSource: AudioBufferSourceNode | null = null;
   let audioIncluded = false;
   let exportedAudioDurationsMs: Record<string, number> | undefined;
+  let activeRecorder: MediaRecorder | null = null;
+  let recorderStarted = false;
+  let recordingStopPromise: Promise<Blob> | null = null;
 
   try {
     if (typeof OfflineAudioContext !== 'undefined' && typeof AudioContext !== 'undefined') {
@@ -176,6 +179,7 @@ export async function exportViaMediaRecorder(
         `mimeType=${picked.mimeType} | ${reason}`
       );
     }
+    activeRecorder = recorder;
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
@@ -198,6 +202,7 @@ export async function exportViaMediaRecorder(
       };
       recorder.onstop = () => resolve(new Blob(chunks, { type: picked.mimeType }));
     });
+    recordingStopPromise = stopPromise;
     // The recorder may fail while the animation loop is still active. Mark the rejection
     // handled immediately; the frame loop and finalizer will surface/consume it explicitly.
     void stopPromise.catch(() => undefined);
@@ -206,7 +211,7 @@ export async function exportViaMediaRecorder(
     let caches = buildRenderCaches(theme);
 
     recorder.start(200);
-    let recorderStarted = true;
+    recorderStarted = true;
     audioSource?.start(0);
 
     const startTime = performance.now();
@@ -331,15 +336,15 @@ export async function exportViaMediaRecorder(
       downgradedTo720p: false,
     };
   } finally {
-    if (recorderStarted && recorder.state !== 'inactive') {
+    if (recorderStarted && activeRecorder && activeRecorder.state !== 'inactive') {
       try {
-        recorder.stop();
+        activeRecorder.stop();
       } catch {
         // The stream may already be stopping after a MediaRecorder error.
       }
     }
-    if (recorderStarted) {
-      await stopPromise.catch(() => undefined);
+    if (recorderStarted && recordingStopPromise) {
+      await recordingStopPromise.catch(() => undefined);
     }
     try {
       audioSource?.stop();
