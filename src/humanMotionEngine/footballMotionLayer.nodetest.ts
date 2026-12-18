@@ -141,6 +141,48 @@ test('goalkeeper and defender actions produce distinct side-aware poses and dete
   }
 });
 
+test('goalkeeper catch opens and spreads fingers while punch closes both hands into fists', () => {
+  const catchPose = computeFootballMotionPose({
+    ...baseInput,
+    role: 'GK',
+    activeAction: null,
+    handAction: 'goalkeeper_claim',
+    actionProgress: 0.55,
+  });
+  const punchPose = computeFootballMotionPose({
+    ...baseInput,
+    role: 'GK',
+    activeAction: null,
+    handAction: 'goalkeeper_punch',
+    actionProgress: 0.55,
+  });
+  const divePose = computeFootballMotionPose({
+    ...baseInput,
+    role: 'GK',
+    activeAction: null,
+    handAction: 'goalkeeper_dive_left',
+    actionProgress: 0.55,
+  });
+  const blockPose = computeFootballMotionPose({
+    ...baseInput,
+    role: 'CB',
+    activeAction: null,
+    handAction: 'defender_block',
+    actionProgress: 0.55,
+  });
+
+  assert.ok((catchPose.LeftHandIndex1?.pitchDeg ?? 0) < (punchPose.LeftHandIndex1?.pitchDeg ?? 0),
+    'Keeper claim must extend fingers more than a closed punch fist');
+  assert.ok(Math.abs(catchPose.LeftHandIndex1?.yawDeg ?? 0) > Math.abs(punchPose.LeftHandIndex1?.yawDeg ?? 0),
+    'Keeper claim must visibly fan the fingers');
+  assert.ok((catchPose.LeftHandThumb1?.pitchDeg ?? 0) < 0 && (catchPose.RightHandThumb1?.pitchDeg ?? 0) < 0,
+    'Both thumbs must open around the incoming ball');
+  assert.ok(Math.abs(divePose.LeftHandIndex1?.yawDeg ?? 0) > 0,
+    'Diving goalkeeper hands must remain open and spread for reach');
+  assert.notDeepEqual(blockPose.LeftHandIndex1, punchPose.LeftHandIndex1,
+    'Defender block hand posture must not be a punch fist');
+});
+
 test('FootballMotionLayer restores its baseline and does not accumulate additive rotations', () => {
   const engine = new NullEngine();
   const scene = new Scene(engine);
