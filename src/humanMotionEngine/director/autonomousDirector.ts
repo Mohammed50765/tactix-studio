@@ -1,3 +1,4 @@
+import { CMU_SOCCER_KICK_CONTACT_DELAY_SEC } from '../animationLibrary';
 import { AnalyzedRoleSpec, FootballProductionPlan, TacticalConceptId } from './footballIntelligence';
 import {
   createSceneGraphPlayer,
@@ -35,6 +36,33 @@ interface DirectedConceptChoreography {
 
 function headingBetween(ax: number, az: number, bx: number, bz: number): number {
   return Number(((Math.atan2(bx - ax, bz - az) * 180) / Math.PI).toFixed(1));
+}
+
+function distanceAlongShotPath(
+  startX: number,
+  startZ: number,
+  targetX: number,
+  targetZ: number,
+  actorX: number,
+  actorZ: number
+): number {
+  const dx = targetX - startX;
+  const dz = targetZ - startZ;
+  const length = Math.hypot(dx, dz);
+  if (length < 0.05) return Math.hypot(actorX - startX, actorZ - startZ);
+  const t = Math.max(0, Math.min(1, ((actorX - startX) * dx + (actorZ - startZ) * dz) / (length * length)));
+  return length * t;
+}
+
+function scriptedDefensiveContactDelay(action: SceneGraphActionNode['type']): number {
+  switch (action) {
+    case 'goalkeeper_save': return (27 / 30) * 0.58;
+    case 'goalkeeper_claim': return (23 / 30) * 0.52;
+    case 'goalkeeper_punch': return (21 / 30) * 0.61;
+    case 'defender_block': return (21 / 30) * 0.56;
+    case 'defender_tackle': return (27 / 30) * 0.58;
+    default: return 0;
+  }
 }
 
 function buildChoreographyForConcept(
@@ -524,6 +552,84 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
         clipOrMethodLabel: metadata.clipOrMethodLabel,
         noteEn: 'Release the shot toward the defended goal before the defender blocks it',
       });
+    }
+  }
+
+  // Re-time defensive contacts from the actual shot release and projected ball travel,
+  // rather than placing them at arbitrary beat midpoints. The goalkeeper/defender animation
+  // marker is then crossed when the ball is physically expected in that player's contact radius.
+  const goalkeeperSet = actions.find((action) => action.type === 'goalkeeper_set');
+  if (goalkeeperSet) goalkeeperSet.timeSec = Math.min(goalkeeperSet.timeSec, 0.28);
+
+  if (plan.conceptId === 'goalkeeper-save-sequence') {
+    const save = actions.find((action) =>
+      action.type === 'goalkeeper_save' || action.type === 'goalkeeper_claim' || action.type === 'goalkeeper_punch'
+    );
+    const shot = actions
+      .filter((action) => action.type === 'shoot' && (!save || action.timeSec < save.timeSec))
+      .sort((a, b) => b.timeSec - a.timeSec)[0];
+    const keeper = choreography.players.find((player) => player.role === 'GK');
+    if (save && shot && keeper) {
+      const projectedDistance = distanceAlongShotPath(
+        choreography.ballStartX,
+        choreography.ballStartZ,
+        shot.targetX ?? keeper.startX,
+        shot.targetZ ?? keeper.startZ,
+        keeper.startX,
+        keeper.startZ
+      );
+      const flightSec = Math.max(0.08, projectedDistance / Math.max(12, shot.powerMps ?? 21.8));
+      const contactDelay = scriptedDefensiveContactDelay(save.type);
+      save.timeSec = Number(Math.max(
+        shot.timeSec + 0.04,
+        shot.timeSec + CMU_SOCCER_KICK_CONTACT_DELAY_SEC + flightSec - contactDelay
+      ).toFixed(3));
+
+      // A catch/punch needs an aerial ball trajectory; a low dive-save keeps a driven shot.
+      if (save.type === 'goalkeeper_claim') {
+        shot.loftMps = Math.max(3.0, shot.loftMps ?? 0);
+        shot.powerMps = Math.min(20.5, shot.powerMps ?? 20.5);
+      } else if (save.type === 'goalkeeper_punch') {
+        shot.loftMps = Math.max(2.2, shot.loftMps ?? 0);
+      }
+    }
+  } else if (plan.conceptId === 'defender-tackle-sequence') {
+    const tackle = actions.find((action) => action.type === 'defender_tackle');
+    const block = actions.find((action) => action.type === 'defender_block');
+    const clearance = actions.find((action) => action.type === 'defender_clear');
+    const defender = choreography.players.find((player) => player.id === (tackle ?? block ?? clearance)?.actorId);
+    if (block && defender) {
+      const shot = actions
+        .filter((action) => action.type === 'shoot' && action.timeSec < block.timeSec)
+        .sort((a, b) => b.timeSec - a.timeSec)[0];
+      if (shot) {
+        const projectedDistance = distanceAlongShotPath(
+          choreography.ballStartX,
+          choreography.ballStartZ,
+          shot.targetX ?? 0,
+          shot.targetZ ?? 0,
+          defender.startX,
+          defender.startZ
+        );
+        const flightSec = Math.max(0.04, projectedDistance / Math.max(12, shot.powerMps ?? 20.5));
+        block.timeSec = Number(Math.max(
+          shot.timeSec + 0.04,
+          shot.timeSec + CMU_SOCCER_KICK_CONTACT_DELAY_SEC + flightSec - scriptedDefensiveContactDelay('defender_block')
+        ).toFixed(3));
+      }
+    }
+    if (tackle) {
+      const attackerDrive = actions
+        .filter((action) => action.actorId !== tackle.actorId && action.type === 'move')
+        .sort((a, b) => a.timeSec - b.timeSec)[0];
+      if (attackerDrive) tackle.timeSec = Number((attackerDrive.timeSec + 0.22).toFixed(3));
+    }
+    if (clearance) {
+      clearance.timeSec = Number((
+        (tackle?.timeSec ?? block?.timeSec ?? clearance.timeSec) +
+        (tackle ? scriptedDefensiveContactDelay('defender_tackle') : scriptedDefensiveContactDelay('defender_block')) +
+        0.34
+      ).toFixed(3));
     }
   }
 
