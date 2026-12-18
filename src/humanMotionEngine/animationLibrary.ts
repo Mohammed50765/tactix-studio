@@ -27,6 +27,13 @@ export interface UnavailableAnimationGap {
 }
 
 /**
+ * The verified CMU soccer strike BVH has 42 frames at 30 Hz; its measured contact marker
+ * is frame 26 of the 41-frame interval. Used by the autonomous director to line keeper
+ * and defender contact windows up with the actual shot release instead of beat percentages.
+ */
+export const CMU_SOCCER_KICK_CONTACT_DELAY_SEC = 26 * 0.033333;
+
+/**
  * Verified CMU Graphics Lab Optical Motion Capture BVH catalog (stored locally under /public/assets/human-motion/cmu/).
  * Every entry is genuine optical mocap (CMU + Bruce Hahn cgspeed unrestricted BVH release) — never procedural.
  */
