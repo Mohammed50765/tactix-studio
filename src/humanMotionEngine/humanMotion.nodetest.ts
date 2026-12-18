@@ -2887,7 +2887,37 @@ test('Phase 1 Regression — Quaternion shortest-path blending, paused seek-resu
     ctrl.update(1.5, 0, { deterministicReplay: true });
     assert.equal(ctrl.getActiveOneShotState().state, null);
 
-    // 3. Rig-less controller (0 clips) one-shot timer clears activeOneShotState on completion
+    // 3. Main skinned rigs without keeper mocap must use the timed procedural overlay,
+    // not silently activate Idle as a fake goalkeeper animation.
+    const keeperOnlyFallback = new AnimationController();
+    const keeperIdle = new AnimationGroup('UAL_Idle_Loop', scene);
+    const keeperIdleAnim = new Animation(
+      'keeper_idle_test',
+      'rotationQuaternion',
+      30,
+      Animation.ANIMATIONTYPE_QUATERNION,
+      Animation.ANIMATIONLOOPMODE_CYCLE
+    );
+    keeperIdleAnim.setKeys([
+      { frame: 0, value: Quaternion.Identity() },
+      { frame: 30, value: Quaternion.Identity() },
+    ]);
+    keeperIdle.addTargetedAnimation(keeperIdleAnim, targetNode);
+    keeperIdle.normalize(0, 30);
+    keeperOnlyFallback.bindAnimationGroups([keeperIdle]);
+    const diveFallback = keeperOnlyFallback.triggerOneShot('goalkeeper_dive_right', true);
+    assert.equal(diveFallback.clipName, null, 'No goalkeeper mocap clip must not be replaced by Idle');
+    assert.equal(diveFallback.durationSec, 0.92, 'Goalkeeper dive must use its dedicated action clock');
+    assert.equal(keeperOnlyFallback.getActiveOneShotState().state, 'goalkeeper_dive_right');
+    assert.equal(keeperOnlyFallback.getActiveOneShotState().normalizedTime, 0);
+    keeperOnlyFallback.update(0.46, 0, { deterministicReplay: true });
+    assert.ok(
+      Math.abs(keeperOnlyFallback.getActiveOneShotState().normalizedTime - 0.5) < 0.02,
+      'Goalkeeper procedural pose and ball contact clock must advance on the 0.92s dive timeline'
+    );
+    keeperOnlyFallback.dispose();
+
+    // 4. Rig-less controller (0 clips) one-shot timer clears activeOneShotState on completion
     const emptyCtrl = new AnimationController();
     emptyCtrl.triggerOneShot('pass', true);
     assert.equal(emptyCtrl.getActiveOneShotState().state, 'pass');
@@ -2896,7 +2926,7 @@ test('Phase 1 Regression — Quaternion shortest-path blending, paused seek-resu
     emptyCtrl.dispose();
     ctrl.dispose();
 
-    // 4. Elevated actor anchor must NOT corrupt Foot IK rest soleOffsetM measurement
+    // 5. Elevated actor anchor must NOT corrupt Foot IK rest soleOffsetM measurement
     const anchor = new TransformNode('actor_anchor_elevated', scene);
     anchor.position.y = 2.0;
     const hips = new TransformNode('Hips', scene);
