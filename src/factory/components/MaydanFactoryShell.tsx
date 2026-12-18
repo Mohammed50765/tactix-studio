@@ -963,7 +963,6 @@ export const MaydanFactoryShell: React.FC = () => {
             >
               <LazyHumanMotionWorkspace
                 initialLang={reelLanguage === 'en' ? 'en' : 'ar'}
-                onOpenTacticalDiscStudio={() => setActiveTab('classic')}
               />
             </Suspense>
           </div>
