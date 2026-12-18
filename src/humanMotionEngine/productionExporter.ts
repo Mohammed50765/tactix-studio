@@ -5,6 +5,7 @@ import {
   H264_LEVEL_42_CODECS,
 } from '../export/mp4Exporter';
 import { ProductionViewportAspect } from './types';
+import { computeFrameDelayMs } from '../export/frameCadence';
 
 const EXPORT_H264_CODEC_CANDIDATES = [
   ...H264_LEVEL_42_CODECS,
@@ -58,6 +59,8 @@ export interface Human3DExportOptions {
   filenameBase?: string;
   audioBuffer?: AudioBuffer | null;
   onProgress?: (percent: number, phase: string) => void;
+  /** Reset stateful simulation callbacks to frame zero before retrying with MediaRecorder. */
+  onFallback?: (reason: unknown) => void;
   /**
    * Renders the exact deterministic scene state at `frameTimeSec = frameIndex / fps`
    * (starting at frameIndex = 0, frameTimeSec = 0.0).
@@ -353,9 +356,10 @@ export async function exportHumanMotion3DVideo(
       videoSource.close();
       audioSource?.close();
       await output.cancel().catch(() => undefined);
+      options.onFallback?.(error);
       options.onProgress?.(
         1,
-        `MP4 encoder unavailable; switching to WebM fallback: ${error instanceof Error ? error.message : String(error)}`
+        `MP4 encoder unavailable; resetting the timeline and switching to WebM fallback: ${error instanceof Error ? error.message : String(error)}`
       );
     }
   }
@@ -435,6 +439,7 @@ export async function exportHumanMotion3DVideo(
   try {
     recorder.start(200);
     recorderStarted = true;
+    const captureStartedAtMs = performance.now();
     if (audioSource && audioBuffer) {
       try {
         const clipDuration = Math.min(durationSec, audioBuffer.duration);
@@ -459,7 +464,10 @@ export async function exportHumanMotion3DVideo(
           `Recording WebM (${i + 1}/${totalFrames})`
         );
       }
-      await new Promise((r) => setTimeout(r, Math.round(1000 / fps)));
+      const delayMs = computeFrameDelayMs(captureStartedAtMs, i, fps, performance.now());
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
     }
 
     recorder.stop();

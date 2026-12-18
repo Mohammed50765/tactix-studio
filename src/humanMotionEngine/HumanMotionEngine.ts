@@ -1029,38 +1029,6 @@ export class HumanMotionEngine {
     const exportBounds = scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
 
     try {
-      // Initialize deterministic t = 0 baseline for export
-      this.scenarioEngine.resetTimeline();
-      resetScenarioActorsAndBall(
-        this.scenarioEngine,
-        this.actors,
-        this.ballEngine,
-        this.sceneManager.ballNode,
-        this.sceneManager.ballShadowDisc,
-        this.coopState
-      );
-
-      if (isSinglePlayerLab) {
-        this.movementController.reset();
-        this.movementController.setPaused(false);
-        this.movementController.setDrill(savedPreview.activeDrillId);
-        this.focusActorId = 'player_1';
-        this.cameraPreset = savedPreview.cameraPreset;
-        this.sceneManager.setCameraPreset(
-          this.cameraPreset,
-          this.computeCameraFocusPoint(),
-          false
-        );
-      } else {
-        this.focusActorId = scenario.cameraCues[0]?.focusActorId ?? 'centroid';
-        this.cameraPreset = scenario.cameraCues[0]?.preset ?? 'broadcast';
-        this.sceneManager.setCameraPreset(
-          this.cameraPreset,
-          this.computeCameraFocusPoint(),
-          false
-        );
-      }
-
       const exportTimelineCtx = {
         scenarioEngine: this.scenarioEngine,
         actors: this.actors,
@@ -1082,6 +1050,41 @@ export class HumanMotionEngine {
       };
 
       let simStepsExecuted = 0;
+
+      const resetDeterministicExportBaseline = (): void => {
+        this.scenarioEngine.resetTimeline();
+        resetScenarioActorsAndBall(
+          this.scenarioEngine,
+          this.actors,
+          this.ballEngine,
+          this.sceneManager?.ballNode ?? null,
+          this.sceneManager?.ballShadowDisc ?? null,
+          this.coopState
+        );
+        this.scenarioStepAccumulator = 0;
+        simStepsExecuted = 0;
+        this.normTimeMap.clear();
+
+        if (isSinglePlayerLab) {
+          this.movementController.reset();
+          this.movementController.setPaused(false);
+          this.movementController.setDrill(savedPreview.activeDrillId);
+          this.focusActorId = 'player_1';
+          this.cameraPreset = savedPreview.cameraPreset;
+        } else {
+          this.focusActorId = scenario.cameraCues[0]?.focusActorId ?? 'centroid';
+          this.cameraPreset = scenario.cameraCues[0]?.preset ?? 'broadcast';
+        }
+
+        this.sceneManager?.setCameraPreset(
+          this.cameraPreset,
+          this.computeCameraFocusPoint(),
+          false
+        );
+      };
+
+      // Establish the deterministic t = 0 state once, and reuse the same reset path on fallback.
+      resetDeterministicExportBaseline();
 
       const stepDeterministicSinglePlayer = (stepDt: number) => {
         const loc = this.movementController.step(stepDt, null, null);
@@ -1133,6 +1136,7 @@ export class HumanMotionEngine {
         audioBuffer: opts.audioBuffer ?? null,
         renderOverlay: opts.renderOverlay,
         onProgress: opts.onProgress,
+        onFallback: () => resetDeterministicExportBaseline(),
         renderFrameAtTime: (frameIndex, frameTimeSec, frameDtSec) => {
           if (!this.sceneManager || this.disposed) return;
 
