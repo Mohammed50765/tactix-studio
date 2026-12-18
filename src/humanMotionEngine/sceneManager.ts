@@ -129,7 +129,7 @@ export class SceneManager {
     this.scene.clearColor = new Color4(0.032, 0.042, 0.058, 1);
     this.scene.ambientColor = new Color3(0.22, 0.25, 0.3);
 
-    // 3-Point Broadcast Stadium Lighting (calibrated for matte porcelain mannequin + obsidian/gold kit)
+    // 3-Point Broadcast Stadium Lighting (calibrated for natural faceless skin + Obsidian/Gold kit)
     this.hemiLight = new HemisphericLight('stadium_ambient', new Vector3(0, 1, 0), this.scene);
     this.hemiLight.intensity = 0.72;
     this.hemiLight.diffuse = new Color3(0.95, 0.97, 1.0);
