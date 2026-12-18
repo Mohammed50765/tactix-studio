@@ -165,7 +165,9 @@ export class CharacterActor {
         ev.type === 'goalkeeper-punch-contact' ||
         ev.type === 'defender-block-contact' ||
         ev.type === 'defender-tackle-contact' ||
-        ev.type === 'defender-intercept-contact'
+        ev.type === 'defender-intercept-contact' ||
+        ev.type === 'defender-clear-contact' ||
+        ev.type === 'header-contact'
       ) {
         this.callbacks?.onAnimationContact?.(this.id);
       }
