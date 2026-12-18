@@ -642,7 +642,68 @@ export function createProceduralFootballerRig(
   ]);
   animationGroups.push(kickGroup);
 
-  // 7. Receive (0.7s first-touch cushion stance)
+  // 7. Pass (0.7s controlled inside-foot push, with mirrored left/right contact variants).
+  const buildPassGroup = (foot: 'left' | 'right'): AnimationGroup => {
+    const isRight = foot === 'right';
+    const name = isRight ? 'Pass' : 'Pass_Left';
+    const swingThigh = isRight ? thighR.node : thighL.node;
+    const swingShin = isRight ? shinR.node : shinL.node;
+    const supportThigh = isRight ? thighL.node : thighR.node;
+    const supportShin = isRight ? shinL.node : shinR.node;
+    const side = isRight ? 1 : -1;
+    const group = new AnimationGroup(name, scene);
+
+    addPosTrack(group, name + '_hips', hips.node, fps, [
+      { frame: 0, x: 0, y: 0.92, z: 0 },
+      { frame: 6, x: -side * 0.035, y: 0.87, z: -0.035 },
+      { frame: 11, x: 0, y: 0.90, z: 0.045 },
+      { frame: 21, x: 0, y: 0.92, z: 0 },
+    ]);
+    addQuatTrack(group, name + '_chest', chest.node, fps, [
+      { frame: 0, rx: 6, ry: -side * 5, rz: 0 },
+      { frame: 6, rx: -3, ry: side * 12, rz: -side * 4 },
+      { frame: 11, rx: 8, ry: -side * 9, rz: side * 5 },
+      { frame: 21, rx: 4, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_swing_thigh', swingThigh, fps, [
+      { frame: 0, rx: -8, ry: 0, rz: side * 3 },
+      { frame: 6, rx: 24, ry: 0, rz: side * 5 },
+      { frame: 11, rx: -42, ry: side * 5, rz: side * 2 },
+      { frame: 21, rx: -7, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_swing_shin', swingShin, fps, [
+      { frame: 0, rx: 16, ry: 0, rz: 0 },
+      { frame: 6, rx: 58, ry: 0, rz: 0 },
+      { frame: 11, rx: 10, ry: 0, rz: 0 },
+      { frame: 21, rx: 15, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_support_thigh', supportThigh, fps, [
+      { frame: 0, rx: -11, ry: 0, rz: -side * 4 },
+      { frame: 11, rx: -18, ry: 0, rz: -side * 6 },
+      { frame: 21, rx: -8, ry: 0, rz: -side * 2 },
+    ]);
+    addQuatTrack(group, name + '_support_shin', supportShin, fps, [
+      { frame: 0, rx: 18, ry: 0, rz: 0 },
+      { frame: 11, rx: 25, ry: 0, rz: 0 },
+      { frame: 21, rx: 14, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_armL', upperArmL.node, fps, [
+      { frame: 0, rx: 2, ry: 0, rz: -17 },
+      { frame: 6, rx: -18, ry: 0, rz: -31 * side },
+      { frame: 11, rx: 13, ry: 0, rz: -24 },
+      { frame: 21, rx: 5, ry: 0, rz: -11 },
+    ]);
+    addQuatTrack(group, name + '_armR', upperArmR.node, fps, [
+      { frame: 0, rx: 2, ry: 0, rz: 17 },
+      { frame: 6, rx: -18, ry: 0, rz: 31 * side },
+      { frame: 11, rx: 13, ry: 0, rz: 24 },
+      { frame: 21, rx: 5, ry: 0, rz: 11 },
+    ]);
+    return group;
+  };
+  animationGroups.push(buildPassGroup('right'), buildPassGroup('left'));
+
+  // 8. Receive (0.7s first-touch cushion stance)
   const receiveGroup = new AnimationGroup('Receive', scene);
   addPosTrack(receiveGroup, 'rec_hips', hips.node, fps, [
     { frame: 0, x: 0, y: 0.92, z: 0 },
@@ -676,7 +737,7 @@ export function createProceduralFootballerRig(
   ]);
   animationGroups.push(receiveGroup);
 
-  // 8. Press_Jockey (low defensive crouch & active shuffle)
+  // 9. Press_Jockey (low defensive crouch & active shuffle)
   const jockeyGroup = new AnimationGroup('Press_Jockey', scene);
   addPosTrack(jockeyGroup, 'jock_hips', hips.node, fps, [
     { frame: 0, x: 0, y: 0.81, z: 0 },
@@ -777,14 +838,16 @@ export function createProceduralFootballerRig(
                   ? ('turn_right' as const)
                   : g.name === 'Kick'
                     ? ('kick' as const)
-                    : g.name === 'Receive'
+                    : g.name === 'Pass' || g.name === 'Pass_Left'
+                      ? ('pass' as const)
+                      : g.name === 'Receive'
                       ? ('receive' as const)
                       : ('jockey' as const);
-      const isOneShot = mappedState === 'kick' || mappedState === 'receive';
+      const isOneShot = mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive';
       return {
         clipName: g.name,
         category:
-          mappedState === 'kick' || mappedState === 'receive'
+          mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive'
             ? ('football-attack' as const)
             : mappedState === 'jockey'
               ? ('football-defense' as const)
@@ -806,7 +869,9 @@ export function createProceduralFootballerRig(
         contactEvents:
           mappedState === 'kick'
             ? [{ id: 'proc_kick_contact', type: 'shot-release' as const, normalizedTime: 0.45, foot: 'right' as const }]
-            : mappedState === 'receive'
+            : mappedState === 'pass'
+              ? [{ id: g.name === 'Pass_Left' ? 'proc_pass_left_contact' : 'proc_pass_right_contact', type: 'pass-release' as const, normalizedTime: 0.47, foot: g.name === 'Pass_Left' ? 'left' as const : 'right' as const }]
+              : mappedState === 'receive'
               ? [{ id: 'proc_receive_contact', type: 'ball-trap' as const, normalizedTime: 0.4, foot: 'right' as const }]
               : [],
       };
