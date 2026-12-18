@@ -73,6 +73,8 @@ export class BallInteractionEngine {
   ): void {
     this.state = createInitialBallState(x, z, ownerActorId);
     this.pendingActions = [];
+    this.pendingActionByActorId.clear();
+    this.actorById.clear();
     this.nextActionSeq = 1;
     if (ballNode) {
       ballNode.position.set(this.state.x, this.state.y, this.state.z);
@@ -91,7 +93,8 @@ export class BallInteractionEngine {
   }
 
   public getPendingActionForActor(actorId: string): PendingFootballContactAction | null {
-    return this.pendingActions.find((a) => a.actorId === actorId && !a.executed) ?? null;
+    const action = this.pendingActionByActorId.get(actorId);
+    return action && !action.executed ? action : null;
   }
 
   public queueContactAction(params: {
@@ -106,8 +109,12 @@ export class BallInteractionEngine {
     contactNormalizedTime: number;
     fallbackDurationSec: number;
   }): PendingFootballContactAction {
-    // Replace any unexecuted action for this actor
-    this.pendingActions = this.pendingActions.filter((a) => a.actorId !== params.actorId);
+    // One pending contact action per actor; replace it in-place without allocating a filtered array.
+    const previous = this.pendingActionByActorId.get(params.actorId);
+    if (previous) {
+      const previousIndex = this.pendingActions.indexOf(previous);
+      if (previousIndex >= 0) this.pendingActions.splice(previousIndex, 1);
+    }
     const action: PendingFootballContactAction = {
       id: `act_${this.nextActionSeq++}`,
       actorId: params.actorId,
@@ -124,6 +131,7 @@ export class BallInteractionEngine {
       executed: false,
     };
     this.pendingActions.push(action);
+    this.pendingActionByActorId.set(action.actorId, action);
     return action;
   }
 
@@ -134,8 +142,8 @@ export class BallInteractionEngine {
     actorId: string,
     actors: BallActorProxy[]
   ): boolean {
-    const action = this.pendingActions.find((a) => a.actorId === actorId && !a.executed);
-    if (!action) return false;
+    const action = this.pendingActionByActorId.get(actorId);
+    if (!action || action.executed) return false;
     const actor = actors.find((a) => a.id === actorId);
     if (!actor || !this.doesActorClipMatchAction(actor, action)) return false;
 
