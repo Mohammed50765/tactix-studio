@@ -28,6 +28,26 @@ export interface DribbleStepInput {
   leftFootTouchWindow: boolean;
 }
 
+const SUPPORTED_DRIBBLE_STYLES = new Set<DribbleStyle>([
+  'close-control',
+  'sprint-push',
+  'inside-cut',
+  'outside-cut',
+  'body-feint',
+  'stepover',
+  'stop-and-go',
+  'cut-inside',
+  'cut-outside',
+  'shield-carry',
+  'turn-with-ball',
+  'beat-defender',
+  'heavy-touch-recover',
+]);
+
+function clampFiniteInput(value: number, fallback: number, min: number, max: number): number {
+  return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
 /**
  * Resolves authentic football dribbling mechanics across all 13 discrete dribble styles
  * (close-control with alternating L/R boot weave, sprint push, inside/outside cut,
@@ -35,48 +55,27 @@ export interface DribbleStepInput {
  * shield-carry, turn-with-ball, beat-defender, and heavy-touch knock-ahead + recovery).
  */
 export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhysicsTuning {
-  const safeNumber = (value: number, fallback: number, min: number, max: number): number =>
-    Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
-  const supportedStyles: DribbleStyle[] = [
-    'close-control',
-    'sprint-push',
-    'inside-cut',
-    'outside-cut',
-    'body-feint',
-    'stepover',
-    'stop-and-go',
-    'cut-inside',
-    'cut-outside',
-    'shield-carry',
-    'turn-with-ball',
-    'beat-defender',
-    'heavy-touch-recover',
-  ];
-  const safeInput: DribbleStepInput = {
-    ...input,
-    style: supportedStyles.includes(input.style) ? input.style : 'close-control',
-    ownerSpeedMps: safeNumber(input.ownerSpeedMps, 0, 0, 8.4),
-    turnRateDegPerSec: safeNumber(input.turnRateDegPerSec, 0, -360, 360),
-    stridePhase: safeNumber(input.stridePhase, 0, 0, 1),
-    forwardDistM: safeNumber(input.forwardDistM, 0, -20, 20),
-    lateralDistM: safeNumber(input.lateralDistM, 0, -20, 20),
-    nearestOpponentDistM: safeNumber(input.nearestOpponentDistM, 100, 0, 100),
-    nearestOpponentLatSign: safeNumber(input.nearestOpponentLatSign, 0, -1, 1),
-    activeRightSide: input.activeRightSide === true,
-    rightFootTouchWindow: input.rightFootTouchWindow === true,
-    leftFootTouchWindow: input.leftFootTouchWindow === true,
-  };
-  const speedFrac = Math.min(1, safeInput.ownerSpeedMps / 8.4);
-  const alternatingSign = safeInput.leftFootTouchWindow ? -0.14 : safeInput.rightFootTouchWindow ? 0.14 : 0.08;
+  // Keep hot-path normalization allocation-free: static style lookup and scalar locals only.
+  const style = SUPPORTED_DRIBBLE_STYLES.has(input.style) ? input.style : 'close-control';
+  const ownerSpeedMps = clampFiniteInput(input.ownerSpeedMps, 0, 0, 8.4);
+  const turnRateDegPerSec = clampFiniteInput(input.turnRateDegPerSec, 0, -360, 360);
+  const stridePhase = clampFiniteInput(input.stridePhase, 0, 0, 1);
+  const nearestOpponentDistM = clampFiniteInput(input.nearestOpponentDistM, 100, 0, 100);
+  const nearestOpponentLatSign = clampFiniteInput(input.nearestOpponentLatSign, 0, -1, 1);
+  const activeRightSide = input.activeRightSide === true;
+  const rightFootTouchWindow = input.rightFootTouchWindow === true;
+  const leftFootTouchWindow = input.leftFootTouchWindow === true;
+  const speedFrac = Math.min(1, ownerSpeedMps / 8.4);
+  const alternatingSign = leftFootTouchWindow ? -0.14 : rightFootTouchWindow ? 0.14 : 0.08;
   const turnSign =
-    safeInput.turnRateDegPerSec < -14 ? -1 : safeInput.turnRateDegPerSec > 14 ? 1 : 0;
+    turnRateDegPerSec < -14 ? -1 : turnRateDegPerSec > 14 ? 1 : 0;
 
-  switch (safeInput.style) {
+  switch (style) {
     case 'close-control':
       return {
         desiredAheadM: 0.62 + speedFrac * 0.24,
         touchTriggerAheadM: 0.64 + speedFrac * 0.22,
-        cooldownSec: safeInput.ownerSpeedMps > 4.8 ? 0.25 : 0.29,
+        cooldownSec: ownerSpeedMps > 4.8 ? 0.25 : 0.29,
         pushMultiplier: 1.2 + 0.08 * speedFrac,
         pushAdditiveMps: 0.62,
         sideBiasM: alternatingSign,
@@ -137,7 +136,7 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     }
 
     case 'body-feint': {
-      const evadeSign = safeInput.nearestOpponentDistM < 4.5 ? -safeInput.nearestOpponentLatSign : 1;
+      const evadeSign = nearestOpponentDistM < 4.5 ? -nearestOpponentLatSign : 1;
       return {
         desiredAheadM: 0.66 + speedFrac * 0.16,
         touchTriggerAheadM: 0.66,
@@ -155,7 +154,7 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'stepover': {
       // Hovering foot waves over ball, then explodes onto opposite side
-      const evadeSign = safeInput.nearestOpponentDistM < 5.0 ? -safeInput.nearestOpponentLatSign : -1;
+      const evadeSign = nearestOpponentDistM < 5.0 ? -nearestOpponentLatSign : -1;
       return {
         desiredAheadM: 0.62 + speedFrac * 0.2,
         touchTriggerAheadM: 0.64,
@@ -173,7 +172,7 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'stop-and-go': {
       const isHesitationBeat =
-        safeInput.stridePhase > 0.36 && safeInput.stridePhase < 0.62 && safeInput.ownerSpeedMps < 3.6;
+        stridePhase > 0.36 && stridePhase < 0.62 && ownerSpeedMps < 3.6;
       return {
         desiredAheadM: isHesitationBeat ? 0.48 : 0.92 + speedFrac * 0.22,
         touchTriggerAheadM: isHesitationBeat ? 0.52 : 0.78,
@@ -196,8 +195,8 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
         cooldownSec: 0.19,
         pushMultiplier: 1.18,
         pushAdditiveMps: 0.62,
-        sideBiasM: (safeInput.activeRightSide ? -1 : 1) * 0.25,
-        curveSpin: (safeInput.activeRightSide ? -1 : 1) * -2.2,
+        sideBiasM: (activeRightSide ? -1 : 1) * 0.25,
+        curveSpin: (activeRightSide ? -1 : 1) * -2.2,
         maxLeashM: 1.16,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
@@ -211,8 +210,8 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
         cooldownSec: 0.22,
         pushMultiplier: 1.26,
         pushAdditiveMps: 0.74,
-        sideBiasM: (safeInput.activeRightSide ? 1 : -1) * 0.24,
-        curveSpin: (safeInput.activeRightSide ? 1 : -1) * 1.6,
+        sideBiasM: (activeRightSide ? 1 : -1) * 0.24,
+        curveSpin: (activeRightSide ? 1 : -1) * 1.6,
         maxLeashM: 1.32,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
@@ -226,7 +225,7 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
         cooldownSec: 0.18,
         pushMultiplier: 1.04,
         pushAdditiveMps: 0.34,
-        sideBiasM: -safeInput.nearestOpponentLatSign * 0.26,
+        sideBiasM: -nearestOpponentLatSign * 0.26,
         curveSpin: 0,
         maxLeashM: 0.92,
         isHeavyKnock: false,
@@ -250,7 +249,7 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
       };
 
     case 'beat-defender': {
-      const evadeSign = safeInput.nearestOpponentDistM < 5.5 ? -safeInput.nearestOpponentLatSign : 1;
+      const evadeSign = nearestOpponentDistM < 5.5 ? -nearestOpponentLatSign : 1;
       return {
         desiredAheadM: 0.86 + speedFrac * 0.22,
         touchTriggerAheadM: 0.76,
