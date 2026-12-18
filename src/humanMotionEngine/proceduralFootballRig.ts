@@ -642,7 +642,57 @@ export function createProceduralFootballerRig(
   ]);
   animationGroups.push(kickGroup);
 
-  // 7. Pass (0.7s controlled inside-foot push, with mirrored left/right contact variants).
+  // Mirrored left-foot strike keeps preferred-foot contact selection biomechanically correct.
+  const kickLeftGroup = new AnimationGroup('Kick_Left', scene);
+  addPosTrack(kickLeftGroup, 'kick_left_hips', hips.node, fps, [
+    { frame: 0, x: 0, y: 0.92, z: 0 },
+    { frame: 7, x: 0.05, y: 0.89, z: -0.04 },
+    { frame: 12, x: 0, y: 0.91, z: 0.05 },
+    { frame: 21, x: 0, y: 0.93, z: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_chest', chest.node, fps, [
+    { frame: 0, rx: 8, ry: 10, rz: 0 },
+    { frame: 7, rx: -10, ry: -22, rz: 8 },
+    { frame: 12, rx: 16, ry: 26, rz: -10 },
+    { frame: 21, rx: 6, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_thigh', thighL.node, fps, [
+    { frame: 0, rx: -10, ry: 0, rz: -8 },
+    { frame: 7, rx: 46, ry: 0, rz: -8 },
+    { frame: 12, rx: -68, ry: 10, rz: -4 },
+    { frame: 21, rx: -8, ry: 0, rz: -3 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_shin', shinL.node, fps, [
+    { frame: 0, rx: 18, ry: 0, rz: 0 },
+    { frame: 7, rx: 78, ry: 0, rz: 0 },
+    { frame: 12, rx: 6, ry: 0, rz: 0 },
+    { frame: 21, rx: 14, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_right_support_thigh', thighR.node, fps, [
+    { frame: 0, rx: -12, ry: 0, rz: 6 },
+    { frame: 12, rx: -22, ry: 0, rz: 12 },
+    { frame: 21, rx: -8, ry: 0, rz: 3 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_right_support_shin', shinR.node, fps, [
+    { frame: 0, rx: 22, ry: 0, rz: 0 },
+    { frame: 12, rx: 32, ry: 0, rz: 0 },
+    { frame: 21, rx: 14, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_armL', upperArmL.node, fps, [
+    { frame: 0, rx: 10, ry: 0, rz: -18 },
+    { frame: 7, rx: 28, ry: 0, rz: -28 },
+    { frame: 12, rx: -34, ry: 0, rz: -38 },
+    { frame: 21, rx: 6, ry: 0, rz: -10 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_armR', upperArmR.node, fps, [
+    { frame: 0, rx: 10, ry: 0, rz: 18 },
+    { frame: 7, rx: -40, ry: 0, rz: 42 },
+    { frame: 12, rx: 28, ry: 0, rz: 30 },
+    { frame: 21, rx: 6, ry: 0, rz: 10 },
+  ]);
+  animationGroups.push(kickLeftGroup);
+
+  // 8. Pass (0.7s controlled inside-foot push, with mirrored left/right contact variants).
   const buildPassGroup = (foot: 'left' | 'right'): AnimationGroup => {
     const isRight = foot === 'right';
     const name = isRight ? 'Pass' : 'Pass_Left';
@@ -836,7 +886,7 @@ export function createProceduralFootballerRig(
                 ? ('turn_left' as const)
                 : g.name === 'Turn_Right'
                   ? ('turn_right' as const)
-                  : g.name === 'Kick'
+                  : (g.name === 'Kick' || g.name === 'Kick_Left')
                     ? ('kick' as const)
                     : g.name === 'Pass' || g.name === 'Pass_Left'
                       ? ('pass' as const)
@@ -868,7 +918,7 @@ export function createProceduralFootballerRig(
           g.name === 'Jog' ? 4.6 : g.name === 'Sprint' ? 8.4 : g.name === 'Press_Jockey' ? 3.4 : 0,
         contactEvents:
           mappedState === 'kick'
-            ? [{ id: 'proc_kick_contact', type: 'shot-release' as const, normalizedTime: 0.45, foot: 'right' as const }]
+            ? [{ id: g.name === 'Kick_Left' ? 'proc_kick_left_contact' : 'proc_kick_right_contact', type: 'shot-release' as const, normalizedTime: 0.45, foot: g.name === 'Kick_Left' ? 'left' as const : 'right' as const }]
             : mappedState === 'pass'
               ? [{ id: g.name === 'Pass_Left' ? 'proc_pass_left_contact' : 'proc_pass_right_contact', type: 'pass-release' as const, normalizedTime: 0.47, foot: g.name === 'Pass_Left' ? 'left' as const : 'right' as const }]
               : mappedState === 'receive'
