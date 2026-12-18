@@ -79,7 +79,7 @@ function addPosTrack(
 
 /**
  * Builds an articulated 1.80m MAYDAN humanoid footballer with a real BABYLON.Skeleton,
- * 16 hierarchical Bones linked to TransformNodes, and 8 skeletal AnimationGroups
+ * 15 hierarchical Bones linked to TransformNodes, and 8 skeletal AnimationGroups
  * so Human Motion Engine works immediately offline with zero external dependencies.
  */
 export function createProceduralFootballerRig(
@@ -114,7 +114,7 @@ export function createProceduralFootballerRig(
     return bundle;
   };
 
-  // 16-bone athletic football skeleton (~1.80m stature)
+  // 15-bone athletic football skeleton (~1.80m stature)
   const hips = createJoint('Hips', null, new Vector3(0, 0.94, 0));
   const spine = createJoint('Spine', 'Hips', new Vector3(0, 0.14, 0));
   const chest = createJoint('Chest', 'Spine', new Vector3(0, 0.24, 0));
@@ -693,7 +693,7 @@ export function createProceduralFootballerRig(
     retargeting: {
       status: 'not-needed',
       method: 'Procedural Keyframe Fallback',
-      sourceRigName: 'MaydanProcedural16',
+      sourceRigName: 'MaydanProcedural15',
       sourceBoneCount: skeleton.bones.length,
       targetRigName: 'MaydanProcedural15',
       targetBoneCount: skeleton.bones.length,
