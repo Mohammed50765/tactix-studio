@@ -101,6 +101,7 @@ test('English checks use English scene text and English scene end times', () => 
   input.totalDurationSec = 6;
   input.scenes = input.scenes.map((scene, index) => ({
     ...scene,
+    phaseLabelEn: index === 0 ? 'Draw the defender' : 'Release the third man',
     endSecEn: index === 0 ? 2.5 : 5,
     voiceLine: index === 0 ? 'Draw the defender.' : 'Release the third player.',
     onScreenText: index === 0 ? 'Draw the defender' : 'Release the third man',
