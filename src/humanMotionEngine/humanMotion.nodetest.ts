@@ -26,6 +26,7 @@ import {
   stepBallPhysics,
 } from './ballPhysicsMath';
 import { computeNormalizedBlendWeights } from './blendMath';
+import { resolveDribblePhysicsTuning } from './dribbleMath';
 import { solveBallisticPass } from './passingMath';
 import '@babylonjs/loaders/glTF';
 import { bvhEulerChannelsToBabylonQuat, parseBvhText } from './bvhParser';
@@ -3303,4 +3304,61 @@ test('Ballistic pass solver preserves valid passes and sanitizes invalid externa
   assert.equal(extreme.loftMps, 12);
   assert.equal(extreme.curveSpin, -8);
   assert.ok(extreme.flightDurationSec <= 3);
+});
+
+
+test('All football dribble styles keep finite physics tuning under malformed input', () => {
+  const styles = [
+    'close-control',
+    'sprint-push',
+    'inside-cut',
+    'outside-cut',
+    'body-feint',
+    'stepover',
+    'stop-and-go',
+    'cut-inside',
+    'cut-outside',
+    'shield-carry',
+    'turn-with-ball',
+    'beat-defender',
+    'heavy-touch-recover',
+  ] as const;
+
+  for (const style of styles) {
+    const tuning = resolveDribblePhysicsTuning({
+      style,
+      ownerSpeedMps: Number.NaN,
+      turnRateDegPerSec: Number.POSITIVE_INFINITY,
+      stridePhase: Number.NaN,
+      forwardDistM: Number.NEGATIVE_INFINITY,
+      lateralDistM: Number.NaN,
+      nearestOpponentDistM: Number.NaN,
+      nearestOpponentLatSign: Number.POSITIVE_INFINITY,
+      activeRightSide: true,
+      rightFootTouchWindow: false,
+      leftFootTouchWindow: true,
+    });
+    for (const [key, value] of Object.entries(tuning)) {
+      if (typeof value === 'number') {
+        assert.ok(Number.isFinite(value), `${style}.${key} must be finite; received ${value}`);
+      }
+    }
+  }
+
+  const unsupported = resolveDribblePhysicsTuning({
+    style: 'unsupported-style' as never,
+    ownerSpeedMps: 1000,
+    turnRateDegPerSec: -10000,
+    stridePhase: 2,
+    forwardDistM: 0,
+    lateralDistM: 0,
+    nearestOpponentDistM: 1,
+    nearestOpponentLatSign: -10,
+    activeRightSide: false,
+    rightFootTouchWindow: false,
+    leftFootTouchWindow: false,
+  });
+  assert.equal(unsupported.label, 'Close-control L/R weave dribble');
+  assert.ok(Number.isFinite(unsupported.desiredAheadM));
+  assert.ok(Number.isFinite(unsupported.curveSpin));
 });
