@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import express from 'express';
 import test from 'node:test';
 import type { NextFunction, Request, Response as ExpressResponse } from 'express';
 import {
@@ -103,4 +104,52 @@ test('large text fields are rejected while audio base64 remains governed by the 
   assert.equal(hasOversizedTextFields({ prompt: 'x'.repeat(11) }, 10), true);
   assert.equal(hasOversizedTextFields({ audioBase64: 'x'.repeat(100), prompt: 'ok' }, 10), false);
   assert.equal(hasOversizedTextFields({ nested: [{ script: 'x'.repeat(11) }] }, 10), true);
+});
+
+
+test('API rate limiting runs before JSON body parsing', async () => {
+  const app = express();
+  app.use(
+    '/api',
+    createInMemoryRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 1,
+      now: () => 10_000,
+    })
+  );
+  app.use(express.json({ limit: '32b' }));
+  app.post('/api/test', (_req, res) => res.json({ ok: true }));
+
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    server.close();
+    throw new Error('Test HTTP server did not bind to a TCP port.');
+  }
+
+  try {
+    const url = `http://127.0.0.1:${address.port}/api/test`;
+    const first = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"ok":true}',
+    });
+    assert.equal(first.status, 200);
+
+    const oversized = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ payload: 'x'.repeat(256) }),
+    });
+    assert.equal(oversized.status, 429, 'rate limiter should reject before JSON parser reads the body');
+    const payload = await oversized.json() as { code?: string };
+    assert.equal(payload.code, 'HTTP/RATE_LIMITED');
+  } finally {
+    const closed = new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+    server.closeAllConnections();
+    await closed;
+  }
 });

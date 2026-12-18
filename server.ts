@@ -206,7 +206,6 @@ async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
-  app.use(express.json({ limit: '12mb' }));
   app.use('/api', (req, res, next) => {
     if (hasOversizedTextFields(req.body, 50_000)) {
       res.status(413).json({
@@ -256,6 +255,9 @@ async function startServer(): Promise<void> {
       message: 'عدد طلبات الصور مرتفع. حاول مجدداً بعد قليل.',
     })
   );
+
+  // Rate-limit before parsing large request bodies to reduce CPU and memory abuse.
+  app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
