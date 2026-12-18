@@ -119,16 +119,16 @@ export function createProceduralFootballerRig(
   createJoint('Root', null, Vector3.Zero());
   const hips = createJoint('Hips', 'Root', new Vector3(0, 0.94, 0));
   const spine = createJoint('Spine', 'Hips', new Vector3(0, 0.14, 0));
-  const spine2 = createJoint('Spine2', 'Spine', new Vector3(0, 0.12, 0));
+  createJoint('Spine2', 'Spine', new Vector3(0, 0.12, 0));
   const chest = createJoint('Chest', 'Spine2', new Vector3(0, 0.12, 0));
   const neck = createJoint('Neck', 'Chest', new Vector3(0, 0.24, 0));
   const head = createJoint('Head', 'Neck', new Vector3(0, 0.11, 0));
 
-  const clavicleL = createJoint('Clavicle_L', 'Chest', new Vector3(-0.16, 0.18, 0));
+  createJoint('Clavicle_L', 'Chest', new Vector3(-0.16, 0.18, 0));
   const upperArmL = createJoint('UpperArm_L', 'Clavicle_L', new Vector3(-0.06, 0, 0));
   const forearmL = createJoint('Forearm_L', 'UpperArm_L', new Vector3(0, -0.27, 0));
   const handL = createJoint('Hand_L', 'Forearm_L', new Vector3(0, -0.255, 0.012));
-  const clavicleR = createJoint('Clavicle_R', 'Chest', new Vector3(0.16, 0.18, 0));
+  createJoint('Clavicle_R', 'Chest', new Vector3(0.16, 0.18, 0));
   const upperArmR = createJoint('UpperArm_R', 'Clavicle_R', new Vector3(0.06, 0, 0));
   const forearmR = createJoint('Forearm_R', 'UpperArm_R', new Vector3(0, -0.27, 0));
   const handR = createJoint('Hand_R', 'Forearm_R', new Vector3(0, -0.255, 0.012));
@@ -137,7 +137,7 @@ export function createProceduralFootballerRig(
   for (const side of ['L', 'R'] as const) {
     const handName = side === 'L' ? 'Hand_L' : 'Hand_R';
     const outward = side === 'L' ? -1 : 1;
-    const thumb1 = createJoint(`Thumb1_${side}`, handName, new Vector3(outward * 0.044, -0.004, 0.012));
+    createJoint(`Thumb1_${side}`, handName, new Vector3(outward * 0.044, -0.004, 0.012));
     createJoint(`Thumb2_${side}`, `Thumb1_${side}`, new Vector3(outward * 0.026, -0.026, 0));
     for (const [index, finger] of (['Index', 'Middle', 'Ring', 'Pinky'] as const).entries()) {
       const x = outward * (0.031 - index * 0.019);
@@ -294,7 +294,6 @@ export function createProceduralFootballerRig(
     addEllipsoid('forearm_' + side, foreNode, matSkin, 0.082, 0.265, 0.082, new Vector3(0, -0.115, 0), 20);
     addEllipsoid('hand_' + side, handNode, matSkin, 0.084, 0.105, 0.052, new Vector3(0, -0.034, 0.008), 20);
 
-    const outward = side === 'L' ? -1 : 1;
     addEllipsoid('thumb_proximal_' + side, joints[`Thumb1_${side}`]!.node, matSkin, 0.026, 0.05, 0.026, new Vector3(0, -0.018, 0), 14);
     addEllipsoid('thumb_distal_' + side, joints[`Thumb2_${side}`]!.node, matSkin, 0.022, 0.042, 0.022, new Vector3(0, -0.015, 0), 14);
     for (const [index, finger] of (['Index', 'Middle', 'Ring', 'Pinky'] as const).entries()) {
