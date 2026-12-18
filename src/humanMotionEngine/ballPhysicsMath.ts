@@ -5,6 +5,7 @@ import {
   BallStateSnapshot,
   DribbleStyle,
   FootballActionType,
+  FootballOneShotState,
   MAYDAN_3D_PITCH_BOUNDS,
   PitchZoneBounds,
 } from './types';
@@ -22,7 +23,7 @@ export interface BallActorProxy {
   isIntercepting?: boolean;
   dribbleStyle?: DribbleStyle | null;
   stridePhase?: number;
-  activeAction?: 'kick' | 'pass' | 'receive' | null;
+  activeAction?: FootballOneShotState | null;
   actionNormalizedTime?: number;
   strikeFoot?: 'left' | 'right';
   pendingStrikeTargetX?: number;
@@ -33,6 +34,7 @@ export interface PendingFootballContactAction {
   id: string;
   actorId: string;
   actionType: FootballActionType;
+  animationState?: FootballOneShotState;
   targetX?: number;
   targetZ?: number;
   powerMps: number;
