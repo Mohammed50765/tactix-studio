@@ -107,6 +107,52 @@ test('large text fields are rejected while audio base64 remains governed by the 
 });
 
 
+test('parsed API text fields are bounded without blocking base64 audio payloads', async () => {
+  const app = express();
+  app.use(express.json({ limit: '100kb' }));
+  app.use('/api', (req, res, next) => {
+    if (hasOversizedTextFields(req.body, 50_000)) {
+      res.status(413).json({ code: 'HTTP/INPUT_TOO_LARGE' });
+      return;
+    }
+    next();
+  });
+  app.post('/api/test', (_req, res) => res.json({ ok: true }));
+
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    server.close();
+    throw new Error('Test HTTP server did not bind to a TCP port.');
+  }
+
+  try {
+    const url = `http://127.0.0.1:${address.port}/api/test`;
+    const oversizedText = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'x'.repeat(50_001) }),
+    });
+    assert.equal(oversizedText.status, 413);
+    assert.equal((await oversizedText.json() as { code?: string }).code, 'HTTP/INPUT_TOO_LARGE');
+
+    const audioPayload = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ audioBase64: 'x'.repeat(60_000), prompt: 'short' }),
+    });
+    assert.equal(audioPayload.status, 200);
+  } finally {
+    const closed = new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+    server.closeAllConnections();
+    await closed;
+  }
+});
+
+
 test('API rate limiting runs before JSON body parsing', async () => {
   const app = express();
   app.use(

@@ -206,16 +206,6 @@ async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
-  app.use('/api', (req, res, next) => {
-    if (hasOversizedTextFields(req.body, 50_000)) {
-      res.status(413).json({
-        code: 'HTTP/INPUT_TOO_LARGE',
-        error: 'أحد حقول النص يتجاوز الحد المسموح به (50 ألف حرف).',
-      });
-      return;
-    }
-    next();
-  });
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -258,6 +248,16 @@ async function startServer(): Promise<void> {
 
   // Rate-limit before parsing large request bodies to reduce CPU and memory abuse.
   app.use(express.json({ limit: '12mb' }));
+  app.use('/api', (req, res, next) => {
+    if (hasOversizedTextFields(req.body, 50_000)) {
+      res.status(413).json({
+        code: 'HTTP/INPUT_TOO_LARGE',
+        error: 'أحد حقول النص يتجاوز الحد المسموح به (50 ألف حرف).',
+      });
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
