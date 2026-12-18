@@ -14,6 +14,7 @@ import {
   AnimationOriginType,
   ClipProvenanceMetadata,
   HumanLocomotionState,
+  FootballOneShotState,
 } from './types';
 
 export { computeNormalizedBlendWeights };
@@ -51,7 +52,8 @@ export class AnimationController {
   private targetState: HumanLocomotionState = 'idle';
   private manualClipOverride: string | null = null;
   private oneShotRemainingSec = 0;
-  private activeOneShotState: 'kick' | 'pass' | 'receive' | null = null;
+  private activeOneShotState: FootballOneShotState | null = null;
+  private oneShotElapsedSec = 0;
   private activeOneShotFoot: 'left' | 'right' = 'right';
   private oneShotTotalDurationSec = 0;
   private activeClipElapsedSec = 0;
@@ -161,9 +163,11 @@ export class AnimationController {
     this.targetState = 'idle';
     this.manualClipOverride = null;
     this.oneShotRemainingSec = 0;
+    this.oneShotElapsedSec = 0;
     this.activeOneShotState = null;
     this.activeOneShotFoot = 'right';
     this.oneShotTotalDurationSec = 0;
+    this.oneShotElapsedSec = 0;
     this.activeClipElapsedSec = 0;
     this.prevNormalizedTime = 0;
     this.currentNormalizedTime = 0;
@@ -307,7 +311,7 @@ export class AnimationController {
   }
 
   public triggerOneShot(
-    state: 'kick' | 'pass' | 'receive',
+    state: FootballOneShotState,
     skipGroupPlayback = false,
     preferredFoot: 'left' | 'right' = 'right'
   ): {
@@ -317,33 +321,63 @@ export class AnimationController {
     foot: 'left' | 'right';
   } {
     const clip = this.findClipForState(state, preferredFoot);
-    this.targetState = state;
+    const isBallStrike = state === 'kick' || state === 'pass' || state === 'receive';
+    if (isBallStrike) this.targetState = state;
     this.manualClipOverride = null;
     this.activeOneShotState = state;
+    this.oneShotElapsedSec = 0;
     const resolvedFoot: 'left' | 'right' =
       clip && (clip.primaryFoot === 'left' || clip.primaryFoot === 'right')
         ? clip.primaryFoot
         : preferredFoot;
     this.activeOneShotFoot = resolvedFoot;
 
+    const fallbackDurationByAction: Record<FootballOneShotState, number> = {
+      kick: 0.42,
+      pass: 0.42,
+      receive: 0.42,
+      goalkeeper_dive_left: 0.92,
+      goalkeeper_dive_right: 0.92,
+      goalkeeper_claim: 0.78,
+      goalkeeper_punch: 0.76,
+      defender_block: 0.62,
+      defender_tackle_left: 0.88,
+      defender_tackle_right: 0.88,
+      defender_intercept: 0.64,
+    };
+    const fallbackContactByAction: Record<FootballOneShotState, number> = {
+      kick: 0.5,
+      pass: 0.45,
+      receive: 0.4,
+      goalkeeper_dive_left: 0.58,
+      goalkeeper_dive_right: 0.58,
+      goalkeeper_claim: 0.52,
+      goalkeeper_punch: 0.61,
+      defender_block: 0.56,
+      defender_tackle_left: 0.58,
+      defender_tackle_right: 0.58,
+      defender_intercept: 0.52,
+    };
+
     if (!clip) {
-      this.oneShotRemainingSec = 0.42;
-      this.oneShotTotalDurationSec = 0.42;
+      const durationSec = fallbackDurationByAction[state];
+      this.oneShotRemainingSec = durationSec;
+      this.oneShotTotalDurationSec = durationSec;
       this.activeClipElapsedSec = 0;
       this.prevNormalizedTime = 0;
       this.currentNormalizedTime = 0;
       this.firedOneShotEventIds.clear();
       return {
         clipName: null,
-        durationSec: 0.42,
-        contactNormalizedTime: state === 'receive' ? 0.4 : 0.5,
+        durationSec,
+        contactNormalizedTime: fallbackContactByAction[state],
         foot: resolvedFoot,
       };
     }
     this.oneShotRemainingSec = Math.max(0.45, clip.durationSec);
     this.oneShotTotalDurationSec = this.oneShotRemainingSec;
     this.activateClip(clip, false, skipGroupPlayback);
-    const contactNorm = clip.contactEvents[0]?.normalizedTime ?? (state === 'receive' ? 0.42 : 0.52);
+    const contactNorm = clip.contactEvents[0]?.normalizedTime ?? fallbackContactByAction[state];
     return {
       clipName: clip.group.name,
       durationSec: clip.durationSec,
@@ -363,10 +397,8 @@ export class AnimationController {
     } else {
       this.oneShotRemainingSec = clip.durationSec;
       this.oneShotTotalDurationSec = clip.durationSec;
-      this.activeOneShotState =
-        clip.mappedState === 'kick' || clip.mappedState === 'pass' || clip.mappedState === 'receive'
-          ? clip.mappedState
-          : null;
+      this.activeOneShotState = this.isOneShotState(clip.mappedState) ? clip.mappedState : null;
+      this.oneShotElapsedSec = 0;
       this.activeOneShotFoot = clip.primaryFoot === 'left' ? 'left' : 'right';
     }
     this.activateClip(clip, clip.loop);
@@ -493,6 +525,7 @@ export class AnimationController {
 
     if (this.clips.length === 0) {
       if (this.oneShotRemainingSec > 0) {
+        this.oneShotElapsedSec += dt;
         this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dt);
         if (this.oneShotRemainingSec === 0) {
           this.activeOneShotState = null;
@@ -549,6 +582,7 @@ export class AnimationController {
     }
 
     if (this.oneShotRemainingSec > 0) {
+      this.oneShotElapsedSec += dt;
       this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dt);
 
       // Smooth action continuity: once pass/kick follow-through completes (norm >= 0.82) AND
@@ -569,6 +603,7 @@ export class AnimationController {
 
       if (this.oneShotRemainingSec === 0) {
         this.activeOneShotState = null;
+        this.oneShotElapsedSec = 0;
         this.oneShotTotalDurationSec = 0;
         if (!this.manualClipOverride) {
           const nextClip = this.findClipForState(this.targetState);
@@ -817,13 +852,13 @@ export class AnimationController {
 
   public getActiveOneShotState(
     out?: {
-      state: 'kick' | 'pass' | 'receive' | null;
+      state: FootballOneShotState | null;
       foot: 'left' | 'right';
       normalizedTime: number;
       remainingSec: number;
     }
   ): {
-    state: 'kick' | 'pass' | 'receive' | null;
+    state: FootballOneShotState | null;
     foot: 'left' | 'right';
     normalizedTime: number;
     remainingSec: number;
@@ -841,19 +876,22 @@ export class AnimationController {
       result.remainingSec = 0;
       return result;
     }
-    const norm =
-      this.oneShotTotalDurationSec > 0.01
-        ? Math.max(
-            0,
-            Math.min(1, 1 - this.oneShotRemainingSec / this.oneShotTotalDurationSec)
-          )
-        : this.currentNormalizedTime;
     result.state = this.activeOneShotState;
     result.foot = this.activeOneShotFoot;
     result.normalizedTime =
-      this.activeOneShotState === 'receive' ? norm : this.currentNormalizedTime;
+      this.oneShotTotalDurationSec > 0.01
+        ? Math.max(0, Math.min(1, this.oneShotElapsedSec / this.oneShotTotalDurationSec))
+        : this.currentNormalizedTime;
     result.remainingSec = this.oneShotRemainingSec;
     return result;
+  }
+
+  private isOneShotState(state: HumanLocomotionState | 'custom'): state is FootballOneShotState {
+    return state === 'kick' || state === 'pass' || state === 'receive' ||
+      state === 'goalkeeper_dive_left' || state === 'goalkeeper_dive_right' ||
+      state === 'goalkeeper_claim' || state === 'goalkeeper_punch' ||
+      state === 'defender_block' || state === 'defender_tackle_left' ||
+      state === 'defender_tackle_right' || state === 'defender_intercept';
   }
 
   public getState(): AnimationControllerState {
