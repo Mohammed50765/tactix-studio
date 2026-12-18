@@ -586,6 +586,11 @@ export function computeFootballRootOffset(input: FootballMotionInput): { x: numb
       z: 0.25 * reach + 0.04 * pushUp,
     };
   }
+  if (input.activeAction === 'header') {
+    const jump = Math.sin(Math.PI * smoothstep(0.18, 0.82, progress));
+    const landing = smoothstep(0.72, 1, progress);
+    return { x: 0, y: 0.38 * jump - 0.025 * landing, z: 0.045 * jump };
+  }
   if (input.activeAction === 'goalkeeper_claim') {
     const arc = Math.sin(progress * Math.PI);
     return { x: side * 0.08 * arc, y: 0.12 * arc, z: 0.08 * arc };
