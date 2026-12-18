@@ -183,6 +183,69 @@ test('goalkeeper catch opens and spreads fingers while punch closes both hands i
     'Defender block hand posture must not be a punch fist');
 });
 
+test('FootballMotionLayer maps real articulated hand bones and restores dive root displacement', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const skeleton = new Skeleton('finger_test', 'finger_test', scene);
+    const root = new TransformNode('finger_root', scene);
+    const names = ['Hips', 'Hand_L', 'Index1_L', 'Thumb1_L', 'Hand_R', 'Index1_R', 'Thumb1_R'];
+    let parent: TransformNode = root;
+    let parentBone: Bone | null = null;
+    const nodes = new Map<string, TransformNode>();
+    for (const name of names) {
+      const node = new TransformNode(name, scene);
+      node.parent = parent;
+      node.rotationQuaternion = Quaternion.Identity();
+      const bone = new Bone(name, skeleton, parentBone, Matrix.Identity());
+      bone.linkTransformNode(node);
+      nodes.set(name, node);
+      parent = node;
+      parentBone = bone;
+    }
+
+    const layer = new FootballMotionLayer();
+    layer.bindSkeleton(skeleton, root);
+    assert.ok(layer.getMappedBoneCount() >= 6, 'The articulated finger chains must bind to canonical humanoid digits');
+
+    const leftIndex = nodes.get('Index1_L')!;
+    const baseline = leftIndex.rotationQuaternion!.clone();
+    const rootBaseline = root.position.clone();
+    layer.apply({
+      ...baseInput,
+      activeAction: 'goalkeeper_claim',
+      handAction: 'goalkeeper_claim',
+      actionProgress: 0.55,
+      role: 'GK',
+    });
+    const catchFinger = leftIndex.rotationQuaternion!.clone();
+    assert.ok(Math.abs(Quaternion.Dot(baseline, catchFinger)) < 0.99999,
+      'Keeper claim must rotate the real index finger transform');
+    assert.ok(root.position.y > rootBaseline.y, 'Keeper claim must include a subtle upward body reach');
+
+    layer.restore();
+    assert.ok(Math.abs(Quaternion.Dot(baseline, leftIndex.rotationQuaternion!)) > 0.99999,
+      'Finger pose must restore exactly between animation evaluations');
+    assert.ok(root.position.equals(rootBaseline), 'Root translation must restore after a keeper action');
+
+    layer.apply({
+      ...baseInput,
+      activeAction: 'goalkeeper_punch',
+      handAction: 'goalkeeper_punch',
+      actionProgress: 0.55,
+      role: 'GK',
+    });
+    assert.ok(Math.abs(Quaternion.Dot(catchFinger, leftIndex.rotationQuaternion!)) < 0.999,
+      'Keeper punch must close into a different finger posture than a catch');
+    layer.restore();
+    skeleton.dispose();
+    root.dispose();
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
 test('FootballMotionLayer restores its baseline and does not accumulate additive rotations', () => {
   const engine = new NullEngine();
   const scene = new Scene(engine);
