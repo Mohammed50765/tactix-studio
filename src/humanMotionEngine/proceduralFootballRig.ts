@@ -753,6 +753,97 @@ export function createProceduralFootballerRig(
   };
   animationGroups.push(buildPassGroup('right'), buildPassGroup('left'));
 
+  // Distinct defender/goalkeeper one-shot clips for the low-cost articulated fallback rig.
+  const buildDefensiveActionGroup = (
+    name: string,
+    kind: 'dive' | 'claim' | 'punch' | 'block' | 'tackle' | 'intercept',
+    side: -1 | 1 = 1
+  ): AnimationGroup => {
+    const durationFrames = kind === 'dive' || kind === 'tackle' ? 27 : kind === 'claim' ? 23 : 21;
+    const group = new AnimationGroup(name, scene);
+    const peak = kind === 'dive' || kind === 'tackle' ? 14 : kind === 'claim' ? 11 : 10;
+    const rootReach = kind === 'dive' ? 0.68 : kind === 'tackle' ? 0.54 : kind === 'claim' ? 0.12 : kind === 'punch' ? 0.07 : kind === 'block' ? 0.08 : 0.16;
+    const rootDrop = kind === 'dive' ? -0.30 : kind === 'tackle' ? -0.24 : kind === 'block' ? -0.07 : kind === 'claim' ? 0.06 : kind === 'punch' ? 0.12 : -0.025;
+
+    addPosTrack(group, name + '_root', rootNode, fps, [
+      { frame: 0, x: 0, y: 0, z: 0 },
+      { frame: Math.round(peak * 0.35), x: side * rootReach * 0.35, y: rootDrop * 0.35, z: kind === 'intercept' ? 0.08 : 0.025 },
+      { frame: peak, x: side * rootReach, y: rootDrop, z: kind === 'intercept' ? 0.22 : 0.08 },
+      { frame: Math.round(durationFrames * 0.82), x: side * rootReach * 0.72, y: rootDrop * 0.55, z: 0.025 },
+      { frame: durationFrames, x: 0, y: 0, z: 0 },
+    ]);
+
+    const torsoRoll = kind === 'dive' ? -side * 34 : kind === 'tackle' ? side * 25 : kind === 'block' ? -side * 12 : 0;
+    const torsoPitch = kind === 'dive' ? 18 : kind === 'tackle' ? 16 : kind === 'claim' ? -9 : kind === 'punch' ? -15 : kind === 'block' ? 8 : 10;
+    addQuatTrack(group, name + '_hips', hips.node, fps, [
+      { frame: 0, rx: 1, ry: 0, rz: 0 },
+      { frame: peak, rx: torsoPitch * 0.55, ry: side * 4, rz: torsoRoll * 0.48 },
+      { frame: durationFrames, rx: 2, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_chest', chest.node, fps, [
+      { frame: 0, rx: 4, ry: 0, rz: 0 },
+      { frame: Math.round(peak * 0.55), rx: torsoPitch, ry: -side * 7, rz: torsoRoll },
+      { frame: durationFrames, rx: 4, ry: 0, rz: 0 },
+    ]);
+    const armSpread = kind === 'dive' ? 48 : kind === 'claim' ? 25 : kind === 'punch' ? 36 : kind === 'block' ? 54 : kind === 'tackle' ? 27 : 20;
+    const armLift = kind === 'claim' ? -48 : kind === 'punch' ? -76 : kind === 'dive' ? -34 : kind === 'block' ? -28 : -16;
+    addQuatTrack(group, name + '_armL', upperArmL.node, fps, [
+      { frame: 0, rx: 5, ry: 0, rz: -12 },
+      { frame: Math.round(peak * 0.55), rx: armLift, ry: -side * 4, rz: -12 - armSpread * (kind === 'dive' && side < 0 ? 1 : kind === 'block' ? 1 : 0.35) },
+      { frame: durationFrames, rx: 5, ry: 0, rz: -12 },
+    ]);
+    addQuatTrack(group, name + '_armR', upperArmR.node, fps, [
+      { frame: 0, rx: 5, ry: 0, rz: 12 },
+      { frame: Math.round(peak * 0.55), rx: armLift, ry: side * 4, rz: 12 + armSpread * (kind === 'dive' && side > 0 ? 1 : kind === 'block' ? 1 : 0.35) },
+      { frame: durationFrames, rx: 5, ry: 0, rz: 12 },
+    ]);
+    addQuatTrack(group, name + '_foreL', forearmL.node, fps, [
+      { frame: 0, rx: -22, ry: 0, rz: 0 },
+      { frame: Math.round(peak * 0.55), rx: kind === 'punch' ? -8 : -34, ry: 0, rz: -side * 8 },
+      { frame: durationFrames, rx: -22, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_foreR', forearmR.node, fps, [
+      { frame: 0, rx: -22, ry: 0, rz: 0 },
+      { frame: Math.round(peak * 0.55), rx: kind === 'punch' ? -8 : -34, ry: 0, rz: side * 8 },
+      { frame: durationFrames, rx: -22, ry: 0, rz: 0 },
+    ]);
+
+    if (kind === 'dive' || kind === 'tackle' || kind === 'block' || kind === 'intercept') {
+      addQuatTrack(group, name + '_thighL', thighL.node, fps, [
+        { frame: 0, rx: -8, ry: 0, rz: -3 },
+        { frame: Math.round(peak * 0.55), rx: kind === 'tackle' ? (side < 0 ? -42 : 18) : kind === 'dive' ? 26 : 12, ry: 0, rz: -side * 10 },
+        { frame: durationFrames, rx: -8, ry: 0, rz: -3 },
+      ]);
+      addQuatTrack(group, name + '_thighR', thighR.node, fps, [
+        { frame: 0, rx: -8, ry: 0, rz: 3 },
+        { frame: Math.round(peak * 0.55), rx: kind === 'tackle' ? (side > 0 ? -42 : 18) : kind === 'dive' ? 26 : 12, ry: 0, rz: side * 10 },
+        { frame: durationFrames, rx: -8, ry: 0, rz: 3 },
+      ]);
+      addQuatTrack(group, name + '_shinL', shinL.node, fps, [
+        { frame: 0, rx: 14, ry: 0, rz: 0 },
+        { frame: Math.round(peak * 0.55), rx: kind === 'tackle' && side < 0 ? 58 : 34, ry: 0, rz: 0 },
+        { frame: durationFrames, rx: 14, ry: 0, rz: 0 },
+      ]);
+      addQuatTrack(group, name + '_shinR', shinR.node, fps, [
+        { frame: 0, rx: 14, ry: 0, rz: 0 },
+        { frame: Math.round(peak * 0.55), rx: kind === 'tackle' && side > 0 ? 58 : 34, ry: 0, rz: 0 },
+        { frame: durationFrames, rx: 14, ry: 0, rz: 0 },
+      ]);
+    }
+    return group;
+  };
+
+  animationGroups.push(
+    buildDefensiveActionGroup('Goalkeeper_Dive_Left', 'dive', -1),
+    buildDefensiveActionGroup('Goalkeeper_Dive_Right', 'dive', 1),
+    buildDefensiveActionGroup('Goalkeeper_Claim', 'claim'),
+    buildDefensiveActionGroup('Goalkeeper_Punch', 'punch'),
+    buildDefensiveActionGroup('Defender_Block', 'block'),
+    buildDefensiveActionGroup('Defender_Tackle_Left', 'tackle', -1),
+    buildDefensiveActionGroup('Defender_Tackle_Right', 'tackle', 1),
+    buildDefensiveActionGroup('Defender_Intercept', 'intercept')
+  );
+
   // 8. Receive (0.7s first-touch cushion stance)
   const receiveGroup = new AnimationGroup('Receive', scene);
   addPosTrack(receiveGroup, 'rec_hips', hips.node, fps, [
@@ -892,14 +983,38 @@ export function createProceduralFootballerRig(
                       ? ('pass' as const)
                       : g.name === 'Receive'
                       ? ('receive' as const)
-                      : ('jockey' as const);
-      const isOneShot = mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive';
+                      : g.name === 'Goalkeeper_Dive_Left'
+                        ? ('goalkeeper_dive_left' as const)
+                        : g.name === 'Goalkeeper_Dive_Right'
+                          ? ('goalkeeper_dive_right' as const)
+                          : g.name === 'Goalkeeper_Claim'
+                            ? ('goalkeeper_claim' as const)
+                            : g.name === 'Goalkeeper_Punch'
+                              ? ('goalkeeper_punch' as const)
+                              : g.name === 'Defender_Block'
+                                ? ('defender_block' as const)
+                                : g.name === 'Defender_Tackle_Left'
+                                  ? ('defender_tackle_left' as const)
+                                  : g.name === 'Defender_Tackle_Right'
+                                    ? ('defender_tackle_right' as const)
+                                    : g.name === 'Defender_Intercept'
+                                      ? ('defender_intercept' as const)
+                                      : ('jockey' as const);
+      const isOneShot = mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive' ||
+        mappedState === 'goalkeeper_dive_left' || mappedState === 'goalkeeper_dive_right' ||
+        mappedState === 'goalkeeper_claim' || mappedState === 'goalkeeper_punch' ||
+        mappedState === 'defender_block' || mappedState === 'defender_tackle_left' ||
+        mappedState === 'defender_tackle_right' || mappedState === 'defender_intercept';
       return {
         clipName: g.name,
         category:
           mappedState === 'kick' || mappedState === 'pass' || mappedState === 'receive'
             ? ('football-attack' as const)
-            : mappedState === 'jockey'
+            : mappedState === 'jockey' || mappedState === 'goalkeeper_dive_left' ||
+              mappedState === 'goalkeeper_dive_right' || mappedState === 'goalkeeper_claim' ||
+              mappedState === 'goalkeeper_punch' || mappedState === 'defender_block' ||
+              mappedState === 'defender_tackle_left' || mappedState === 'defender_tackle_right' ||
+              mappedState === 'defender_intercept'
               ? ('football-defense' as const)
               : ('locomotion' as const),
         originType: 'procedural' as const,
