@@ -290,7 +290,7 @@ export class AnimationController {
     if (state === 'sprint') {
       return this.clips.find((c) => c.mappedState === 'jog') ?? this.clips[0] ?? null;
     }
-    if (state === 'kick' || state === 'receive') {
+    if (this.isOneShotState(state)) {
       return null;
     }
     return this.clips.find((c) => c.mappedState === 'idle') ?? this.clips[0] ?? null;
