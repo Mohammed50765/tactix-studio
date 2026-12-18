@@ -32,7 +32,7 @@ export const VERIFIED_CHARACTER_PROFILES: CharacterProfileSpec[] = [
     targetHeightM: 1.8,
     isDefault: true,
     notes:
-      'Matte porcelain faceless athletic mannequin with 5 GPU-skinned meshes (Body, Jersey, Shorts, Socks, Boots), 2K PBR kit textures, and 67-bone Mixamo skeleton.',
+      'Human-proportioned faceless pro footballer with a smooth featureless head, natural matte skin finish, 5 GPU-skinned meshes (Body, Jersey, Shorts, Socks, Boots), 2K PBR kit textures, and 67-bone Mixamo skeleton.'
   },
   {
     id: 'xbot-maydan-skinned',
@@ -74,7 +74,7 @@ export const MAYDAN_TEAM_KITS: Record<TeamSide, TeamKitPalette> = {
 /**
  * Clones and applies team-coded athletic PBR materials so multi-player instances share base geometry
  * while keeping Home (Black/Gold MIDAN) vs Away (Deep Crimson) team differentiation and preserving
- * the smooth matte porcelain faceless body + white boots across all players.
+ * the smooth, naturally shaded featureless body and clean white boots across all players.
  */
 export function applyTeamAthleticKitFinish(
   meshes: AbstractMesh[],
@@ -103,10 +103,14 @@ export function applyTeamAthleticKitFinish(
       if (!cloned) {
         cloned = mat.clone(cacheKey) as PBRMaterial;
         if (isPorcelainBody) {
-          cloned.albedoColor = Color3.FromHexString('#ECEFF4');
-          cloned.metallic = 0.03;
-          cloned.roughness = 0.56;
-          cloned.emissiveColor = Color3.FromHexString('#E2E8F0').scale(0.06);
+          // Keep the deliberately blank face, but shade the full human body with natural matte skin
+          // rather than white plastic/porcelain. Existing 2K texture detail remains intact.
+          cloned.albedoColor = Color3.FromHexString('#C18B6B');
+          cloned.metallic = 0.0;
+          cloned.roughness = 0.72;
+          cloned.specularIntensity = 0.18;
+          cloned.environmentIntensity = 0.42;
+          cloned.emissiveColor = Color3.FromHexString('#000000');
         } else if (isBoots) {
           cloned.albedoColor = Color3.FromHexString('#FFFFFF');
           cloned.metallic = 0.14;
