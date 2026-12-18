@@ -245,8 +245,16 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.RightLeg = pose(plantLeft ? 22 * load : 14 * load, 0, 0);
       offsets.LeftFoot = pose(plantLeft ? 3 : 9 * load, 0, -cutDirection * (plantLeft ? 10 : 3) * load);
       offsets.RightFoot = pose(plantLeft ? 9 * load : 3, 0, cutDirection * (plantLeft ? 3 : 10) * load);
-      offsets.LeftToeBase = pose(plantLeft ? 2 : 9 * load, 0, 0);
-      offsets.RightToeBase = pose(plantLeft ? 9 * load : 2, 0, 0);
+      offsets.LeftToeBase = pose(
+        plantLeft ? 2 : 9 * load,
+        cutDirection * (plantLeft ? 1 : -1) * 3 * load,
+        cutDirection * 2 * load
+      );
+      offsets.RightToeBase = pose(
+        plantLeft ? 9 * load : 2,
+        -cutDirection * (plantLeft ? 1 : -1) * 3 * load,
+        -cutDirection * 2 * load
+      );
     } else if (style === 'body-feint' || style === 'beat-defender') {
       const feintLoad = smoothstep(0.1, 0.78, (sway + 1) * 0.5);
       const release = 1 - smoothstep(0.52, 0.98, (sway + 1) * 0.5);
