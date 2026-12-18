@@ -417,7 +417,6 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: cmd.type,
-      animationState: oneShotState,
       targetX: solvedTargetX,
       targetZ: solvedTargetZ,
       powerMps: solvedPower,
@@ -434,7 +433,6 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: 'receive',
-      animationState: 'receive',
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
       fallbackDurationSec: triggerInfo.durationSec,
     });
