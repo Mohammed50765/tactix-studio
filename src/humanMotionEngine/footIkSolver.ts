@@ -103,6 +103,8 @@ export class RuntimeFootIKSolver {
   private readonly tmpLHipVec = new Vector3();
   private readonly tmpLKneeVec = new Vector3();
   private readonly tmpLAnkleVec = new Vector3();
+  private readonly tmpToePos = new Vector3();
+  private readonly tmpChildWorldPos = new Vector3();
   private readonly tmpRHipVec = new Vector3();
   private readonly tmpRKneeVec = new Vector3();
   private readonly tmpRAnkleVec = new Vector3();
@@ -395,8 +397,8 @@ export class RuntimeFootIKSolver {
 
     boneNode.getWorldMatrix().invertToRef(this.tmpMat);
 
-    const childWorld = childNode.getAbsolutePosition();
-    Vector3.TransformCoordinatesToRef(childWorld, this.tmpMat, this.tmpVecA);
+    childNode.getWorldMatrix().getTranslationToRef(this.tmpChildWorldPos);
+    Vector3.TransformCoordinatesToRef(this.tmpChildWorldPos, this.tmpMat, this.tmpVecA);
     this.tmpPos.set(desiredChildWorldPos.x, desiredChildWorldPos.y, desiredChildWorldPos.z);
     Vector3.TransformCoordinatesToRef(this.tmpPos, this.tmpMat, this.tmpVecB);
 
@@ -517,13 +519,13 @@ export class RuntimeFootIKSolver {
       this.rightLeg.knee.computeWorldMatrix(true);
       this.rightLeg.ankle.computeWorldMatrix(true);
 
-      const lHipPos = this.tmpLHipVec.copyFrom(this.leftLeg.hip.getAbsolutePosition());
-      const lKneePos = this.tmpLKneeVec.copyFrom(this.leftLeg.knee.getAbsolutePosition());
-      const lAnklePos = this.tmpLAnkleVec.copyFrom(this.leftLeg.ankle.getAbsolutePosition());
+      const lHipPos = this.leftLeg.hip.getWorldMatrix().getTranslationToRef(this.tmpLHipVec);
+      const lKneePos = this.leftLeg.knee.getWorldMatrix().getTranslationToRef(this.tmpLKneeVec);
+      const lAnklePos = this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
 
-      const rHipPos = this.tmpRHipVec.copyFrom(this.rightLeg.hip.getAbsolutePosition());
-      const rKneePos = this.tmpRKneeVec.copyFrom(this.rightLeg.knee.getAbsolutePosition());
-      const rAnklePos = this.tmpRAnkleVec.copyFrom(this.rightLeg.ankle.getAbsolutePosition());
+      const rHipPos = this.rightLeg.hip.getWorldMatrix().getTranslationToRef(this.tmpRHipVec);
+      const rKneePos = this.rightLeg.knee.getWorldMatrix().getTranslationToRef(this.tmpRKneeVec);
+      const rAnklePos = this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
 
       const leftMaxReach =
         Vector3.Distance(lHipPos, lKneePos) + Vector3.Distance(lKneePos, lAnklePos);
@@ -696,10 +698,13 @@ export class RuntimeFootIKSolver {
         this.leftLeg.hip.computeWorldMatrix(true);
         this.leftLeg.knee.computeWorldMatrix(true);
         this.leftLeg.ankle.computeWorldMatrix(true);
+        const lHipSolvePos = this.leftLeg.hip.getWorldMatrix().getTranslationToRef(this.tmpLHipVec);
+        const lKneeSolvePos = this.leftLeg.knee.getWorldMatrix().getTranslationToRef(this.tmpLKneeVec);
+        const lAnkleSolvePos = this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
         const solvedL = solveTwoBoneLegIK(
-          this.leftLeg.hip.getAbsolutePosition(),
-          this.leftLeg.knee.getAbsolutePosition(),
-          this.leftLeg.ankle.getAbsolutePosition(),
+          lHipSolvePos,
+          lKneeSolvePos,
+          lAnkleSolvePos,
           this.tmpLeftTarget,
           forwardPole,
           this.leftLegSolveScratch
@@ -708,7 +713,7 @@ export class RuntimeFootIKSolver {
         this.aimBoneTowardWorldTarget(this.leftLeg.knee, this.leftLeg.ankle, solvedL.solvedAnklePos, leftBlend);
         if (leftBlend > 0.25 && this.leftLeg.toe && !this.leftLeg.toe.isDisposed()) {
           this.leftLeg.toe.computeWorldMatrix(true);
-          const toePos = this.leftLeg.toe.getAbsolutePosition();
+          const toePos = this.leftLeg.toe.getWorldMatrix().getTranslationToRef(this.tmpToePos);
           const minToeClearanceY = leftGroundY + 0.02;
           if (toePos.y < minToeClearanceY) {
             this.tmpToeTarget.x = toePos.x;
@@ -761,10 +766,13 @@ export class RuntimeFootIKSolver {
         this.rightLeg.hip.computeWorldMatrix(true);
         this.rightLeg.knee.computeWorldMatrix(true);
         this.rightLeg.ankle.computeWorldMatrix(true);
+        const rHipSolvePos = this.rightLeg.hip.getWorldMatrix().getTranslationToRef(this.tmpRHipVec);
+        const rKneeSolvePos = this.rightLeg.knee.getWorldMatrix().getTranslationToRef(this.tmpRKneeVec);
+        const rAnkleSolvePos = this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
         const solvedR = solveTwoBoneLegIK(
-          this.rightLeg.hip.getAbsolutePosition(),
-          this.rightLeg.knee.getAbsolutePosition(),
-          this.rightLeg.ankle.getAbsolutePosition(),
+          rHipSolvePos,
+          rKneeSolvePos,
+          rAnkleSolvePos,
           this.tmpRightTarget,
           forwardPole,
           this.rightLegSolveScratch
@@ -773,7 +781,7 @@ export class RuntimeFootIKSolver {
         this.aimBoneTowardWorldTarget(this.rightLeg.knee, this.rightLeg.ankle, solvedR.solvedAnklePos, rightBlend);
         if (rightBlend > 0.25 && this.rightLeg.toe && !this.rightLeg.toe.isDisposed()) {
           this.rightLeg.toe.computeWorldMatrix(true);
-          const toePos = this.rightLeg.toe.getAbsolutePosition();
+          const toePos = this.rightLeg.toe.getWorldMatrix().getTranslationToRef(this.tmpToePos);
           const minToeClearanceY = rightGroundY + 0.02;
           if (toePos.y < minToeClearanceY) {
             this.tmpToeTarget.x = toePos.x;
