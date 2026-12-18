@@ -3030,7 +3030,7 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
 
     const actor = new CharacterActor(baseSpec, scene);
     const rig1 = createProceduralFootballerRig(scene, shadowGen);
-    assert.equal(rig1.metadata.boneCount, 53, 'Procedural fallback must expose its full articulated 53-bone skeleton');
+    assert.equal(rig1.metadata.boneCount, 54, 'Procedural fallback must expose its full articulated 54-bone skeleton');
     assert.ok(rig1.metadata.animationClipNames.includes('Kick'), 'Procedural fallback must include a dedicated right-foot shooting animation');
     assert.ok(rig1.metadata.animationClipNames.includes('Kick_Left'), 'Procedural fallback must include a mirrored left-foot shooting animation');
     const rightKick = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Kick');
@@ -3088,8 +3088,8 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     assert.equal(leftPass?.mappedState, 'pass');
     assert.equal(rightPass?.contactEvents?.[0]?.type, 'pass-release');
     assert.equal(leftPass?.contactEvents?.[0]?.foot, 'left');
-    assert.equal(rig1.skeletons[0]?.bones.length, 53, 'Skeleton bones and published metadata must stay aligned');
-    for (const requiredBone of ['Root', 'Spine2', 'Clavicle_L', 'Hand_L', 'Thumb1_R', 'Index1_L', 'Middle3_R', 'Toe_L', 'ToeTip_R']) {
+    assert.equal(rig1.skeletons[0]?.bones.length, 54, 'Skeleton bones and published metadata must stay aligned');
+    for (const requiredBone of ['Root', 'Spine1', 'Spine2', 'Clavicle_L', 'Hand_L', 'Thumb1_R', 'Index1_L', 'Middle3_R', 'Toe_L', 'ToeTip_R']) {
       assert.ok(rig1.metadata.boneNames.includes(requiredBone), `Procedural fallback must include ${requiredBone}`);
     }
     for (const requiredPart of ['head_mesh', 'hair_cap_mesh', 'chest_mesh', 'ear_L', 'sleeve_L', 'sock_shaft_L', 'boot_body_L']) {
