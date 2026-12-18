@@ -1,3 +1,5 @@
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+
 /**
  * Pure analytical Two-Bone Inverse Kinematics & Stance-Foot Locking math.
  * Zero Babylon/WebGL dependencies so every biomechanical equation is unit-tested in Node.
@@ -192,8 +194,8 @@ export function updateFootContactLockState(params: {
     dtSec,
     actorSpeedMps = 0,
   } = params;
-  const isZeroDt = dtSec <= 1e-6;
-  const dt = isZeroDt ? 0 : Math.max(0.001, Math.min(0.05, dtSec));
+  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  const isZeroDt = dt === 0;
 
   // Snapshot prior lock coordinates before writing to a caller-owned result.
   // In steady state, out.next === prev, so these scalars preserve all prior inputs.

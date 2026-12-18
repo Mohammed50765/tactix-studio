@@ -108,8 +108,9 @@ import {
   validateMaydanArenaSightlines,
 } from './stadiumSpec';
 import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
-import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
+import { computeDeterministicTimelineSteps, FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 
 test('CMU BVH in-flight cache shares concurrent downloads/parses and retries after a rejected load', async () => {
   const cache = new Map<string, Promise<number>>();
@@ -3109,3 +3110,119 @@ test('Phase 1 Regression — Ball contact rejects unrelated locomotion normTime,
 
 
 
+
+
+test('Simulation delta sanitization rejects invalid clocks and caps catch-up frames', () => {
+  assert.equal(sanitizeSimulationDeltaSeconds(1 / 60), 1 / 60);
+  assert.equal(sanitizeSimulationDeltaSeconds(0), 0);
+  assert.equal(sanitizeSimulationDeltaSeconds(-0.016), 0);
+  assert.equal(sanitizeSimulationDeltaSeconds(Number.NaN), 0);
+  assert.equal(sanitizeSimulationDeltaSeconds(Number.POSITIVE_INFINITY), 0);
+  assert.equal(sanitizeSimulationDeltaSeconds(0.5), 0.05);
+  assert.equal(sanitizeSimulationDeltaSeconds(0.5, 0.02), 0.02);
+});
+
+test('Invalid time deltas cannot poison locomotion, foot contact, or timeline state', () => {
+  const invalidDeltas = [0, -0.016, Number.NaN, Number.POSITIVE_INFINITY];
+  const locomotion = createInitialLocomotionSnapshot();
+  const actor: ActorAgentState = {
+    id: 'clock-guard',
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    speedMps: 0,
+    headingDeg: 0,
+    turnRateDegPerSec: 0,
+    locomotionState: 'idle',
+    targetX: 4,
+    targetZ: 8,
+    pace: 'jog',
+    facingOverrideDeg: null,
+    isShielding: false,
+    isIntercepting: false,
+  };
+
+  for (const dt of invalidDeltas) {
+    const locomotionResult = stepHumanLocomotion(locomotion, {
+      forward: true,
+      backward: false,
+      left: false,
+      right: false,
+      walk: false,
+      sprint: true,
+      jockey: false,
+      targetWaypoint: null,
+    }, dt);
+    assert.strictEqual(locomotionResult.snapshot, locomotion);
+    assert.equal(locomotionResult.actionTriggered, null);
+    assert.strictEqual(stepActorAgentLocomotion(actor, dt), actor);
+
+    const footStep = updateFootContactLockState({
+      prev: createInitialFootLockState(),
+      currentAnklePos: { x: 0, y: 0.08, z: 0 },
+      hipPos: { x: 0, y: 0.96, z: 0 },
+      groundY: 0,
+      soleOffsetM: 0.08,
+      maxLegReachM: 0.84,
+      dtSec: dt,
+    });
+    assert.ok(Number.isFinite(footStep.next.lockWeight));
+    assert.ok(Number.isFinite(footStep.blendedTargetAnkle.x));
+    assert.ok(Number.isFinite(footStep.blendedTargetAnkle.y));
+    assert.ok(Number.isFinite(footStep.blendedTargetAnkle.z));
+
+    const scenario = new TacticalScenarioEngine('defensive-line-4');
+    const before = scenario.getCurrentTimeSec();
+    scenario.step(dt, false);
+    assert.equal(scenario.getCurrentTimeSec(), before);
+    assert.ok(Number.isFinite(scenario.getPlaybackState().normalizedProgress));
+  }
+
+  const invalidPlan = computeDeterministicTimelineSteps(Number.NaN, Number.NaN, 0);
+  assert.deepEqual(invalidPlan, { clampedTimeSec: 0, fullSteps: 0, remainderSec: 0 });
+
+  const scenario = new TacticalScenarioEngine('defensive-line-4');
+  scenario.setExactTimeSec(Number.POSITIVE_INFINITY);
+  assert.equal(scenario.getCurrentTimeSec(), 0);
+  scenario.seekTo(Number.NaN);
+  assert.equal(scenario.getCurrentTimeSec(), 0);
+});
+
+test('Ball interaction ignores invalid simulation deltas without firing queued contact events', () => {
+  const ballEngine = new BallInteractionEngine();
+  ballEngine.reset(0, 0, 'player_clock');
+  ballEngine.queueContactAction({
+    actorId: 'player_clock',
+    actionType: 'shoot',
+    targetX: 0,
+    targetZ: 20,
+    powerMps: 18,
+    loftMps: 0,
+    contactNormalizedTime: 0.25,
+    fallbackDurationSec: 0.4,
+  });
+  const actor = {
+    id: 'player_clock',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    headingDeg: 0,
+    activeAction: 'kick' as const,
+    strikeFoot: 'right' as const,
+  };
+  const before = ballEngine.getState();
+
+  for (const dt of [0, -0.016, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const unchanged = ballEngine.step(dt, [actor], new Map([['player_clock', 0.9]]), null, false);
+    assert.strictEqual(unchanged, before);
+    assert.strictEqual(ballEngine.getState(), before);
+    assert.equal(ballEngine.getPendingActionCount(), 1);
+  }
+
+  const released = ballEngine.step(0.016, [actor], new Map([['player_clock', 0.9]]), null, false);
+  assert.equal(released.possessionState, 'in-flight');
+  assert.equal(ballEngine.getPendingActionCount(), 0);
+});

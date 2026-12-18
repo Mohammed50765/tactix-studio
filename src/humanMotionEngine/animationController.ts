@@ -5,6 +5,7 @@ import { getDefaultContactEventsForClip } from './animationLibrary';
 import { classifyAnimationClipName, getReferenceSpeedForState } from './assetValidation';
 import { computeNormalizedBlendWeights } from './blendMath';
 import { computeCadenceSpeedRatio } from './retargetingMath';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   AnimationCategory,
   AnimationClipInfo,
@@ -485,12 +486,14 @@ export class AnimationController {
     currentSpeedMps = 0,
     options?: { deterministicReplay?: boolean }
   ): void {
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (dt === 0) return;
     const deterministicReplay = options?.deterministicReplay ?? false;
     if (!deterministicReplay && this.paused) return;
 
     if (this.clips.length === 0) {
       if (this.oneShotRemainingSec > 0) {
-        this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
+        this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dt);
         if (this.oneShotRemainingSec === 0) {
           this.activeOneShotState = null;
           this.oneShotTotalDurationSec = 0;
@@ -510,14 +513,14 @@ export class AnimationController {
         activeClip.mappedState
       );
     }
-    // `dtSec` is already in simulation seconds (`rawDtSec * timeScale` or fixed scenario dt);
+    // `dt` is already in simulation seconds (`rawDtSec * timeScale` or fixed scenario dt);
     // Babylon's AnimationGroup.speedRatio scales wall-clock playback by `playbackSpeed`.
     const simTimeRate = this.effectiveCadenceRatio;
 
     // Track active clip normalized progress & dispatch exact contact-time events
     if (activeClip && activeClip.durationSec > 0.01) {
       this.prevNormalizedTime = this.currentNormalizedTime;
-      this.activeClipElapsedSec += dtSec * simTimeRate;
+      this.activeClipElapsedSec += dt * simTimeRate;
       const rawNorm = this.activeClipElapsedSec / activeClip.durationSec;
       this.currentNormalizedTime = activeClip.loop
         ? rawNorm % 1
@@ -546,7 +549,7 @@ export class AnimationController {
     }
 
     if (this.oneShotRemainingSec > 0) {
-      this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dtSec);
+      this.oneShotRemainingSec = Math.max(0, this.oneShotRemainingSec - dt);
 
       // Smooth action continuity: once pass/kick follow-through completes (norm >= 0.82) AND
       // registered contact events have fired (or reached tail 0.90), blend cleanly back into active movement
@@ -590,7 +593,7 @@ export class AnimationController {
       this.scratchWeightMap,
       this.scratchClipNames,
       this.activeClipName,
-      dtSec,
+      dt,
       activeBlendDuration
     );
 
@@ -606,7 +609,7 @@ export class AnimationController {
       const clipGroupSpeed = this.playbackSpeed * clipCadence;
 
       if (clip.group.name !== this.activeClipName && w > 0.005 && clip.durationSec > 0.01) {
-        const nextNorm = clip.normalizedTime + (dtSec * clipCadence) / clip.durationSec;
+        const nextNorm = clip.normalizedTime + (dt * clipCadence) / clip.durationSec;
         clip.normalizedTime = clip.loop ? nextNorm % 1 : Math.min(1, nextNorm);
       }
       if (!deterministicReplay) {

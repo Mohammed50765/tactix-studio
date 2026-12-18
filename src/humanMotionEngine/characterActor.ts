@@ -15,6 +15,7 @@ import { createPlayerTacticalBadge } from './characterRegistry';
 import { RuntimeFootIKSolver } from './footIkSolver';
 import { ActorAgentState, stepActorAgentLocomotion } from './locomotionMath';
 import { createProceduralFootballerRig, LoadedCharacterRig } from './proceduralFootballRig';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   ActorSummarySnapshot,
   BallStateSnapshot,
@@ -296,7 +297,8 @@ export class CharacterActor {
     ball: BallStateSnapshot,
     dtSec: number
   ): AthleteAwarenessState {
-    if (dtSec <= 0) return this.awarenessState;
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (dt === 0) return this.awarenessState;
     this.awarenessState = stepAthleteAwareness({
       prev: this.awarenessState,
       actor: {
@@ -319,7 +321,7 @@ export class CharacterActor {
       },
       peers,
       ball,
-      dtSec,
+      dtSec: dt,
     });
     return this.awarenessState;
   }
@@ -405,18 +407,19 @@ export class CharacterActor {
     paused: boolean,
     bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
   ): void {
-    if (!paused) {
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (!paused && dt > 0) {
       if (this.receiveCushionTimerSec > 0) {
-        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dt);
       }
       this.agentState = stepActorAgentLocomotion(
         this.agentState,
-        dtSec,
+        dt,
         bounds,
         this.awarenessState.locomotionUrgencyScale
       );
       this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
-      this.animationController.update(dtSec, this.agentState.speedMps);
+      this.animationController.update(dt, this.agentState.speedMps);
     }
     this.syncAnchorTransform();
   }
@@ -429,17 +432,19 @@ export class CharacterActor {
     dtSec: number,
     bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
   ): void {
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (dt === 0) return;
     if (this.receiveCushionTimerSec > 0) {
-      this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+      this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dt);
     }
     this.agentState = stepActorAgentLocomotion(
       this.agentState,
-      dtSec,
+      dt,
       bounds,
       this.awarenessState.locomotionUrgencyScale
     );
     this.animationController.setTargetLocomotionState(this.agentState.locomotionState, true);
-    this.animationController.update(dtSec, this.agentState.speedMps, {
+    this.animationController.update(dt, this.agentState.speedMps, {
       deterministicReplay: true,
     });
   }
@@ -455,11 +460,12 @@ export class CharacterActor {
   }
 
   public updateAnimationOnly(dtSec: number, paused: boolean): void {
-    if (!paused) {
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (!paused && dt > 0) {
       if (this.receiveCushionTimerSec > 0) {
-        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dtSec);
+        this.receiveCushionTimerSec = Math.max(0, this.receiveCushionTimerSec - dt);
       }
-      this.animationController.update(dtSec, this.agentState.speedMps);
+      this.animationController.update(dt, this.agentState.speedMps);
     }
     this.syncAnchorTransform();
   }

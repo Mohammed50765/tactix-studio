@@ -11,6 +11,7 @@ import {
   updateFootContactLockState,
 } from './footIkMath';
 import { canonicalizeHumanoidBoneName } from './retargetingMath';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import { FootIKDiagnostics } from './types';
 
 interface LegChainNodes {
@@ -503,7 +504,7 @@ export class RuntimeFootIKSolver {
         this.capturePreIKPose();
       }
 
-      const safeDt = Math.max(0, Math.min(0.05, params.dtSec));
+      const safeDt = sanitizeSimulationDeltaSeconds(params.dtSec);
       const headingRad = (params.headingDeg * Math.PI) / 180;
       this.tmpForwardPole.x = Math.sin(headingRad);
       this.tmpForwardPole.y = 0.08;

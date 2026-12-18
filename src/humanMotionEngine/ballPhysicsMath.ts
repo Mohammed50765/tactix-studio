@@ -1,5 +1,6 @@
 import { resolveDribblePhysicsTuning, selectContextualDribbleStyle } from './dribbleMath';
 import { BALL_RADIUS_M } from './locomotionMath';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   BallStateSnapshot,
   DribbleStyle,
@@ -142,7 +143,9 @@ export function shouldExecuteContactAction(
   options?: { clipMatchesAction?: boolean }
 ): boolean {
   if (action.executed) return false;
-  const nextElapsed = action.elapsedSec + dtSec;
+  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  if (dt === 0) return false;
+  const nextElapsed = action.elapsedSec + dt;
   const clipMatchesAction = options?.clipMatchesAction ?? true;
   if (clipMatchesAction && activeClipNormalizedTime !== null) {
     if (activeClipNormalizedTime >= action.contactNormalizedTime) {
@@ -308,9 +311,8 @@ export function stepBallPhysics(
   bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
 ): BallStateSnapshot {
   // Invalid or zero elapsed time must never advance the authoritative ball state.
-  // Math.max(0.001, NaN) also produces NaN and contaminates downstream physics values.
-  if (!Number.isFinite(dtSec) || dtSec <= 0) return prev;
-  const dt = Math.min(0.05, dtSec);
+  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  if (dt === 0) return prev;
 
   // Owned/controlled ball physics
   if (prev.ownerActorId) {

@@ -12,6 +12,7 @@ import {
   stepBallPhysics,
 } from './ballPhysicsMath';
 import { BALL_RADIUS_M } from './locomotionMath';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import { BallStateSnapshot, FootballActionType, MAYDAN_3D_PITCH_BOUNDS, PitchZoneBounds } from './types';
 
 /**
@@ -72,8 +73,6 @@ export class BallInteractionEngine {
   ): void {
     this.state = createInitialBallState(x, z, ownerActorId);
     this.pendingActions = [];
-    this.pendingActionByActorId.clear();
-    this.actorById.clear();
     this.nextActionSeq = 1;
     if (ballNode) {
       ballNode.position.set(this.state.x, this.state.y, this.state.z);
@@ -92,8 +91,7 @@ export class BallInteractionEngine {
   }
 
   public getPendingActionForActor(actorId: string): PendingFootballContactAction | null {
-    const action = this.pendingActionByActorId.get(actorId);
-    return action && !action.executed ? action : null;
+    return this.pendingActions.find((a) => a.actorId === actorId && !a.executed) ?? null;
   }
 
   public queueContactAction(params: {
@@ -108,12 +106,8 @@ export class BallInteractionEngine {
     contactNormalizedTime: number;
     fallbackDurationSec: number;
   }): PendingFootballContactAction {
-    // One pending contact action per actor; replace it in-place without allocating a filtered array.
-    const previous = this.pendingActionByActorId.get(params.actorId);
-    if (previous) {
-      const previousIndex = this.pendingActions.indexOf(previous);
-      if (previousIndex >= 0) this.pendingActions.splice(previousIndex, 1);
-    }
+    // Replace any unexecuted action for this actor
+    this.pendingActions = this.pendingActions.filter((a) => a.actorId !== params.actorId);
     const action: PendingFootballContactAction = {
       id: `act_${this.nextActionSeq++}`,
       actorId: params.actorId,
@@ -130,7 +124,6 @@ export class BallInteractionEngine {
       executed: false,
     };
     this.pendingActions.push(action);
-    this.pendingActionByActorId.set(action.actorId, action);
     return action;
   }
 
@@ -141,8 +134,8 @@ export class BallInteractionEngine {
     actorId: string,
     actors: BallActorProxy[]
   ): boolean {
-    const action = this.pendingActionByActorId.get(actorId);
-    if (!action || action.executed) return false;
+    const action = this.pendingActions.find((a) => a.actorId === actorId && !a.executed);
+    if (!action) return false;
     const actor = actors.find((a) => a.id === actorId);
     if (!actor || !this.doesActorClipMatchAction(actor, action)) return false;
 
@@ -161,7 +154,8 @@ export class BallInteractionEngine {
     bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
     ballShadowDisc?: Mesh | null
   ): BallStateSnapshot {
-    if (!paused) {
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
+    if (!paused && dt > 0) {
       // Build reusable O(1) actor lookup once per simulation step (first match preserves Array.find semantics).
       this.actorById.clear();
       for (const actor of actors) {
@@ -174,13 +168,13 @@ export class BallInteractionEngine {
         const actor = this.actorById.get(action.actorId);
         const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
         const clipMatchesAction = this.doesActorClipMatchAction(actor, action);
-        if (shouldExecuteContactAction(action, normTime, dtSec, { clipMatchesAction })) {
+        if (shouldExecuteContactAction(action, normTime, dt, { clipMatchesAction })) {
           if (actor) {
             action.executed = true;
             this.state = applyFootballContactImpulse(this.state, actor, action);
           }
         } else {
-          action.elapsedSec += dtSec;
+          action.elapsedSec += dt;
         }
       }
       this.pendingActions = this.pendingActions.filter((a) => !a.executed);
@@ -218,7 +212,7 @@ export class BallInteractionEngine {
 
       const prevOwnerId = this.state.ownerActorId;
       // Step authoritative 3D ball physics with active pitch bounds
-      this.state = stepBallPhysics(this.state, physicsActors, dtSec, bounds);
+      this.state = stepBallPhysics(this.state, physicsActors, dt, bounds);
       if (!prevOwnerId && this.state.ownerActorId && onAutoReceive) {
         onAutoReceive(this.state.ownerActorId);
       }
@@ -228,15 +222,15 @@ export class BallInteractionEngine {
     if (ballNode) {
       ballNode.position.set(this.state.x, this.state.y, this.state.z);
       const speed = Math.hypot(this.state.vx, this.state.vz);
-      if (!paused) {
+      if (!paused && dt > 0) {
         if (speed > 0.08) {
           this.spinAxis.set(this.state.vz / speed, 0, -this.state.vx / speed);
           const angularScale = this.state.y > BALL_RADIUS_M + 0.08 ? 0.42 : 1.0;
-          const angularRad = (speed / BALL_RADIUS_M) * angularScale * dtSec;
+          const angularRad = (speed / BALL_RADIUS_M) * angularScale * dt;
           ballNode.rotate(this.spinAxis, angularRad, Space.WORLD);
         }
         if (Math.abs(this.state.spinY) > 0.05) {
-          ballNode.rotate(this.upAxis, this.state.spinY * dtSec, Space.WORLD);
+          ballNode.rotate(this.upAxis, this.state.spinY * dt, Space.WORLD);
         }
       }
     }

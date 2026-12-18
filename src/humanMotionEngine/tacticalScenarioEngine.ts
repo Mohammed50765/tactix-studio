@@ -1,4 +1,5 @@
 import { getTacticalScenarioById } from './tacticalScenarioCatalog';
+import { clampFiniteTimeSeconds, sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   ScenarioCameraCue,
   ScenarioEventCommand,
@@ -30,10 +31,12 @@ export function computeDeterministicTimelineSteps(
   durationSec: number,
   stepDtSec = FIXED_SCENARIO_STEP_DT_SEC
 ): DeterministicTimelineStepPlan {
-  const safeDuration = Math.max(0, durationSec);
-  const clampedTimeSec = Math.max(0, Math.min(safeDuration, targetTimeSec));
-  const fullSteps = Math.floor(clampedTimeSec / stepDtSec + 1e-9);
-  const rawRemainder = Math.max(0, clampedTimeSec - fullSteps * stepDtSec);
+  const safeDuration = Number.isFinite(durationSec) ? Math.max(0, durationSec) : 0;
+  const safeStepDtSec =
+    Number.isFinite(stepDtSec) && stepDtSec > 1e-6 ? stepDtSec : FIXED_SCENARIO_STEP_DT_SEC;
+  const clampedTimeSec = clampFiniteTimeSeconds(targetTimeSec, safeDuration);
+  const fullSteps = Math.floor(clampedTimeSec / safeStepDtSec + 1e-9);
+  const rawRemainder = Math.max(0, clampedTimeSec - fullSteps * safeStepDtSec);
   const remainderSec = rawRemainder >= 0.001 ? rawRemainder : 0;
   return { clampedTimeSec, fullSteps, remainderSec };
 }
@@ -78,7 +81,7 @@ export class TacticalScenarioEngine {
   }
 
   public setExactTimeSec(timeSec: number): void {
-    this.currentTimeSec = Math.max(0, Math.min(this.scenario.durationSec, timeSec));
+    this.currentTimeSec = clampFiniteTimeSeconds(timeSec, this.scenario.durationSec);
   }
 
   public resetTimeline(): void {
@@ -95,7 +98,7 @@ export class TacticalScenarioEngine {
     replayEvents: ScenarioEventCommand[];
     activeCameraCue: ScenarioCameraCue | null;
   } {
-    const clamped = Math.max(0, Math.min(this.scenario.durationSec, targetTimeSec));
+    const clamped = clampFiniteTimeSeconds(targetTimeSec, this.scenario.durationSec);
     this.currentTimeSec = clamped;
     this.firedEventIds.clear();
     this.firedCameraCueIndices.clear();
@@ -128,9 +131,10 @@ export class TacticalScenarioEngine {
     let triggeredCameraCue: ScenarioCameraCue | null = null;
     let didLoopReset = false;
     const allowLoop = options?.allowLoop ?? true;
+    const dt = sanitizeSimulationDeltaSeconds(dtSec);
 
-    if (!paused && this.scenario.durationSec > 0) {
-      this.currentTimeSec += Math.max(0, dtSec);
+    if (!paused && dt > 0 && this.scenario.durationSec > 0) {
+      this.currentTimeSec += dt;
 
       if (this.currentTimeSec >= this.scenario.durationSec) {
         if (allowLoop && this.scenario.loop && this.scenario.id !== 'single-player-lab') {
