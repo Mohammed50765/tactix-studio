@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction } from './ballPhysicsMath';
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
+import { isAirborneHeaderPhase } from './footIkMath';
 
 const base: FootballMotionInput = {
   phase: 0.3,
@@ -74,4 +75,15 @@ test('header contact releases the ball from head height with an aerial impulse a
   assert.match(result.lastEventLabel, /^HEADER/);
   assert.ok(result.vy > 0);
   assert.ok(result.vz > 0);
+});
+
+test('ground foot IK yields during the airborne header arc and resumes for landing', () => {
+  assert.equal(isAirborneHeaderPhase('header', 0.27), false);
+  assert.equal(isAirborneHeaderPhase('header', 0.28), true);
+  assert.equal(isAirborneHeaderPhase('header', 0.56), true);
+  assert.equal(isAirborneHeaderPhase('header', 0.76), true);
+  assert.equal(isAirborneHeaderPhase('header', 0.77), false);
+  assert.equal(isAirborneHeaderPhase('kick', 0.56), false);
+  assert.equal(isAirborneHeaderPhase(null, 0.56), false);
+  assert.equal(isAirborneHeaderPhase('header', Number.NaN), false);
 });

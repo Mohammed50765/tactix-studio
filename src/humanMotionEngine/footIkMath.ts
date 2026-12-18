@@ -1,5 +1,13 @@
 import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 
+/** Ground-foot locking yields while the procedural header root is in its airborne arc. */
+export function isAirborneHeaderPhase(activeAction: string | null, normalizedTime: number): boolean {
+  return activeAction === 'header' &&
+    Number.isFinite(normalizedTime) &&
+    normalizedTime >= 0.28 &&
+    normalizedTime <= 0.76;
+}
+
 /**
  * Pure analytical Two-Bone Inverse Kinematics & Stance-Foot Locking math.
  * Zero Babylon/WebGL dependencies so every biomechanical equation is unit-tested in Node.

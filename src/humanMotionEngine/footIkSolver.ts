@@ -9,6 +9,7 @@ import {
   TwoBoneLegIKResult,
   solveTwoBoneLegIK,
   updateFootContactLockState,
+  isAirborneHeaderPhase,
 } from './footIkMath';
 import { canonicalizeHumanoidBoneName } from './retargetingMath';
 import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
@@ -449,7 +450,7 @@ export class RuntimeFootIKSolver {
     isBraking: boolean;
     skeleton: Skeleton | null;
     actionContext?: {
-      activeAction: 'kick' | 'pass' | 'receive' | null;
+      activeAction: 'kick' | 'pass' | 'receive' | 'header' | null;
       strikeFoot?: 'left' | 'right';
       actionNormalizedTime: number;
       ballPos: { x: number; y: number; z: number } | null;
@@ -505,6 +506,15 @@ export class RuntimeFootIKSolver {
       }
 
       const safeDt = sanitizeSimulationDeltaSeconds(params.dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0);
+      const actionCtx = params.actionContext;
+      const isAirborneHeader = isAirborneHeaderPhase(
+        actionCtx?.activeAction ?? null,
+        actionCtx?.actionNormalizedTime ?? 0
+      );
+      if (isAirborneHeader) {
+        this.leftLock = createInitialFootLockState();
+        this.rightLock = createInitialFootLockState();
+      }
       const headingRad = (params.headingDeg * Math.PI) / 180;
       this.tmpForwardPole.x = Math.sin(headingRad);
       this.tmpForwardPole.y = 0.08;
@@ -562,7 +572,11 @@ export class RuntimeFootIKSolver {
       });
       this.rightLock = rightStep.next;
 
-      const actionCtx = params.actionContext;
+      if (isAirborneHeader) {
+        this.leftLock = createInitialFootLockState();
+        this.rightLock = createInitialFootLockState();
+      }
+
       const strikeFoot: 'left' | 'right' = actionCtx?.strikeFoot ?? 'right';
       const isLeftStrike = strikeFoot === 'left';
       const isStrikeSwing =
@@ -583,15 +597,18 @@ export class RuntimeFootIKSolver {
         0,
         Math.min(0.065, actionCtx?.awareness?.anticipationCrouchM ?? 0)
       );
-      const desiredPelvisDropM =
-        computePelvisDropOffset(
-          isStrikeSwing && isLeftStrike ? lAnklePos.y : leftStep.blendedTargetAnkle.y,
-          lAnklePos.y,
-          isStrikeSwing && !isLeftStrike ? rAnklePos.y : rightStep.blendedTargetAnkle.y,
-          rAnklePos.y,
-          0.14
-        ) - awarenessCrouchM;
-      if (safeDt > 1e-6) {
+      const desiredPelvisDropM = isAirborneHeader
+        ? 0
+        : computePelvisDropOffset(
+            isStrikeSwing && isLeftStrike ? lAnklePos.y : leftStep.blendedTargetAnkle.y,
+            lAnklePos.y,
+            isStrikeSwing && !isLeftStrike ? rAnklePos.y : rightStep.blendedTargetAnkle.y,
+            rAnklePos.y,
+            0.14
+          ) - awarenessCrouchM;
+      if (isAirborneHeader) {
+        this.smoothedPelvisOffsetM = 0;
+      } else if (safeDt > 1e-6) {
         this.smoothedPelvisOffsetM +=
           (desiredPelvisDropM - this.smoothedPelvisOffsetM) * (1 - Math.exp(-12 * safeDt));
       }
@@ -666,7 +683,7 @@ export class RuntimeFootIKSolver {
       // Solve Left Leg Two-Bone IK (Hip -> Knee -> Ankle)
       // - During right-foot strike: anchor left supporting plant foot firmly
       // - During left-foot strike: leave left striking leg 100% free so CMU mirrored whip is uncompromised
-      let leftBlend = isStrikeSwing && isLeftStrike ? 0 : leftStep.groundBlend;
+      let leftBlend = isAirborneHeader || (isStrikeSwing && isLeftStrike) ? 0 : leftStep.groundBlend;
       this.tmpLeftTarget.x = leftStep.blendedTargetAnkle.x;
       this.tmpLeftTarget.y = leftStep.blendedTargetAnkle.y;
       this.tmpLeftTarget.z = leftStep.blendedTargetAnkle.z;
@@ -695,6 +712,7 @@ export class RuntimeFootIKSolver {
         }
       }
 
+      if (isAirborneHeader) leftBlend = 0;
       if (leftBlend > 0.01) {
         this.leftLeg.hip.computeWorldMatrix(true);
         this.leftLeg.knee.computeWorldMatrix(true);
@@ -733,7 +751,7 @@ export class RuntimeFootIKSolver {
       // Solve Right Leg Two-Bone IK (Hip -> Knee -> Ankle)
       // - During right-foot strike: leave right striking leg 100% free
       // - During left-foot strike: anchor right supporting plant foot firmly
-      let rightBlend = isStrikeSwing && !isLeftStrike ? 0 : rightStep.groundBlend;
+      let rightBlend = isAirborneHeader || (isStrikeSwing && !isLeftStrike) ? 0 : rightStep.groundBlend;
       this.tmpRightTarget.x = rightStep.blendedTargetAnkle.x;
       this.tmpRightTarget.y = rightStep.blendedTargetAnkle.y;
       this.tmpRightTarget.z = rightStep.blendedTargetAnkle.z;
@@ -763,6 +781,7 @@ export class RuntimeFootIKSolver {
         }
       }
 
+      if (isAirborneHeader) rightBlend = 0;
       if (rightBlend > 0.01) {
         this.rightLeg.hip.computeWorldMatrix(true);
         this.rightLeg.knee.computeWorldMatrix(true);

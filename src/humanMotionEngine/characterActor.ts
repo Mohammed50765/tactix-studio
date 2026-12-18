@@ -86,7 +86,7 @@ export class CharacterActor {
     anticipationCrouchM: 0,
   };
   private readonly tmpActionContext: {
-    activeAction: 'kick' | 'pass' | 'receive' | null;
+    activeAction: 'kick' | 'pass' | 'receive' | 'header' | null;
     strikeFoot: 'left' | 'right';
     actionNormalizedTime: number;
     ballPos: { x: number; y: number; z: number } | null;
@@ -598,9 +598,11 @@ export class CharacterActor {
     this.tmpAwarenessPayload.anticipationCrouchM = this.awarenessState.anticipationCrouchM;
 
     this.tmpActionContext.activeAction =
-      oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
-        ? oneShot.state
-        : null;
+      oneShot.state === 'header'
+        ? 'header'
+        : oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
+          ? oneShot.state
+          : null;
     this.tmpActionContext.strikeFoot = oneShot.foot;
     this.tmpActionContext.actionNormalizedTime = oneShot.normalizedTime;
     this.tmpActionContext.ballPos = ballPos ?? null;
