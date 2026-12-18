@@ -27,6 +27,7 @@ interface DirectedConceptChoreography {
     powerMps?: number;
     loftMps?: number;
     curveSpin?: number;
+    direction?: SceneGraphActionNode['direction'];
     noteAr?: string;
     noteEn?: string;
   }>;
@@ -73,6 +74,41 @@ function buildChoreographyForConcept(
   };
 
   switch (conceptId) {
+    case 'goalkeeper-save-sequence':
+      return {
+        ballStartOwnerId: 'away_st',
+        ballStartX: 3.8,
+        ballStartZ: 15.2,
+        players: [
+          playerFromRole('home_gk', 0, 24.7, 180),
+          playerFromRole('away_st', 3.8, 15.2, 0, true),
+          playerFromRole('home_cb', 2.6, 18.8, 170),
+        ],
+        actions: [
+          { id: 'gk_shooter_set', normTime: 0.12, beatIdx: 0, actorId: 'away_st', type: 'move', targetX: 3.8, targetZ: 15.8, pace: 'jog', facingDeg: 0 },
+          { id: 'gk_shot', normTime: 0.48, beatIdx: 1, actorId: 'away_st', type: 'shoot', targetX: -0.8, targetZ: 28.5, powerMps: 21.8, loftMps: 1.2 },
+          { id: 'gk_cb_rebound_cover', normTime: 0.78, beatIdx: 2, actorId: 'home_cb', type: 'move', targetX: 1.2, targetZ: 22.0, pace: 'sprint', facingDeg: 180 },
+        ],
+      };
+
+    case 'defender-tackle-sequence':
+      return {
+        ballStartOwnerId: 'away_st',
+        ballStartX: 1.2,
+        ballStartZ: 5.8,
+        players: [
+          playerFromRole('home_cb', 0.0, 3.8, 0),
+          playerFromRole('away_st', 1.2, 5.8, 180, true),
+          playerFromRole('home_gk', 0.0, -23.8, 0),
+        ],
+        actions: [
+          { id: 'def_cb_set', normTime: 0.04, beatIdx: 0, actorId: 'home_cb', type: 'move', targetX: 0.5, targetZ: 4.8, pace: 'jockey', facingDeg: 180 },
+          { id: 'def_carrier_drive', normTime: 0.07, beatIdx: 0, actorId: 'away_st', type: 'move', targetX: 0.4, targetZ: 3.7, pace: 'jog', facingDeg: 180 },
+          { id: 'def_gk_cover', normTime: 0.12, beatIdx: 0, actorId: 'home_gk', type: 'goalkeeper_set', facingDeg: 0 },
+          { id: 'def_attacker_hold', normTime: 0.72, beatIdx: 2, actorId: 'away_st', type: 'move', targetX: 0.4, targetZ: 7.0, pace: 'jog', facingDeg: 180 },
+        ],
+      };
+
     case 'third-man-penetration':
       return {
         ballStartOwnerId: 'home_cm',
@@ -400,6 +436,62 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
       clipOrMethodLabel: meta.clipOrMethodLabel,
     };
   });
+
+  // Turn explicit special-action beats from the source script into real timeline commands.
+  // These commands are deliberately additive to the authored choreography so a narrated save,
+  // claim, punch, tackle, block or clearance cannot remain narration-only.
+  const specialActionType: Partial<Record<string, SceneGraphActionNode['type']>> = {
+    set: 'goalkeeper_set',
+    save: 'goalkeeper_save',
+    claim: 'goalkeeper_claim',
+    punch: 'goalkeeper_punch',
+    tackle: 'defender_tackle',
+    block: 'defender_block',
+    clear: 'defender_clear',
+  };
+  for (const beat of plan.beats) {
+    const sceneBeat = beats[beat.beatOrder - 1];
+    if (!sceneBeat) continue;
+    const scriptedEvents = beat.keyEvents;
+    scriptedEvents.forEach((event, eventIndex) => {
+      const commandType = specialActionType[event.action];
+      if (!commandType || !choreography.players.some((player) => player.id === event.actorId)) return;
+      if (actions.some((action) => action.beatId === sceneBeat.id &&
+          action.actorId === event.actorId && action.type === commandType)) return;
+
+      const targetActor = event.targetActorId
+        ? choreography.players.find((player) => player.id === event.targetActorId)
+        : undefined;
+      const eventFraction = (eventIndex + 1) / (scriptedEvents.length + 1);
+      const timeSec = Number((
+        sceneBeat.startSec + (sceneBeat.endSec - sceneBeat.startSec) * eventFraction
+      ).toFixed(2));
+      const metadata = inferActionExecutionMetadata({ type: commandType, pace: event.pace });
+      const targetX = targetActor?.startX;
+      const targetZ = targetActor?.startZ;
+      const actor = choreography.players.find((player) => player.id === event.actorId);
+      const facingDeg =
+        targetX !== undefined && targetZ !== undefined && actor
+          ? headingBetween(actor.startX, actor.startZ, targetX, targetZ)
+          : undefined;
+      actions.push({
+        id: `script_${beat.beatOrder}_${event.actorId}_${event.action}_${eventIndex}`,
+        beatId: sceneBeat.id,
+        timeSec,
+        actorId: event.actorId,
+        type: commandType,
+        targetX,
+        targetZ,
+        targetActorId: event.targetActorId,
+        pace: event.pace,
+        facingDeg,
+        direction: event.direction,
+        executionSource: metadata.executionSource,
+        clipOrMethodLabel: metadata.clipOrMethodLabel,
+        noteEn: event.summaryEn,
+      });
+    });
+  }
 
   return {
     id: `scene_${plan.id}`,
