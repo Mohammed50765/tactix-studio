@@ -2907,13 +2907,13 @@ test('Phase 1 Regression — Quaternion shortest-path blending, paused seek-resu
     keeperOnlyFallback.bindAnimationGroups([keeperIdle]);
     const diveFallback = keeperOnlyFallback.triggerOneShot('goalkeeper_dive_right', true);
     assert.equal(diveFallback.clipName, null, 'No goalkeeper mocap clip must not be replaced by Idle');
-    assert.equal(diveFallback.durationSec, 0.92, 'Goalkeeper dive must use its dedicated action clock');
+    assert.ok(Math.abs(diveFallback.durationSec - 0.9) < 1e-9, 'Goalkeeper dive fallback must match its 27-frame 30fps clip duration');
     assert.equal(keeperOnlyFallback.getActiveOneShotState().state, 'goalkeeper_dive_right');
     assert.equal(keeperOnlyFallback.getActiveOneShotState().normalizedTime, 0);
-    keeperOnlyFallback.update(0.46, 0, { deterministicReplay: true });
+    keeperOnlyFallback.update(0.45, 0, { deterministicReplay: true });
     assert.ok(
       Math.abs(keeperOnlyFallback.getActiveOneShotState().normalizedTime - 0.5) < 0.02,
-      'Goalkeeper procedural pose and ball contact clock must advance on the 0.92s dive timeline'
+      'Goalkeeper procedural pose and ball contact clock must advance on the 0.9s dive timeline'
     );
     keeperOnlyFallback.dispose();
 
@@ -3141,7 +3141,7 @@ test('Scripted goalkeeper contact waits for the ball to enter the physical save 
     powerMps: 7,
     loftMps: 0.6,
     contactNormalizedTime: 0.58,
-    fallbackDurationSec: 0.92,
+    fallbackDurationSec: 0.9,
   });
 
   const farKeeper = {
