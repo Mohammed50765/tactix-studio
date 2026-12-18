@@ -143,6 +143,7 @@ test('Arabic aerial-header script compiles into a timed executable header comman
 
   const scenario = compileSceneGraphToScenario(graph);
   assert.ok(scenario.events.some((event) => event.type === 'header'));
+  assert.equal(scenario.events.find((event) => event.type === 'pass')?.passLoftType, 'loft-cross');
   assert.equal(inferActionExecutionMetadata({ type: 'header' }).executionSource, 'procedural-approx');
 });
 
