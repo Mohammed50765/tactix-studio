@@ -4,6 +4,7 @@ import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { BallInteractionEngine } from '../ballInteractionEngine';
+import { CMU_SOCCER_KICK_CONTACT_DELAY_SEC } from '../animationLibrary';
 import { CharacterActor } from '../characterActor';
 import { reconstructScenarioAtTime, stepScenarioSubstep } from '../scenarioTimeline';
 import { getTacticalScenarioById } from '../tacticalScenarioCatalog';
@@ -18,6 +19,23 @@ import {
   validateFootballProductionPlan,
 } from './footballIntelligence';
 import { runQualityControlAndAutoRepair } from './qualityControl';
+function projectedShotPathDistance(
+  startX: number,
+  startZ: number,
+  targetX: number,
+  targetZ: number,
+  actorX: number,
+  actorZ: number
+): number {
+  const dx = targetX - startX;
+  const dz = targetZ - startZ;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq > 1e-6
+    ? Math.max(0, Math.min(1, ((actorX - startX) * dx + (actorZ - startZ) * dz) / lengthSq))
+    : 0;
+  return Math.hypot(startX + dx * t - actorX, startZ + dz * t - actorZ);
+}
+
 import {
   compileSceneGraphToScenario,
   deserializeSceneGraph,
@@ -80,6 +98,20 @@ test('Goalkeeper script produces a ready stance, on-target shot, and direction-m
   assert.ok(shotAction, 'The opponent shot must precede the save in the same generated scene');
   assert.equal(saveAction.direction, 'right');
   assert.ok(shotAction.timeSec < saveAction.timeSec, 'Shot release must precede goalkeeper contact');
+  assert.ok(setAction.timeSec <= 0.28, 'Keeper must be in the ready stance before the shot');
+  const keeper = graph.players.find((player) => player.role === 'GK')!;
+  const saveDistance = projectedShotPathDistance(
+    graph.ballStart.x, graph.ballStart.z,
+    shotAction.targetX ?? keeper.startX, shotAction.targetZ ?? keeper.startZ,
+    keeper.startX, keeper.startZ
+  );
+  const expectedSaveTime = shotAction.timeSec + CMU_SOCCER_KICK_CONTACT_DELAY_SEC +
+    Math.max(0.08, saveDistance / Math.max(12, shotAction.powerMps ?? 21.8)) -
+    (27 / 30) * 0.58;
+  assert.ok(
+    Math.abs(saveAction.timeSec - expectedSaveTime) < 0.002,
+    'Goalkeeper dive must reach its own contact marker when the measured shot reaches the keeper lane'
+  );
 
   const scenario = compileSceneGraphToScenario(graph);
   assert.ok(scenario.events.some((event) => event.type === 'goalkeeper_set'));
@@ -106,6 +138,12 @@ test('Defender tackle script produces a lateral tackle and high clearance as exe
   assert.ok(clearance, 'Scripted clearance must become an executable scene action');
   assert.equal(tackle.direction, 'left');
   assert.ok(tackle.timeSec < clearance.timeSec, 'The clearance must follow the tackle');
+  const attackerDrive = graph.actions
+    .filter((action) => action.actorId === 'away_st' && action.type === 'move' && action.timeSec < tackle.timeSec)
+    .sort((a, b) => b.timeSec - a.timeSec)[0];
+  assert.ok(attackerDrive, 'The attacker must carry the ball into the defender challenge');
+  assert.ok(tackle.timeSec >= attackerDrive.timeSec + 0.22, 'The tackle must occur after the attacker approaches');
+  assert.ok(clearance.timeSec - tackle.timeSec >= 0.96, 'Clearance must wait until the tackle recovery tail ends');
 
   const scenario = compileSceneGraphToScenario(graph);
   assert.ok(scenario.events.some((event) => event.type === 'defender_tackle' && event.direction === 'left'));
@@ -129,7 +167,20 @@ test('Defender block script always includes a shot event before the timed block 
   assert.ok(block, 'The script must compile to a defender block command');
   assert.ok(shot, 'A block requires an actual ball strike in the scene');
   assert.ok(shot.timeSec < block.timeSec, 'The shot must arrive before the defender block');
-  
+  const defender = graph.players.find((player) => player.id === block.actorId)!;
+  const blockDistance = projectedShotPathDistance(
+    graph.ballStart.x, graph.ballStart.z,
+    shot.targetX ?? 0, shot.targetZ ?? 0,
+    defender.startX, defender.startZ
+  );
+  const expectedBlockTime = shot.timeSec + CMU_SOCCER_KICK_CONTACT_DELAY_SEC +
+    Math.max(0.04, blockDistance / Math.max(12, shot.powerMps ?? 20.5)) -
+    (21 / 30) * 0.56;
+  assert.ok(
+    Math.abs(block.timeSec - expectedBlockTime) < 0.002,
+    'Defender block must align its contact marker with the incoming shot path'
+  );
+
   const scenario = compileSceneGraphToScenario(graph);
   assert.ok(scenario.events.some((event) => event.type === 'shoot'));
   assert.ok(scenario.events.some((event) => event.type === 'defender_block'));
