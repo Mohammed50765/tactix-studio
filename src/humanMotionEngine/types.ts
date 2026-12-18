@@ -393,7 +393,7 @@ export interface ScenarioEventCommand {
   actorId: string;
   type: 'move' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept'
     | 'goalkeeper_set' | 'goalkeeper_save' | 'goalkeeper_claim' | 'goalkeeper_punch'
-    | 'defender_tackle' | 'defender_block' | 'defender_clear';
+    | 'defender_tackle' | 'defender_block' | 'defender_clear' | 'header';
   targetX?: number;
   targetZ?: number;
   targetActorId?: string;
