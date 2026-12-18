@@ -297,8 +297,10 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     const segments = finger === 'Thumb' ? [1, 2] : [1, 2, 3];
     for (const segment of segments) {
       const amount = handCurl * (segment === 1 ? 1 : segment === 2 ? 0.78 : 0.55);
-      offsets[`LeftHand${finger}${segment}`] = pose(amount, 0, 0);
-      offsets[`RightHand${finger}${segment}`] = pose(amount, 0, 0);
+      const leftFingerBone = `LeftHand${finger}${segment}` as FootballPoseBone;
+      const rightFingerBone = `RightHand${finger}${segment}` as FootballPoseBone;
+      offsets[leftFingerBone] = pose(amount, 0, 0);
+      offsets[rightFingerBone] = pose(amount, 0, 0);
     }
   }
 
