@@ -159,7 +159,7 @@ export function createProceduralFootballerRig(
   const matBoot = new StandardMaterial('mat_maydan_boot', scene);
   matBoot.diffuseColor = Color3.FromHexString('#10151D');
   matBoot.specularColor = new Color3(0.34, 0.32, 0.28);
-  matBoot.roughness = 0.74;
+  matBoot.specularPower = 52;
 
   const matSock = new StandardMaterial('mat_maydan_sock', scene);
   matSock.diffuseColor = Color3.FromHexString('#E8EAF0');
