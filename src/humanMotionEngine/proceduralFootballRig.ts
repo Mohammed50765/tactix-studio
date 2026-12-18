@@ -120,7 +120,7 @@ export function createProceduralFootballerRig(
   const hips = createJoint('Hips', 'Root', new Vector3(0, 0.94, 0));
   const spine = createJoint('Spine', 'Hips', new Vector3(0, 0.14, 0));
   // Split the lumbar-to-thoracic transition into two independent pivots without changing torso height.
-  createJoint('Spine1', 'Spine', new Vector3(0, 0.06, 0));
+  const spine1 = createJoint('Spine1', 'Spine', new Vector3(0, 0.06, 0));
   createJoint('Spine2', 'Spine1', new Vector3(0, 0.06, 0));
   const chest = createJoint('Chest', 'Spine2', new Vector3(0, 0.12, 0));
   const neck = createJoint('Neck', 'Chest', new Vector3(0, 0.24, 0));
@@ -563,6 +563,26 @@ export function createProceduralFootballerRig(
       { frame: 12, rx: 14, ry: dir * 32, rz: dir * -12 },
       { frame: 24, rx: 12, ry: dir * 24, rz: dir * -10 },
     ]);
+    addQuatTrack(g, `${name}_spine`, spine.node, fps, [
+      { frame: 0, rx: 5, ry: dir * 7, rz: dir * -3 },
+      { frame: 12, rx: 8, ry: dir * 12, rz: dir * -5 },
+      { frame: 24, rx: 5, ry: dir * 7, rz: dir * -3 },
+    ]);
+    addQuatTrack(g, `${name}_spine1`, spine1.node, fps, [
+      { frame: 0, rx: 3, ry: dir * 8, rz: dir * -3 },
+      { frame: 12, rx: 5, ry: dir * 13, rz: dir * -4 },
+      { frame: 24, rx: 3, ry: dir * 8, rz: dir * -3 },
+    ]);
+    addQuatTrack(g, `${name}_neck`, neck.node, fps, [
+      { frame: 0, rx: -2, ry: -dir * 4, rz: 0 },
+      { frame: 12, rx: -3, ry: -dir * 7, rz: 0 },
+      { frame: 24, rx: -2, ry: -dir * 4, rz: 0 },
+    ]);
+    addQuatTrack(g, `${name}_head`, head.node, fps, [
+      { frame: 0, rx: 0, ry: -dir * 8, rz: 0 },
+      { frame: 12, rx: -2, ry: -dir * 12, rz: 0 },
+      { frame: 24, rx: 0, ry: -dir * 8, rz: 0 },
+    ]);
     addQuatTrack(g, `${name}_thighL`, thighL.node, fps, [
       { frame: 0, rx: -22, ry: dir * 12, rz: -6 },
       { frame: 12, rx: -8, ry: dir * 16, rz: -10 },
@@ -607,6 +627,30 @@ export function createProceduralFootballerRig(
     { frame: 7, rx: -10, ry: 22, rz: -8 },
     { frame: 12, rx: 16, ry: -26, rz: 10 },
     { frame: 21, rx: 6, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickGroup, 'kick_spine', spine.node, fps, [
+    { frame: 0, rx: 4, ry: -3, rz: 0 },
+    { frame: 7, rx: -4, ry: 8, rz: -3 },
+    { frame: 12, rx: 7, ry: -10, rz: 4 },
+    { frame: 21, rx: 2, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickGroup, 'kick_spine1', spine1.node, fps, [
+    { frame: 0, rx: 3, ry: -3, rz: 0 },
+    { frame: 7, rx: -5, ry: 10, rz: -4 },
+    { frame: 12, rx: 8, ry: -12, rz: 5 },
+    { frame: 21, rx: 2, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickGroup, 'kick_neck', neck.node, fps, [
+    { frame: 0, rx: -2, ry: 2, rz: 0 },
+    { frame: 7, rx: 4, ry: -5, rz: 0 },
+    { frame: 12, rx: -3, ry: 6, rz: 0 },
+    { frame: 21, rx: 0, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickGroup, 'kick_head', head.node, fps, [
+    { frame: 0, rx: -1, ry: 0, rz: 0 },
+    { frame: 7, rx: 3, ry: -4, rz: 0 },
+    { frame: 12, rx: -2, ry: 5, rz: 0 },
+    { frame: 21, rx: 0, ry: 0, rz: 0 },
   ]);
   addQuatTrack(kickGroup, 'kick_thighR', thighR.node, fps, [
     { frame: 0, rx: -10, ry: 0, rz: 0 },
@@ -657,6 +701,30 @@ export function createProceduralFootballerRig(
     { frame: 7, rx: -10, ry: -22, rz: 8 },
     { frame: 12, rx: 16, ry: 26, rz: -10 },
     { frame: 21, rx: 6, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_spine', spine.node, fps, [
+    { frame: 0, rx: 4, ry: 3, rz: 0 },
+    { frame: 7, rx: -4, ry: -8, rz: 3 },
+    { frame: 12, rx: 7, ry: 10, rz: -4 },
+    { frame: 21, rx: 2, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_spine1', spine1.node, fps, [
+    { frame: 0, rx: 3, ry: 3, rz: 0 },
+    { frame: 7, rx: -5, ry: -10, rz: 4 },
+    { frame: 12, rx: 8, ry: 12, rz: -5 },
+    { frame: 21, rx: 2, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_neck', neck.node, fps, [
+    { frame: 0, rx: -2, ry: -2, rz: 0 },
+    { frame: 7, rx: 4, ry: 5, rz: 0 },
+    { frame: 12, rx: -3, ry: -6, rz: 0 },
+    { frame: 21, rx: 0, ry: 0, rz: 0 },
+  ]);
+  addQuatTrack(kickLeftGroup, 'kick_left_head', head.node, fps, [
+    { frame: 0, rx: -1, ry: 0, rz: 0 },
+    { frame: 7, rx: 3, ry: 4, rz: 0 },
+    { frame: 12, rx: -2, ry: -5, rz: 0 },
+    { frame: 21, rx: 0, ry: 0, rz: 0 },
   ]);
   addQuatTrack(kickLeftGroup, 'kick_left_thigh', thighL.node, fps, [
     { frame: 0, rx: -10, ry: 0, rz: -8 },
@@ -716,6 +784,30 @@ export function createProceduralFootballerRig(
       { frame: 6, rx: -3, ry: side * 12, rz: -side * 4 },
       { frame: 11, rx: 8, ry: -side * 9, rz: side * 5 },
       { frame: 21, rx: 4, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_spine', spine.node, fps, [
+      { frame: 0, rx: 3, ry: -side * 3, rz: 0 },
+      { frame: 6, rx: -2, ry: side * 6, rz: -side * 2 },
+      { frame: 11, rx: 5, ry: -side * 7, rz: side * 3 },
+      { frame: 21, rx: 2, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_spine1', spine1.node, fps, [
+      { frame: 0, rx: 2, ry: -side * 2, rz: 0 },
+      { frame: 6, rx: -2, ry: side * 7, rz: -side * 3 },
+      { frame: 11, rx: 6, ry: -side * 8, rz: side * 4 },
+      { frame: 21, rx: 2, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_neck', neck.node, fps, [
+      { frame: 0, rx: -1, ry: side * 2, rz: 0 },
+      { frame: 6, rx: 2, ry: -side * 4, rz: 0 },
+      { frame: 11, rx: -2, ry: side * 4, rz: 0 },
+      { frame: 21, rx: 0, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_head', head.node, fps, [
+      { frame: 0, rx: 0, ry: side * 2, rz: 0 },
+      { frame: 6, rx: 2, ry: -side * 5, rz: 0 },
+      { frame: 11, rx: -1, ry: side * 4, rz: 0 },
+      { frame: 21, rx: 0, ry: 0, rz: 0 },
     ]);
     addQuatTrack(group, name + '_swing_thigh', swingThigh, fps, [
       { frame: 0, rx: -8, ry: 0, rz: side * 3 },
@@ -786,6 +878,30 @@ export function createProceduralFootballerRig(
       { frame: 0, rx: 4, ry: 0, rz: 0 },
       { frame: Math.round(peak * 0.55), rx: torsoPitch, ry: -side * 7, rz: torsoRoll },
       { frame: durationFrames, rx: 4, ry: 0, rz: 0 },
+    ]);
+    const lumbarPitch = kind === 'dive' ? 7 : kind === 'tackle' ? 9 :
+      kind === 'claim' ? -5 : kind === 'punch' ? -8 : kind === 'block' ? 4 : 6;
+    addQuatTrack(group, name + '_spine', spine.node, fps, [
+      { frame: 0, rx: 2, ry: side * 2, rz: 0 },
+      { frame: peak, rx: lumbarPitch * 0.55, ry: side * 3, rz: torsoRoll * 0.35 },
+      { frame: durationFrames, rx: 1, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_spine1', spine1.node, fps, [
+      { frame: 0, rx: 1, ry: 0, rz: 0 },
+      { frame: peak, rx: lumbarPitch, ry: -side * 4, rz: torsoRoll * 0.55 },
+      { frame: durationFrames, rx: 1, ry: 0, rz: 0 },
+    ]);
+    const neckCounter = kind === 'dive' ? -side * 5 : kind === 'tackle' ? -side * 3 :
+      kind === 'claim' ? -4 : kind === 'punch' ? -8 : kind === 'block' ? 2 : -side * 2;
+    addQuatTrack(group, name + '_neck', neck.node, fps, [
+      { frame: 0, rx: 0, ry: 0, rz: 0 },
+      { frame: Math.round(peak * 0.72), rx: kind === 'claim' ? -8 : 3, ry: neckCounter, rz: 0 },
+      { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_head', head.node, fps, [
+      { frame: 0, rx: -1, ry: 0, rz: 0 },
+      { frame: Math.round(peak * 0.72), rx: kind === 'claim' ? -4 : 0, ry: -neckCounter * 0.7, rz: 0 },
+      { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
     ]);
     const armSpread = kind === 'dive' ? 48 : kind === 'claim' ? 25 : kind === 'punch' ? 36 : kind === 'block' ? 54 : kind === 'tackle' ? 27 : 20;
     const armLift = kind === 'claim' ? -48 : kind === 'punch' ? -76 : kind === 'dive' ? -34 : kind === 'block' ? -28 : -16;
