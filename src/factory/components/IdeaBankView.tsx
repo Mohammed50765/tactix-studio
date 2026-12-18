@@ -18,9 +18,9 @@ import {
   PRO_VAULT_CATEGORIES,
   ProVaultReelEntry,
   THIRD_MAN_MIRROR_35S_PRESET,
-  TWO_TWO_TWO_7V7_PRESET,
   WHY_LOSE_6V6_50S_PRESET,
 } from '../proVault30s';
+import { TWO_TWO_TWO_7V7_PRESET } from '../twoTwoTwo7v7Episode';
 import {
   ALL_IDEA_STATUSES,
   CognitiveFormat,
