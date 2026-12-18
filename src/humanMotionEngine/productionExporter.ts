@@ -468,8 +468,24 @@ export async function exportHumanMotion3DVideo(
     if (ev.data.size > 0) chunks.push(ev.data);
   };
 
+  let recorderError: Error | null = null;
   const stopped = new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
+    recorder.onerror = (event) => {
+      const mediaError = (event as Event & { error?: DOMException }).error;
+      recorderError = new Error(
+        mediaError
+          ? `MediaRecorder failed: ${mediaError.name}: ${mediaError.message}`
+          : 'MediaRecorder reported an unspecified recording error.'
+      );
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // The browser may already be transitioning the recorder to inactive.
+        }
+      }
+    };
   });
   let recorderStarted = false;
   try {
@@ -489,6 +505,7 @@ export async function exportHumanMotion3DVideo(
     }
 
     for (let i = 0; i < totalFrames; i++) {
+      if (recorderError) throw recorderError;
       renderDeterministic(i);
       blitCanvasCover(options.canvas, ctx, width, height);
       if (options.renderOverlay) {
@@ -508,11 +525,18 @@ export async function exportHumanMotion3DVideo(
     }
 
     recorder.stop();
-    recorderStarted = false;
     await stopped;
+    recorderStarted = false;
+    if (recorderError) throw recorderError;
   } finally {
-    if (recorderStarted && recorder.state !== 'inactive') {
-      recorder.stop();
+    if (recorderStarted) {
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Continue cleanup even if the recorder is already stopping.
+        }
+      }
       await stopped;
     }
     try {
