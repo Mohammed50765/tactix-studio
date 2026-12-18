@@ -25,6 +25,7 @@ import { TeamCoopActorInput } from './teamCooperationMath';
 
 export interface ScenarioCooperationRuntimeState {
   commandLockUntilByActor: Map<string, number>;
+  actorById: Map<string, CharacterActor>;
   lastPasserId: string | null;
   lastPassTimeSec: number;
   scratchCoopActors: TeamCoopActorInput[];
@@ -36,6 +37,7 @@ export interface ScenarioCooperationRuntimeState {
 export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeState {
   return {
     commandLockUntilByActor: new Map<string, number>(),
+    actorById: new Map<string, CharacterActor>(),
     lastPasserId: null,
     lastPassTimeSec: -99,
     scratchCoopActors: [],
@@ -110,9 +112,10 @@ export function executeScenarioCommandOnActors(
     bounds?: PitchZoneBounds;
     simTimeSec?: number;
     coopState?: ScenarioCooperationRuntimeState;
+    actorById?: Map<string, CharacterActor>;
   }
 ): void {
-  const actor = actors.find((a) => a.id === cmd.actorId);
+  const actor = options?.actorById?.get(cmd.actorId) ?? actors.find((a) => a.id === cmd.actorId);
   if (!actor) return;
 
   const bounds = options?.bounds ?? MAYDAN_3D_PITCH_BOUNDS;
@@ -296,6 +299,14 @@ export function stepScenarioSubstep(
   const scenario = ctx.scenarioEngine.getScenario();
   const bounds = ctx.bounds ?? scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
   const coopState = ctx.coopState;
+  // Refresh one reusable roster index per substep; events and directives then resolve actors in O(1).
+  const actorById = coopState?.actorById;
+  if (actorById) {
+    actorById.clear();
+    for (const actor of ctx.actors) {
+      if (!actorById.has(actor.id)) actorById.set(actor.id, actor);
+    }
+  }
   const tick = ctx.scenarioEngine.step(dtSec, false, { allowLoop });
 
   if (tick.didLoopReset) {
@@ -316,6 +327,7 @@ export function stepScenarioSubstep(
       bounds,
       simTimeSec,
       coopState,
+      actorById,
     });
     ctx.onScenarioEventExecuted?.(ev);
   }
@@ -378,7 +390,7 @@ export function stepScenarioSubstep(
       });
 
       for (const dir of directives) {
-        const actor = ctx.actors.find((a) => a.id === dir.actorId);
+        const actor = actorById?.get(dir.actorId) ?? ctx.actors.find((a) => a.id === dir.actorId);
         if (!actor) continue;
         actor.setMoveCommand({
           targetX: dir.targetX,
@@ -438,7 +450,7 @@ export function stepScenarioSubstep(
       ctx.ballNode,
       false,
       (receiverId) => {
-        const receiver = ctx.actors.find((a) => a.id === receiverId);
+        const receiver = actorById?.get(receiverId) ?? ctx.actors.find((a) => a.id === receiverId);
         receiver?.triggerProceduralReceiveCue(0.36);
       },
       bounds,
