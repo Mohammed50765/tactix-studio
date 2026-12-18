@@ -91,6 +91,7 @@ import {
   buildDeterministicExportSchedule,
   computeExportFrameTimestampUs,
   resolveHuman3DExportDimensions,
+  waitForExportDelay,
 } from './productionExporter';
 import {
   analyzeAndStripHorizontalRootMotion,
@@ -3381,4 +3382,28 @@ test('All football dribble styles keep finite physics tuning under malformed inp
   assert.equal(unsupported.label, 'Close-control L/R weave dribble');
   assert.ok(Number.isFinite(unsupported.desiredAheadM));
   assert.ok(Number.isFinite(unsupported.curveSpin));
+});
+
+
+test('3D export frame wait rejects immediately when its owner cancels the export', async () => {
+  const controller = new AbortController();
+  const pendingWait = waitForExportDelay(5_000, controller.signal);
+  controller.abort();
+
+  await assert.rejects(pendingWait, (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as Error & { code?: string }).code, 'EXPORT/CANCELLED');
+    assert.equal((error as Error & { isCancelled?: boolean }).isCancelled, true);
+    return true;
+  });
+});
+
+test('3D export frame wait rejects for a signal aborted before scheduling', async () => {
+  const controller = new AbortController();
+  controller.abort();
+
+  await assert.rejects(
+    waitForExportDelay(0, controller.signal),
+    (error: unknown) => (error as Error & { code?: string }).code === 'EXPORT/CANCELLED'
+  );
 });

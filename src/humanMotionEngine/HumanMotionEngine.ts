@@ -88,6 +88,7 @@ export class HumanMotionEngine {
   private timeScale = 1.0;
   private paused = false;
   private isExportingVideo = false;
+  private exportAbortController: AbortController | null = null;
   private isReconstructingTimeline = false;
   private scenarioStepAccumulator = 0;
   private listeners = new Set<(state: HumanMotionEngineStateSnapshot) => void>();
@@ -1008,6 +1009,8 @@ export class HumanMotionEngine {
     };
 
     // Isolate export completely from live rAF playback and wall-clock animation clocks
+    const exportAbortController = new AbortController();
+    this.exportAbortController = exportAbortController;
     this.isExportingVideo = true;
     this.isReconstructingTimeline = true;
     this.scenarioStepAccumulator = 0;
@@ -1134,6 +1137,7 @@ export class HumanMotionEngine {
         fps: exportFps,
         filenameBase: `maydan-3d-${scenario.id}-${this.aspectMode.replace(':', 'x')}`,
         audioBuffer: opts.audioBuffer ?? null,
+        signal: exportAbortController.signal,
         renderOverlay: opts.renderOverlay,
         onProgress: opts.onProgress,
         onFallback: () => resetDeterministicExportBaseline(),
@@ -1198,6 +1202,9 @@ export class HumanMotionEngine {
       return result;
     } finally {
       // Restore complete preview state deterministically on both completion and failure
+      if (this.exportAbortController === exportAbortController) {
+        this.exportAbortController = null;
+      }
       this.isExportingVideo = false;
       this.scenarioStepAccumulator = 0;
       this.timeScale = savedPreview.timeScale;
@@ -1313,6 +1320,8 @@ export class HumanMotionEngine {
 
   public dispose(): void {
     if (this.disposed) return;
+    this.exportAbortController?.abort();
+    this.exportAbortController = null;
     this.disposed = true;
     this.loadGeneration += 1;
     if (this.aspectResizeTimer !== null) {
