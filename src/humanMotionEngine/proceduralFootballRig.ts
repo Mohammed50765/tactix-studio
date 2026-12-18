@@ -380,7 +380,7 @@ export function createProceduralFootballerRig(
   buildLeg(thighL.node, shinL.node, footL.node, toeL.node, joints['ToeTip_L']!.node, 'L');
   buildLeg(thighR.node, shinR.node, footR.node, toeR.node, joints['ToeTip_R']!.node, 'R');
 
-  // --- 10 Authentic Football Skeletal AnimationGroups ---
+  // --- 11 Authentic Football Skeletal AnimationGroups ---
   const fps = 30;
   const animationGroups: AnimationGroup[] = [];
 
