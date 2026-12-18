@@ -476,6 +476,7 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     tackle: 'defender_tackle',
     block: 'defender_block',
     clear: 'defender_clear',
+    header: 'header',
   };
   for (const beat of plan.beats) {
     const sceneBeat = beats[beat.beatOrder - 1];
