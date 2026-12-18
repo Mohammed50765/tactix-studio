@@ -79,7 +79,7 @@ function addPosTrack(
 
 /**
  * Builds an articulated 1.80m MAYDAN humanoid footballer with a real BABYLON.Skeleton,
- * 53 hierarchical Bones linked to TransformNodes, and 8 skeletal AnimationGroups
+ * 54 hierarchical Bones linked to TransformNodes, and 19 skeletal AnimationGroups
  * so Human Motion Engine works immediately offline with zero external dependencies.
  */
 export function createProceduralFootballerRig(
@@ -114,12 +114,14 @@ export function createProceduralFootballerRig(
     return bundle;
   };
 
-  // 53-bone articulated football fallback. The primary skinned athlete remains a 67-bone Mixamo rig.
+  // 54-bone articulated football fallback. The primary skinned athlete remains a 67-bone Mixamo rig.
   // Joint offsets preserve the original 1.80m silhouette while adding real hand, finger and toe chains.
   createJoint('Root', null, Vector3.Zero());
   const hips = createJoint('Hips', 'Root', new Vector3(0, 0.94, 0));
   const spine = createJoint('Spine', 'Hips', new Vector3(0, 0.14, 0));
-  createJoint('Spine2', 'Spine', new Vector3(0, 0.12, 0));
+  // Split the lumbar-to-thoracic transition into two independent pivots without changing torso height.
+  createJoint('Spine1', 'Spine', new Vector3(0, 0.06, 0));
+  createJoint('Spine2', 'Spine1', new Vector3(0, 0.06, 0));
   const chest = createJoint('Chest', 'Spine2', new Vector3(0, 0.12, 0));
   const neck = createJoint('Neck', 'Chest', new Vector3(0, 0.24, 0));
   const head = createJoint('Head', 'Neck', new Vector3(0, 0.11, 0));
@@ -930,7 +932,7 @@ export function createProceduralFootballerRig(
 
   const metadata: CharacterAssetMetadata = {
     id: 'builtin_maydan_footballer',
-    name: 'MAYDAN Faceless Athlete (53-Bone Procedural Fallback Rig)',
+    name: 'MAYDAN Faceless Athlete (54-Bone Procedural Fallback Rig)',
     sourceType: 'procedural-rig',
     fileName: null,
     licenseSummary: 'Built-in MAYDAN Procedural Fallback',
@@ -953,7 +955,7 @@ export function createProceduralFootballerRig(
     retargeting: {
       status: 'not-needed',
       method: 'Procedural Keyframe Fallback',
-      sourceRigName: 'MaydanProcedural53',
+      sourceRigName: 'MaydanProcedural54',
       sourceBoneCount: skeleton.bones.length,
       targetRigName: 'MaydanProcedural53',
       targetBoneCount: skeleton.bones.length,
