@@ -859,11 +859,14 @@ export function createProceduralFootballerRig(
     const rootReach = kind === 'dive' ? 0.68 : kind === 'tackle' ? 0.54 : kind === 'claim' ? 0.12 : kind === 'punch' ? 0.07 : kind === 'block' ? 0.08 : 0.16;
     const rootDrop = kind === 'dive' ? -0.30 : kind === 'tackle' ? -0.24 : kind === 'block' ? -0.07 : kind === 'claim' ? 0.06 : kind === 'punch' ? 0.12 : -0.025;
 
+    const recoveryFrame = Math.round(durationFrames * 0.72);
+    const recoveryStandFrame = Math.round(durationFrames * 0.9);
     addPosTrack(group, name + '_root', rootNode, fps, [
       { frame: 0, x: 0, y: 0, z: 0 },
       { frame: Math.round(peak * 0.35), x: side * rootReach * 0.35, y: rootDrop * 0.35, z: kind === 'intercept' ? 0.08 : 0.025 },
       { frame: peak, x: side * rootReach, y: rootDrop, z: kind === 'intercept' ? 0.22 : 0.08 },
-      { frame: Math.round(durationFrames * 0.82), x: side * rootReach * 0.72, y: rootDrop * 0.55, z: 0.025 },
+      { frame: recoveryFrame, x: side * rootReach * 0.68, y: rootDrop * 0.58, z: 0.025 },
+      { frame: recoveryStandFrame, x: side * rootReach * 0.18, y: rootDrop * 0.1, z: 0.01 },
       { frame: durationFrames, x: 0, y: 0, z: 0 },
     ]);
 
@@ -872,11 +875,15 @@ export function createProceduralFootballerRig(
     addQuatTrack(group, name + '_hips', hips.node, fps, [
       { frame: 0, rx: 1, ry: 0, rz: 0 },
       { frame: peak, rx: torsoPitch * 0.55, ry: side * 4, rz: torsoRoll * 0.48 },
+      { frame: recoveryFrame, rx: torsoPitch * 0.22, ry: side * 2, rz: torsoRoll * 0.25 },
+      { frame: recoveryStandFrame, rx: 4, ry: 0, rz: 0 },
       { frame: durationFrames, rx: 2, ry: 0, rz: 0 },
     ]);
     addQuatTrack(group, name + '_chest', chest.node, fps, [
       { frame: 0, rx: 4, ry: 0, rz: 0 },
       { frame: Math.round(peak * 0.55), rx: torsoPitch, ry: -side * 7, rz: torsoRoll },
+      { frame: recoveryFrame, rx: kind === 'tackle' || kind === 'dive' ? -8 : 2, ry: side * 2, rz: torsoRoll * 0.22 },
+      { frame: recoveryStandFrame, rx: 2, ry: 0, rz: 0 },
       { frame: durationFrames, rx: 4, ry: 0, rz: 0 },
     ]);
     const lumbarPitch = kind === 'dive' ? 7 : kind === 'tackle' ? 9 :
@@ -908,22 +915,42 @@ export function createProceduralFootballerRig(
     addQuatTrack(group, name + '_armL', upperArmL.node, fps, [
       { frame: 0, rx: 5, ry: 0, rz: -12 },
       { frame: Math.round(peak * 0.55), rx: armLift, ry: -side * 4, rz: -12 - armSpread * (kind === 'dive' && side < 0 ? 1 : kind === 'block' ? 1 : 0.35) },
+      { frame: recoveryFrame, rx: kind === 'tackle' || kind === 'dive' ? 18 : 8, ry: -side * 2, rz: -18 },
+      { frame: recoveryStandFrame, rx: 8, ry: 0, rz: -16 },
       { frame: durationFrames, rx: 5, ry: 0, rz: -12 },
     ]);
     addQuatTrack(group, name + '_armR', upperArmR.node, fps, [
       { frame: 0, rx: 5, ry: 0, rz: 12 },
       { frame: Math.round(peak * 0.55), rx: armLift, ry: side * 4, rz: 12 + armSpread * (kind === 'dive' && side > 0 ? 1 : kind === 'block' ? 1 : 0.35) },
+      { frame: recoveryFrame, rx: kind === 'tackle' || kind === 'dive' ? 18 : 8, ry: side * 2, rz: 18 },
+      { frame: recoveryStandFrame, rx: 8, ry: 0, rz: 16 },
       { frame: durationFrames, rx: 5, ry: 0, rz: 12 },
     ]);
     addQuatTrack(group, name + '_foreL', forearmL.node, fps, [
       { frame: 0, rx: -22, ry: 0, rz: 0 },
       { frame: Math.round(peak * 0.55), rx: kind === 'punch' ? -8 : -34, ry: 0, rz: -side * 8 },
+      { frame: recoveryFrame, rx: -62, ry: 0, rz: -side * 5 },
+      { frame: recoveryStandFrame, rx: -38, ry: 0, rz: 0 },
       { frame: durationFrames, rx: -22, ry: 0, rz: 0 },
     ]);
     addQuatTrack(group, name + '_foreR', forearmR.node, fps, [
       { frame: 0, rx: -22, ry: 0, rz: 0 },
       { frame: Math.round(peak * 0.55), rx: kind === 'punch' ? -8 : -34, ry: 0, rz: side * 8 },
+      { frame: recoveryFrame, rx: -62, ry: 0, rz: side * 5 },
+      { frame: recoveryStandFrame, rx: -38, ry: 0, rz: 0 },
       { frame: durationFrames, rx: -22, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_handL', handL.node, fps, [
+      { frame: 0, rx: 0, ry: 0, rz: 0 },
+      { frame: recoveryFrame, rx: 20, ry: 0, rz: -side * 4 },
+      { frame: recoveryStandFrame, rx: 8, ry: 0, rz: 0 },
+      { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
+    ]);
+    addQuatTrack(group, name + '_handR', handR.node, fps, [
+      { frame: 0, rx: 0, ry: 0, rz: 0 },
+      { frame: recoveryFrame, rx: 20, ry: 0, rz: side * 4 },
+      { frame: recoveryStandFrame, rx: 8, ry: 0, rz: 0 },
+      { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
     ]);
 
     if (kind === 'dive' || kind === 'tackle' || kind === 'block' || kind === 'intercept') {
@@ -940,12 +967,28 @@ export function createProceduralFootballerRig(
       addQuatTrack(group, name + '_shinL', shinL.node, fps, [
         { frame: 0, rx: 14, ry: 0, rz: 0 },
         { frame: Math.round(peak * 0.55), rx: kind === 'tackle' && side < 0 ? 58 : 34, ry: 0, rz: 0 },
+        { frame: recoveryFrame, rx: kind === 'tackle' || kind === 'dive' ? 62 : 36, ry: 0, rz: 0 },
+        { frame: recoveryStandFrame, rx: 24, ry: 0, rz: 0 },
         { frame: durationFrames, rx: 14, ry: 0, rz: 0 },
       ]);
       addQuatTrack(group, name + '_shinR', shinR.node, fps, [
         { frame: 0, rx: 14, ry: 0, rz: 0 },
         { frame: Math.round(peak * 0.55), rx: kind === 'tackle' && side > 0 ? 58 : 34, ry: 0, rz: 0 },
+        { frame: recoveryFrame, rx: 48, ry: 0, rz: 0 },
+        { frame: recoveryStandFrame, rx: 20, ry: 0, rz: 0 },
         { frame: durationFrames, rx: 14, ry: 0, rz: 0 },
+      ]);
+      addQuatTrack(group, name + '_footL', footL.node, fps, [
+        { frame: 0, rx: 0, ry: 0, rz: 0 },
+        { frame: recoveryFrame, rx: -12, ry: 0, rz: 0 },
+        { frame: recoveryStandFrame, rx: 4, ry: 0, rz: 0 },
+        { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
+      ]);
+      addQuatTrack(group, name + '_footR', footR.node, fps, [
+        { frame: 0, rx: 0, ry: 0, rz: 0 },
+        { frame: recoveryFrame, rx: -9, ry: 0, rz: 0 },
+        { frame: recoveryStandFrame, rx: 3, ry: 0, rz: 0 },
+        { frame: durationFrames, rx: 0, ry: 0, rz: 0 },
       ]);
     }
     return group;
