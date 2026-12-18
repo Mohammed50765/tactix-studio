@@ -3118,7 +3118,8 @@ test('Simulation delta sanitization rejects invalid clocks and caps catch-up fra
   assert.equal(sanitizeSimulationDeltaSeconds(-0.016), 0);
   assert.equal(sanitizeSimulationDeltaSeconds(Number.NaN), 0);
   assert.equal(sanitizeSimulationDeltaSeconds(Number.POSITIVE_INFINITY), 0);
-  assert.equal(sanitizeSimulationDeltaSeconds(0.5), 0.05);
+  assert.equal(sanitizeSimulationDeltaSeconds(0.5), 0.5);
+  assert.equal(sanitizeSimulationDeltaSeconds(0.5, 0.05), 0.05);
   assert.equal(sanitizeSimulationDeltaSeconds(0.5, 0.02), 0.02);
 });
 

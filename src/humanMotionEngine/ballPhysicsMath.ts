@@ -1,6 +1,6 @@
 import { resolveDribblePhysicsTuning, selectContextualDribbleStyle } from './dribbleMath';
 import { BALL_RADIUS_M } from './locomotionMath';
-import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   BallStateSnapshot,
   DribbleStyle,
@@ -311,7 +311,7 @@ export function stepBallPhysics(
   bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
 ): BallStateSnapshot {
   // Invalid or zero elapsed time must never advance the authoritative ball state.
-  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  const dt = sanitizeSimulationDeltaSeconds(dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0);
   if (dt === 0) return prev;
 
   // Owned/controlled ball physics

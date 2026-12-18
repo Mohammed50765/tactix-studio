@@ -1,4 +1,4 @@
-import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   DribbleStyle,
   FootballDrillId,
@@ -673,7 +673,7 @@ export function stepHumanLocomotion(
     bounds?: PitchZoneBounds;
   }
 ): LocomotionStepResult {
-  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  const dt = sanitizeSimulationDeltaSeconds(dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0.001);
   if (dt === 0) return { snapshot: prev, actionTriggered: null, reachedWaypoint: false };
   const bounds = opts?.bounds ?? MAYDAN_3D_PITCH_BOUNDS;
   const isDrill = prev.activeDrillId !== 'free-roam';
@@ -940,7 +940,7 @@ export function stepActorAgentLocomotion(
   bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
   urgencyScale = 1.0
 ): ActorAgentState {
-  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  const dt = sanitizeSimulationDeltaSeconds(dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0.001);
   if (dt === 0) return prev;
   const safeUrgency = Math.max(0.92, Math.min(1.12, urgencyScale));
 

@@ -1,4 +1,4 @@
-import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 
 /**
  * Pure analytical Two-Bone Inverse Kinematics & Stance-Foot Locking math.
@@ -194,7 +194,7 @@ export function updateFootContactLockState(params: {
     dtSec,
     actorSpeedMps = 0,
   } = params;
-  const dt = sanitizeSimulationDeltaSeconds(dtSec);
+  const dt = sanitizeSimulationDeltaSeconds(dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0.001);
   const isZeroDt = dt === 0;
 
   // Snapshot prior lock coordinates before writing to a caller-owned result.
