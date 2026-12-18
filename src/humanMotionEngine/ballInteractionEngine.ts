@@ -13,7 +13,7 @@ import {
 } from './ballPhysicsMath';
 import { BALL_RADIUS_M } from './locomotionMath';
 import { sanitizeSimulationDeltaSeconds } from './simulationTime';
-import { BallStateSnapshot, FootballActionType, MAYDAN_3D_PITCH_BOUNDS, PitchZoneBounds } from './types';
+import { BallStateSnapshot, FootballActionType, FootballOneShotState, MAYDAN_3D_PITCH_BOUNDS, PitchZoneBounds } from './types';
 
 /**
  * Dedicated Football Ball Interaction Engine.
@@ -38,16 +38,30 @@ export class BallInteractionEngine {
     action: PendingFootballContactAction
   ): boolean {
     if (!actor) return false;
-    // Preserve compatibility with lightweight synthetic BallActorProxy objects that omit `activeAction`
+    // Preserve compatibility with lightweight synthetic BallActorProxy objects that omit activeAction.
     if (actor.activeAction === undefined) return true;
+    if (action.animationState) return actor.activeAction === action.animationState;
+
     if (action.actionType === 'shoot' || action.actionType === 'clear') {
       return actor.activeAction === 'kick';
     }
     if (action.actionType === 'pass') {
       return actor.activeAction === 'pass' || actor.activeAction === 'kick';
     }
-    if (action.actionType === 'receive' || action.actionType === 'trap' || action.actionType === 'intercept') {
-      return actor.activeAction === 'receive';
+    if (action.actionType === 'receive' || action.actionType === 'trap') {
+      return actor.activeAction === 'receive' || actor.activeAction === 'goalkeeper_claim';
+    }
+    if (action.actionType === 'intercept') {
+      return actor.activeAction === 'receive' ||
+        actor.activeAction === 'defender_intercept' ||
+        actor.activeAction === 'defender_tackle_left' ||
+        actor.activeAction === 'defender_tackle_right';
+    }
+    if (action.actionType === 'deflect') {
+      return actor.activeAction === 'goalkeeper_dive_left' ||
+        actor.activeAction === 'goalkeeper_dive_right' ||
+        actor.activeAction === 'goalkeeper_punch' ||
+        actor.activeAction === 'defender_block';
     }
     return false;
   }
@@ -100,6 +114,7 @@ export class BallInteractionEngine {
   public queueContactAction(params: {
     actorId: string;
     actionType: FootballActionType;
+    animationState?: FootballOneShotState;
     targetX?: number;
     targetZ?: number;
     powerMps?: number;
@@ -119,6 +134,7 @@ export class BallInteractionEngine {
       id: `act_${this.nextActionSeq++}`,
       actorId: params.actorId,
       actionType: params.actionType,
+      animationState: params.animationState,
       targetX: params.targetX,
       targetZ: params.targetZ,
       powerMps: params.powerMps ?? (params.actionType === 'shoot' ? 21.0 : 13.5),
@@ -203,12 +219,13 @@ export class BallInteractionEngine {
           } else {
             this.enrichedActorsBuffer.push({
               ...proxy,
-              activeAction:
+              activeAction: pending.animationState ?? (
                 pending.actionType === 'shoot' || pending.actionType === 'clear'
                   ? ('kick' as const)
                   : pending.actionType === 'pass'
                     ? ('pass' as const)
-                    : ('receive' as const),
+                    : ('receive' as const)
+              ),
               strikeFoot: pending.strikeFoot ?? proxy.strikeFoot,
               pendingStrikeTargetX: pending.targetX,
               pendingStrikeTargetZ: pending.targetZ,
