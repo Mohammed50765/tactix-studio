@@ -6,7 +6,7 @@ import { Bone } from '@babylonjs/core/Bones/bone';
 import { Skeleton } from '@babylonjs/core/Bones/skeleton';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import { computeFootballMotionPose, FootballMotionInput } from './footballMotionMath';
+import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { FootballMotionLayer } from './footballMotionLayer';
 
 const baseInput: FootballMotionInput = {
@@ -19,6 +19,7 @@ const baseInput: FootballMotionInput = {
   isShielding: false,
   isIntercepting: false,
   isBallCarrier: true,
+  goalkeeperReady: false,
   ballSide: 1,
   activeAction: null,
   actionProgress: 0,
@@ -93,6 +94,51 @@ test('interception poses lunge to the ball side and shooting/pass counterbalance
   assert.notDeepEqual(leftIntercept.RightUpLeg, rightIntercept.RightUpLeg);
   assert.notDeepEqual(shot.Spine, pass.Spine);
   assert.ok(Math.abs((shot.RightToeBase?.pitchDeg ?? 0)) > Math.abs((pass.RightToeBase?.pitchDeg ?? 0)));
+});
+
+test('goalkeeper and defender actions produce distinct side-aware poses and deterministic root displacement', () => {
+  const diveLeft = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_left', actionProgress: 0.55,
+  });
+  const diveRight = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_right', actionProgress: 0.55,
+  });
+  const claim = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_claim', actionProgress: 0.5,
+  });
+  const punch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_punch', actionProgress: 0.5,
+  });
+  const tackleLeft = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_tackle_left', actionProgress: 0.6,
+  });
+  const tackleRight = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_tackle_right', actionProgress: 0.6,
+  });
+  const block = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_block', actionProgress: 0.5,
+  });
+
+  assert.notDeepEqual(diveLeft.Spine, diveRight.Spine);
+  assert.notDeepEqual(diveLeft.LeftArm, diveRight.LeftArm);
+  assert.notDeepEqual(claim.LeftArm, punch.LeftArm);
+  assert.notDeepEqual(tackleLeft.LeftUpLeg, tackleRight.LeftUpLeg);
+  assert.notDeepEqual(block.LeftArm, tackleLeft.LeftArm);
+
+  const rootDiveLeft = computeFootballRootOffset({
+    ...baseInput, activeAction: 'goalkeeper_dive_left', actionProgress: 0.55,
+  });
+  const rootDiveRight = computeFootballRootOffset({
+    ...baseInput, activeAction: 'goalkeeper_dive_right', actionProgress: 0.55,
+  });
+  const rootTackleLeft = computeFootballRootOffset({
+    ...baseInput, activeAction: 'defender_tackle_left', actionProgress: 0.55,
+  });
+  assert.ok(rootDiveLeft.x < 0 && rootDiveRight.x > 0, 'Goalkeeper dive must travel toward the commanded side');
+  assert.ok(rootTackleLeft.x < 0 && rootTackleLeft.y < 0, 'Sliding tackle must lower and travel laterally');
+  for (const root of [rootDiveLeft, rootDiveRight, rootTackleLeft]) {
+    assert.ok(Number.isFinite(root.x) && Number.isFinite(root.y) && Number.isFinite(root.z));
+  }
 });
 
 test('FootballMotionLayer restores its baseline and does not accumulate additive rotations', () => {
