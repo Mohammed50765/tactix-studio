@@ -121,6 +121,31 @@ test('Goalkeeper script produces a ready stance, on-target shot, and direction-m
   assert.ok(scenario.events.some((event) => event.type === 'goalkeeper_save' && event.direction === 'right'));
 });
 
+test('Arabic aerial-header script compiles into a timed executable header command', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'يرسل الجناح عرضية عالية داخل المنطقة، ينطلق المهاجم ويرتقي لضرب الكرة بالرأس باتجاه المرمى.',
+    targetDurationSec: 12,
+    language: 'ar',
+    aspect: '9:16',
+  });
+  assert.equal(plan.conceptId, 'aerial-header-finish');
+  assert.ok(plan.roles.some((role) => role.role === 'ST'));
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'header')));
+
+  const graph = buildAutonomousSceneGraph(plan);
+  const header = graph.actions.find((action) => action.type === 'header');
+  const cross = graph.actions.find((action) => action.type === 'pass');
+  assert.ok(cross, 'The winger cross must compile as a pass event');
+  assert.ok(header, 'The striker aerial action must compile as a header event');
+  assert.equal(header.actorId, 'home_st');
+  assert.equal(header.targetActorId, undefined);
+  assert.ok(header.timeSec > cross.timeSec, 'Header must follow the delivery');
+
+  const scenario = compileSceneGraphToScenario(graph);
+  assert.ok(scenario.events.some((event) => event.type === 'header'));
+  assert.equal(inferActionExecutionMetadata({ type: 'header' }).executionSource, 'procedural-approx');
+});
+
 test('Defender tackle script produces a lateral tackle and high clearance as executable commands', () => {
   const plan = analyzeFootballScriptDeterministic({
     script: 'يحاول المهاجم تجاوز قلب الدفاع، فينفذ المدافع تدخلاً زاحفاً إلى اليسار ويستخلص الكرة ثم يبعدها عالية خارج منطقة الخطر.',
