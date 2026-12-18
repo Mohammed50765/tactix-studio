@@ -138,6 +138,7 @@ export function buildPublishingKit(
   const sourceScenes = production?.scenes ?? [];
   const scenes: PublishingScene[] = sourceScenes.map((scene, index) => {
     const previousScene = sourceScenes[index - 1];
+    // English timing follows its own beat ends, not the Arabic startSec values.
     const startSec = language === 'en'
       ? index === 0
         ? 0

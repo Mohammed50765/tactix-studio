@@ -217,6 +217,16 @@ test('publishing audit rejects invalid or non-contiguous scene timings', () => {
   assert.equal(kit.audit.complete, false);
 });
 
+test('publishing audit requires the opening scene to start at zero', () => {
+  const idea = createIdea(true);
+  idea.production!.scenes[0]!.startSec = 0.5;
+
+  const kit = buildPublishingKit(idea, 'ar', brand);
+
+  assert.equal(kit.audit.checks.find((check) => check.id === 'timeline')?.ready, false);
+  assert.equal(kit.audit.complete, false);
+});
+
 test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
   const kit = buildPublishingKit(createIdea(false), 'ar', brand);
 
