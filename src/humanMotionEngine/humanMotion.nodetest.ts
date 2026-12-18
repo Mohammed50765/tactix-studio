@@ -677,15 +677,37 @@ test('Analytical Two-Bone Leg IK solves anatomical knee flexion, stance-foot loc
 test('Foot contact lock supports stable caller-owned scratch results without per-frame output allocation', () => {
   const hip = { x: 0, y: 0.96, z: 0 };
   const initial = createInitialFootLockState();
+  const firstAnkle = { x: 0.12, y: 0.09, z: 0.05 };
+  const secondAnkle = { x: 0.12, y: 0.38, z: 0.2 };
   const scratch = {
     next: createInitialFootLockState(),
     blendedTargetAnkle: { x: 0, y: 0, z: 0 },
     ankleHeightAboveGroundM: 0,
     groundBlend: 0,
   };
+
+  const referenceFirst = updateFootContactLockState({
+    prev: initial,
+    currentAnklePos: firstAnkle,
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+  });
+  const referenceSecond = updateFootContactLockState({
+    prev: referenceFirst.next,
+    currentAnklePos: secondAnkle,
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+  });
+
   const first = updateFootContactLockState({
     prev: initial,
-    currentAnklePos: { x: 0.12, y: 0.09, z: 0.05 },
+    currentAnklePos: firstAnkle,
     hipPos: hip,
     groundY: 0,
     soleOffsetM: 0.08,
@@ -703,7 +725,7 @@ test('Foot contact lock supports stable caller-owned scratch results without per
   const targetRef = first.blendedTargetAnkle;
   const second = updateFootContactLockState({
     prev: first.next,
-    currentAnklePos: { x: 0.12, y: 0.38, z: 0.2 },
+    currentAnklePos: secondAnkle,
     hipPos: hip,
     groundY: 0,
     soleOffsetM: 0.08,
@@ -717,9 +739,20 @@ test('Foot contact lock supports stable caller-owned scratch results without per
   assert.strictEqual(second.next.lockPos, lockPosRef, 'the lock position vector must be reused');
   assert.strictEqual(second.next.prevAnklePos, previousAnkleRef, 'the previous ankle vector must be reused');
   assert.strictEqual(second.blendedTargetAnkle, targetRef, 'the blended target vector must be reused');
+  assert.deepEqual(second.next, referenceSecond.next, 'in-place state must match the allocation-based reference');
+  assert.deepEqual(
+    second.blendedTargetAnkle,
+    referenceSecond.blendedTargetAnkle,
+    'in-place target must match the allocation-based reference'
+  );
+  assert.equal(second.ankleHeightAboveGroundM, referenceSecond.ankleHeightAboveGroundM);
+  assert.equal(second.groundBlend, referenceSecond.groundBlend);
   assert.equal(second.next.locked, false, 'lifting the foot must still release the stance lock');
   assert.equal(second.next.inContact, false);
-  assert.equal(second.blendedTargetAnkle.y, 0.38, 'swing foot height must remain unforced');
+  assert.ok(
+    second.blendedTargetAnkle.y > 0.08 && second.blendedTargetAnkle.y < secondAnkle.y,
+    'the unlocked swing foot must release the planted target smoothly instead of snapping'
+  );
 });
 
 test('Ball physics is a no-op for zero, negative, or non-finite time deltas', () => {
