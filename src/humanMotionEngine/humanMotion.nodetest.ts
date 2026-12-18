@@ -3286,6 +3286,26 @@ test('Ballistic pass solver preserves valid passes and sanitizes invalid externa
   assert.ok(malformed.powerMps <= 30);
   assert.ok(malformed.loftMps <= 12);
 
+  const stationaryReceiverWithInvalidLoft = solveBallisticPass({
+    fromX: Number.NaN,
+    fromZ: Number.NEGATIVE_INFINITY,
+    passLoftType: 'loft-high',
+    receiver: { x: 7, z: 9, vx: 0, vz: 0 },
+    explicitLoftMps: Number.POSITIVE_INFINITY,
+    desiredApexM: Number.POSITIVE_INFINITY,
+  });
+  for (const value of [
+    stationaryReceiverWithInvalidLoft.targetX,
+    stationaryReceiverWithInvalidLoft.targetZ,
+    stationaryReceiverWithInvalidLoft.loftMps,
+    stationaryReceiverWithInvalidLoft.flightDurationSec,
+    stationaryReceiverWithInvalidLoft.estimatedApexM,
+  ]) {
+    assert.ok(Number.isFinite(value), `Moving receiver pass must stay finite; received ${value}`);
+  }
+  assert.ok(Math.abs(stationaryReceiverWithInvalidLoft.targetX) <= 19.2);
+  assert.ok(Math.abs(stationaryReceiverWithInvalidLoft.targetZ) <= 29.2);
+
   const extreme = solveBallisticPass({
     fromX: 0,
     fromZ: 0,

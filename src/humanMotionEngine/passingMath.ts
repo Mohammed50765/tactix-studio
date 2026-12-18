@@ -160,7 +160,7 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
 
   if (lofted) {
     const netRiseM = Math.max(0.45, apexM - BALL_RADIUS_M);
-    loftMps = input.explicitLoftMps ?? Math.sqrt(2 * GRAVITY_MPS2 * netRiseM);
+    loftMps = safeExplicitLoftMps ?? Math.sqrt(2 * GRAVITY_MPS2 * netRiseM);
     const tUp = loftMps / GRAVITY_MPS2;
     // Return to comfortable foot/thigh trap height (~0.32m)
     const dropFromApexM = Math.max(0.2, apexM - 0.32);
@@ -168,7 +168,7 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     estFlightSec = Math.max(0.35, tUp + tDown);
   } else {
     loftMps =
-      input.explicitLoftMps ??
+      safeExplicitLoftMps ??
       (passLoftType === 'ground-long' ? 0.55 : passLoftType === 'ground-medium' ? 0.25 : 0.14);
   }
 
@@ -191,7 +191,7 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
       leadX = clamped.x;
       leadZ = clamped.z;
       if (!lofted) {
-        const d = Math.hypot(leadX - input.fromX, leadZ - input.fromZ);
+        const d = Math.hypot(leadX - from.x, leadZ - from.z);
         const speedGuess =
           passLoftType === 'ground-long' ? 18.5 : passLoftType === 'one-touch' ? 13.5 : 14.5;
         estFlightSec = Math.max(0.22, Math.min(1.5, d / speedGuess));
