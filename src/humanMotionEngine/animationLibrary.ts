@@ -81,7 +81,7 @@ export const VERIFIED_CMU_MOCAP_CLIPS: CmuMocapClipSpec[] = [
     originType: 'optical-mocap',
     mappedState: 'pass',
     loop: false,
-    sourceLabel: 'CMU Mocap Subject #10 Trial 05 (Optical Mocap)',
+    sourceLabel: 'CMU Subject #10 Trial 05 — recorded soccer-ball kick; adapted by MAYDAN for pass contact',
     licenseLabel: 'CMU Unrestricted / cgspeed BVH',
     referenceSpeedMps: 0,
     contactEvents: [
@@ -90,10 +90,10 @@ export const VERIFIED_CMU_MOCAP_CLIPS: CmuMocapClipSpec[] = [
         type: 'pass-release',
         normalizedTime: 0.447,
         foot: 'right',
-        note: 'Measured peak right leg pass release frame (17/38)',
+        note: 'MAYDAN pass-contact timing adapted from the recorded kick sequence; not a CMU pass annotation.',
       },
     ],
-    descriptionEn: 'Genuine optical mocap soccer pass strike (right foot).',
+    descriptionEn: 'Genuine CMU optical soccer-ball kick (right foot); reused as a pass-contact animation, not a separately recorded pass technique.',
   },
   {
     clipName: 'CMU_Soccer_Pass_Left',
@@ -103,7 +103,7 @@ export const VERIFIED_CMU_MOCAP_CLIPS: CmuMocapClipSpec[] = [
     mappedState: 'pass',
     loop: false,
     mirrorLeftRight: true,
-    sourceLabel: 'CMU Mocap Subject #10 Trial 05 (Sagittal Left-Foot Mirror)',
+    sourceLabel: 'CMU Subject #10 Trial 05 — mirrored recorded soccer-ball kick; adapted by MAYDAN for pass contact',
     licenseLabel: 'CMU Unrestricted / cgspeed BVH',
     referenceSpeedMps: 0,
     contactEvents: [
@@ -112,10 +112,10 @@ export const VERIFIED_CMU_MOCAP_CLIPS: CmuMocapClipSpec[] = [
         type: 'pass-release',
         normalizedTime: 0.447,
         foot: 'left',
-        note: 'Sagittal mirror of CMU #10 Trial 05 for left-footed pass deliveries',
+        note: 'Mirrored MAYDAN pass-contact timing adapted from the recorded kick sequence; not a CMU pass annotation.',
       },
     ],
-    descriptionEn: 'Sagittal-mirrored optical mocap soccer pass strike (left foot).',
+    descriptionEn: 'Sagittal-mirrored CMU optical soccer-ball kick; reused for left-foot pass contact, not a separately recorded pass technique.',
   },
   {
     clipName: 'CMU_Turn_Left',

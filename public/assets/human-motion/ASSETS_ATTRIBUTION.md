@@ -21,7 +21,7 @@ All files in this directory are verified public-domain, unrestricted, or permiss
 - **License**: Unrestricted ("CMU places no restrictions on the use of the original dataset, and I (Bruce) place no additional restrictions on the use of this particular BVH conversion.")
 - **Verified Local Files (downsampled cleanly from 120Hz to 30Hz for compact browser/Android budgets)**:
   - `cmu_10_03_soccer_kick.bvh` (Subject #10, Trial 03 — Soccer Instep Kick, 42 frames, 1.40s, right-foot peak `@0.634`; also mirrored cleanly in `bvhRetargeter.ts` to derive `CMU_Soccer_Kick_Left`)
-  - `cmu_10_05_soccer_pass_kick.bvh` (Subject #10, Trial 05 — Soccer Pass / Strike, 39 frames, 1.30s, right-foot peak `@0.447`; also mirrored cleanly in `bvhRetargeter.ts` to derive `CMU_Soccer_Pass_Left`)
+  - `cmu_10_05_soccer_pass_kick.bvh` (Subject #10, Trial 05 — CMU catalog identifies this as a soccer-ball kick, not a dedicated pass, 39 frames, 1.30s; MAYDAN adapts its right-foot strike timing at `@0.447` for pass-contact animation and mirrors it for the left side. This adaptation is not a source-recorded pass technique.)
   - `cmu_134_06_turn_left.bvh` (Subject #134, Trial 06 — Push Turn Left, 46 frames, 1.53s)
   - `cmu_134_08_turn_right.bvh` (Subject #134, Trial 08 — Push Turn Right, 44 frames, 1.47s)
   - `cmu_141_33_sideways_shuffle.bvh` (Subject #141, Trial 33 — Lateral Foot-to-Foot Defensive Shuffle, 51 frames, 1.70s)

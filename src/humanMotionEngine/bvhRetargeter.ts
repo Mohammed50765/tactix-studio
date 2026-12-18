@@ -411,12 +411,36 @@ export async function loadAndRetargetCmuMocapClips(params: {
   const provenance: ClipProvenanceMetadata[] = [];
   const warnings: string[] = [];
 
-  for (const spec of params.specs) {
+  // Fetch and parse all distinct source BVHs concurrently. The promise cache also
+  // deduplicates mirrored clips and simultaneous actor loads that share a source URL.
+  const parsedResults = await Promise.all(
+    params.specs.map(async (spec) => {
+      try {
+        return { spec, parsed: await fetchAndParseCmuBvh(spec.url), error: null as Error | null };
+      } catch (cause) {
+        return {
+          spec,
+          parsed: null,
+          error: cause instanceof Error ? cause : new Error(String(cause)),
+        };
+      }
+    })
+  );
+
+  // Retarget sequentially because each pass temporarily restores and evaluates the same
+  // target skeleton. Parallel retargeting would race over shared TransformNode rest poses.
+  for (const result of parsedResults) {
+    if (!result.parsed) {
+      warnings.push(
+        `CMU mocap clip "${result.spec.clipName}" failed to load: ${result.error?.message ?? 'Unknown BVH load error'}`
+      );
+      continue;
+    }
+
     try {
-      const parsed = await fetchAndParseCmuBvh(spec.url);
       const res = retargetParsedBvhToSkeleton({
-        parsed,
-        spec,
+        parsed: result.parsed,
+        spec: result.spec,
         targetSkeleton: params.targetSkeleton,
         targetRigName: params.targetRigName,
         scene: params.scene,
@@ -424,10 +448,9 @@ export async function loadAndRetargetCmuMocapClips(params: {
       });
       groups.push(res.group);
       provenance.push(res.provenance);
-    } catch (err) {
-      warnings.push(
-        `CMU mocap clip "${spec.clipName}" failed to load: ${err instanceof Error ? err.message : String(err)}`
-      );
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      warnings.push(`CMU mocap clip "${result.spec.clipName}" failed to retarget: ${error.message}`);
     }
   }
 

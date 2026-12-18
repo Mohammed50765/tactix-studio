@@ -534,10 +534,17 @@ test('9-Stage Validation Drill covers Idle, Walk, Acceleration, Jog, Sprint, Bra
   assert.ok(seenStates.has('strafe_left') || seenStates.has('strafe_right'));
 });
 
-test('CMU Optical Mocap BVH parser reads real local soccer kick & pass clips and maps onto Mixamo skeleton', () => {
+test('CMU Optical Mocap BVH parser reads real local soccer-ball strike clips and maps onto Mixamo skeleton', () => {
   assert.equal(VERIFIED_CMU_MOCAP_CLIPS.length, 10);
   assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Soccer_Kick_Left' && c.mirrorLeftRight));
-  assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Soccer_Pass_Left' && c.mirrorLeftRight));
+  const adaptedPassClip = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Soccer_Pass');
+  const adaptedLeftPassClip = VERIFIED_CMU_MOCAP_CLIPS.find((c) => c.clipName === 'CMU_Soccer_Pass_Left');
+  assert.ok(adaptedPassClip);
+  assert.ok(adaptedLeftPassClip?.mirrorLeftRight);
+  assert.match(adaptedPassClip.descriptionEn, /not a separately recorded pass technique/);
+  assert.match(adaptedPassClip.contactEvents[0]?.note ?? '', /not a CMU pass annotation/);
+  assert.match(adaptedPassClip.sourceLabel, /recorded soccer-ball kick/);
+  assert.match(adaptedLeftPassClip.descriptionEn, /not a separately recorded pass technique/);
   assert.ok(VERIFIED_CMU_MOCAP_CLIPS.some((c) => c.clipName === 'CMU_Lateral_Shuffle_Right' && c.mirrorLeftRight));
   assert.ok(UNAVAILABLE_FREE_MOCAP_GAPS.length >= 2);
 
