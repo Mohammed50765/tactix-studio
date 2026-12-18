@@ -93,6 +93,56 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   offsets.LeftHand = pose(run * 3, 0, -run * 1.5);
   offsets.RightHand = pose(run * 3, 0, run * 1.5);
 
+  // Role-aware football body language: every position keeps a distinct athletic intention.
+  if (input.role === 'GK') {
+    // Goalkeeper ready set: broad base, hands forward, elbows soft and weight over the toes.
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4.5, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5, 0, 0);
+    offsets.LeftUpLeg = pose(5, 0, -8);
+    offsets.RightUpLeg = pose(5, 0, 8);
+    offsets.LeftLeg = pose(13, 0, 0);
+    offsets.RightLeg = pose(13, 0, 0);
+    offsets.LeftArm = pose(-18, 0, -14);
+    offsets.RightArm = pose(-18, 0, 14);
+    offsets.LeftForeArm = pose(-22, 0, -5);
+    offsets.RightForeArm = pose(-22, 0, 5);
+  } else if (input.role === 'CB' || input.role === 'RB' || input.role === 'LB' || input.role === 'CDM') {
+    // Defensive roles stay compact and side-on to scan lanes and protect the central channel.
+    const openSide = input.role === 'LB' ? -1 : input.role === 'RB' ? 1 : 0;
+    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, openSide * 1.5, 0);
+    offsets.Spine = pose(offsets.Spine?.pitchDeg ?? 0, -openSide * 1.2, 0);
+    if (input.locomotionState === 'backward' || input.locomotionState === 'jockey') {
+      offsets.LeftUpLeg = pose(2, 0, -4);
+      offsets.RightUpLeg = pose(2, 0, 4);
+    }
+  } else if (input.role === 'CM') {
+    // Central midfielders keep a balanced trunk and relaxed arms for frequent scanning and reorientation.
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 0.8, turn * 1.8, turn * -0.8);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 1.2, 0, -1.5);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 1.2, 0, 1.5);
+  } else if (input.role === 'RW' || input.role === 'LW') {
+    const flank = input.role === 'RW' ? 1 : -1;
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 1.2, 0, flank * run * 1.8);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 2.2, 0, -flank * run * 2.4);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - run * 1.2, 0, -flank * 2);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - run * 1.2, 0, flank * 2);
+  } else if (input.role === 'ST') {
+    // Striker acceleration posture: forward intent with compact arms and a stable pelvis.
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 2.4, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 3.2, 0, 0);
+    offsets.LeftForeArm = pose((offsets.LeftForeArm?.pitchDeg ?? 0) - run * 1.5, 0, -1.5);
+    offsets.RightForeArm = pose((offsets.RightForeArm?.pitchDeg ?? 0) - run * 1.5, 0, 1.5);
+  }
+
+  // Every hard change of heading uses a small opposing trunk counter-rotation and planted-foot roll.
+  if (Math.abs(turn) > 0.08) {
+    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, -turn * 2.8, -turn * 1.6);
+    offsets.Spine = pose(offsets.Spine?.pitchDeg ?? 0, turn * 4.2, turn * 2.1);
+    offsets.Spine1 = pose(offsets.Spine1?.pitchDeg ?? 0, turn * 1.8, turn * 0.8);
+    offsets.LeftFoot = pose(0, 0, turn > 0 ? -turn * 2.8 : -turn * 1.2);
+    offsets.RightFoot = pose(0, 0, turn < 0 ? -turn * 2.8 : -turn * 1.2);
+  }
+
   // Tactical defensive base: low centre of mass, open hips, soft knees and balanced arms.
   if (defending > 0) {
     const roleFactor = input.role === 'CB' || input.role === 'RB' || input.role === 'LB' || input.role === 'CDM' ? 1 : 0.82;
@@ -109,6 +159,29 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 7 * amount, 0, 13 * amount);
     offsets.LeftForeArm = pose(-13 * amount, 0, -4 * amount);
     offsets.RightForeArm = pose(-13 * amount, 0, 4 * amount);
+
+    // Interception adds a repeatable, controlled lead-foot jab and torso reach rather than a frozen squat.
+    if (input.isIntercepting) {
+      const interceptPulse = Math.pow(Math.max(0, Math.sin(phaseRad)), 1.35);
+      const leadSign = side;
+      const leadLeg = pose(11 * interceptPulse, leadSign * 3 * interceptPulse, -leadSign * 5 * interceptPulse);
+      const trailingLeg = pose(2 * interceptPulse, -leadSign * 1.5 * interceptPulse, leadSign * 2 * interceptPulse);
+      if (leadSign > 0) {
+        offsets.RightUpLeg = leadLeg;
+        offsets.RightLeg = pose(18 * interceptPulse, 0, 0);
+        offsets.RightFoot = pose(-7 * interceptPulse, 0, 0);
+        offsets.LeftUpLeg = trailingLeg;
+      } else {
+        offsets.LeftUpLeg = leadLeg;
+        offsets.LeftLeg = pose(18 * interceptPulse, 0, 0);
+        offsets.LeftFoot = pose(-7 * interceptPulse, 0, 0);
+        offsets.RightUpLeg = trailingLeg;
+      }
+      offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2.8 * interceptPulse, leadSign * 2 * interceptPulse, 0);
+      offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3.2 * interceptPulse, -leadSign * 2.5 * interceptPulse, 0);
+      offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 3 * interceptPulse, 0, -6 * interceptPulse);
+      offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 3 * interceptPulse, 0, 6 * interceptPulse);
+    }
   }
 
   // Shielding turns the trunk away from the ball while keeping both arms available for balance.
@@ -131,6 +204,8 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 2.5, -sway * 4.2, -touch * 1.5);
       offsets.LeftFoot = pose(touch * 4.5, 0, 0);
       offsets.RightFoot = pose(-touch * 4.5, 0, 0);
+      offsets.LeftToeBase = pose(3.2 + touch * 2, 0, 0);
+      offsets.RightToeBase = pose(3.2 - touch * 2, 0, 0);
     } else if (style === 'sprint-push') {
       offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4, 0, 0);
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5, 0, 0);
@@ -189,6 +264,18 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 2.2 * actionEnvelope, counter * 4.2, -counter * 2.2);
     offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 4 * preparation + 3 * followThrough, 0, -7 * counter);
     offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 4 * preparation + 3 * followThrough, 0, 7 * counter);
+    const passScale = input.activeAction === 'pass' ? 0.72 : 1;
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + passScale * 1.4 * actionEnvelope, -counter * 3.2, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + passScale * 2.2 * actionEnvelope, counter * 4.2, -counter * 2.2);
+    if (input.strikeFoot === 'left') {
+      offsets.RightUpLeg = pose(-3.5 * preparation, 0, 0);
+      offsets.RightFoot = pose(2.5 * followThrough, 0, 0);
+      offsets.LeftToeBase = pose(4 * followThrough, 0, 0);
+    } else {
+      offsets.LeftUpLeg = pose(-3.5 * preparation, 0, 0);
+      offsets.LeftFoot = pose(2.5 * followThrough, 0, 0);
+      offsets.RightToeBase = pose(4 * followThrough, 0, 0);
+    }
   } else if (input.activeAction === 'receive') {
     const cushion = actionEnvelope;
     offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2.5 * cushion, -side * 3 * cushion, 0);
