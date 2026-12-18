@@ -27,6 +27,13 @@ export interface FootLockState {
   prevAnklePos: Vec3Like | null;
 }
 
+export interface FootLockStepResult {
+  next: FootLockState;
+  blendedTargetAnkle: Vec3Like;
+  ankleHeightAboveGroundM: number;
+  groundBlend: number;
+}
+
 function sub(a: Vec3Like, b: Vec3Like): Vec3Like {
   return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
 }
@@ -153,12 +160,12 @@ export function updateFootContactLockState(params: {
   maxLegReachM: number;
   dtSec: number;
   actorSpeedMps?: number;
-}): {
-  next: FootLockState;
-  blendedTargetAnkle: Vec3Like;
-  ankleHeightAboveGroundM: number;
-  groundBlend: number;
-} {
+  /**
+   * Optional caller-owned result. It is mutated in place and may alias prev
+   * after the first frame; required previous values are snapshotted before writing.
+   */
+  out?: FootLockStepResult;
+}): FootLockStepResult {
   const {
     prev,
     currentAnklePos,
@@ -172,16 +179,22 @@ export function updateFootContactLockState(params: {
   const isZeroDt = dtSec <= 1e-6;
   const dt = isZeroDt ? 0 : Math.max(0.001, Math.min(0.05, dtSec));
 
+  // Snapshot prior lock coordinates before writing to a caller-owned result.
+  // In steady state, out.next === prev, so these scalars preserve all prior inputs.
+  const previousLockX = prev.lockPos.x;
+  const previousLockY = prev.lockPos.y;
+  const previousLockZ = prev.lockPos.z;
+  const previousAnkle = prev.prevAnklePos;
   const targetGroundAnkleY = groundY + soleOffsetM;
   const ankleHeightAboveGroundM = Math.max(0, currentAnklePos.y - targetGroundAnkleY);
 
   let footHorizSpeedMps = 0;
   let footVertVelMps = 0;
-  if (!isZeroDt && prev.prevAnklePos) {
-    const dx = currentAnklePos.x - prev.prevAnklePos.x;
-    const dz = currentAnklePos.z - prev.prevAnklePos.z;
+  if (!isZeroDt && previousAnkle) {
+    const dx = currentAnklePos.x - previousAnkle.x;
+    const dz = currentAnklePos.z - previousAnkle.z;
     footHorizSpeedMps = Math.hypot(dx, dz) / dt;
-    footVertVelMps = (currentAnklePos.y - prev.prevAnklePos.y) / dt;
+    footVertVelMps = (currentAnklePos.y - previousAnkle.y) / dt;
   }
 
   const contactEnterBand = 0.062;
@@ -193,33 +206,36 @@ export function updateFootContactLockState(params: {
   const isLowEnoughToStay = ankleHeightAboveGroundM <= contactReleaseBand;
   const isNotLiftingFast = footVertVelMps <= 0.45;
 
-  // Check if previous lock position is still within anatomical leg reach and bounded horizontal pin drift
-  const distHipToLock = len(sub(prev.lockPos, hipPos));
-  const lockWithinReach = distHipToLock <= maxLegReachM * 0.996;
+  // Scalar reach/drift calculations avoid temporary vector objects for each foot every frame.
+  const hipToLockX = previousLockX - hipPos.x;
+  const hipToLockY = previousLockY - hipPos.y;
+  const hipToLockZ = previousLockZ - hipPos.z;
+  const lockWithinReach =
+    Math.hypot(hipToLockX, hipToLockY, hipToLockZ) <= maxLegReachM * 0.996;
   const horizPinDrift = Math.hypot(
-    prev.lockPos.x - currentAnklePos.x,
-    prev.lockPos.z - currentAnklePos.z
+    previousLockX - currentAnklePos.x,
+    previousLockZ - currentAnklePos.z
   );
   const maxPinDriftM = 0.3;
 
   let locked = prev.locked;
-  let lockPos = { ...prev.lockPos };
+  let nextLockX = previousLockX;
+  let nextLockY = previousLockY;
+  let nextLockZ = previousLockZ;
 
   if (!locked) {
     if (isLowEnoughToEnter && isNotLiftingFast && footHorizSpeedMps <= lockSpeedThreshold) {
       locked = true;
-      lockPos = {
-        x: currentAnklePos.x,
-        y: targetGroundAnkleY,
-        z: currentAnklePos.z,
-      };
+      nextLockX = currentAnklePos.x;
+      nextLockY = targetGroundAnkleY;
+      nextLockZ = currentAnklePos.z;
     }
   } else {
     // Release smoothly when swing foot lifts, hip pulls past stride reach, or pin drift exceeds stride tolerance
     if (!isLowEnoughToStay || !lockWithinReach || horizPinDrift > maxPinDriftM) {
       locked = false;
     } else {
-      lockPos.y = targetGroundAnkleY;
+      nextLockY = targetGroundAnkleY;
     }
   }
 
@@ -227,7 +243,7 @@ export function updateFootContactLockState(params: {
   const blendRate = locked ? 34.0 : 18.0;
   const targetWeight = locked ? 1 : 0;
   const lockWeight = isZeroDt
-    ? prev.prevAnklePos === null
+    ? previousAnkle === null
       ? targetWeight
       : prev.lockWeight
     : Math.max(
@@ -250,27 +266,44 @@ export function updateFootContactLockState(params: {
     currentAnklePos.y < targetGroundAnkleY ? 1.0 : 0.0
   );
 
-  // Blend between locked stance XZ target and ground-planted ankle height
-  const targetY =
-    clampedCurrentY + (targetGroundAnkleY - clampedCurrentY) * Math.max(lockWeight, lowGroundProximity);
-  const blendedTargetAnkle: Vec3Like = {
-    x: currentAnklePos.x + (lockPos.x - currentAnklePos.x) * lockWeight,
-    y: targetY,
-    z: currentAnklePos.z + (lockPos.z - currentAnklePos.z) * lockWeight,
+  // Blend between locked stance XZ target and ground-planted ankle height.
+  const plantBlend = Math.max(lockWeight, lowGroundProximity);
+  const targetY = clampedCurrentY + (targetGroundAnkleY - clampedCurrentY) * plantBlend;
+  const result = params.out ?? {
+    next: createInitialFootLockState(),
+    blendedTargetAnkle: { x: 0, y: 0, z: 0 },
+    ankleHeightAboveGroundM: 0,
+    groundBlend: 0,
   };
+  const next = result.next;
 
-  return {
-    next: {
-      locked,
-      lockWeight,
-      inContact,
-      lockPos,
-      prevAnklePos: { ...currentAnklePos },
-    },
-    blendedTargetAnkle,
-    ankleHeightAboveGroundM: Number(ankleHeightAboveGroundM.toFixed(3)),
-    groundBlend: Number(groundBlend.toFixed(3)),
-  };
+  // Mutate existing objects only after all previous-frame inputs have been consumed.
+  next.locked = locked;
+  next.lockWeight = lockWeight;
+  next.inContact = inContact;
+  next.lockPos.x = nextLockX;
+  next.lockPos.y = nextLockY;
+  next.lockPos.z = nextLockZ;
+  if (next.prevAnklePos) {
+    next.prevAnklePos.x = currentAnklePos.x;
+    next.prevAnklePos.y = currentAnklePos.y;
+    next.prevAnklePos.z = currentAnklePos.z;
+  } else {
+    next.prevAnklePos = {
+      x: currentAnklePos.x,
+      y: currentAnklePos.y,
+      z: currentAnklePos.z,
+    };
+  }
+
+  result.blendedTargetAnkle.x =
+    currentAnklePos.x + (nextLockX - currentAnklePos.x) * lockWeight;
+  result.blendedTargetAnkle.y = targetY;
+  result.blendedTargetAnkle.z =
+    currentAnklePos.z + (nextLockZ - currentAnklePos.z) * lockWeight;
+  result.ankleHeightAboveGroundM = Math.round(ankleHeightAboveGroundM * 1000) / 1000;
+  result.groundBlend = Math.round(groundBlend * 1000) / 1000;
+  return result;
 }
 
 /**

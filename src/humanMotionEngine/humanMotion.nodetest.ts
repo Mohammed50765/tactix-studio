@@ -674,6 +674,54 @@ test('Analytical Two-Bone Leg IK solves anatomical knee flexion, stance-foot loc
   assert.equal(computePelvisDropOffset(0.12, 0.08, 0.12, 0.08), 0);
 });
 
+test('Foot contact lock supports stable caller-owned scratch results without per-frame output allocation', () => {
+  const hip = { x: 0, y: 0.96, z: 0 };
+  const initial = createInitialFootLockState();
+  const scratch = {
+    next: createInitialFootLockState(),
+    blendedTargetAnkle: { x: 0, y: 0, z: 0 },
+    ankleHeightAboveGroundM: 0,
+    groundBlend: 0,
+  };
+  const first = updateFootContactLockState({
+    prev: initial,
+    currentAnklePos: { x: 0.12, y: 0.09, z: 0.05 },
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+    out: scratch,
+  });
+  assert.strictEqual(first, scratch);
+  assert.equal(first.next.locked, true);
+  assert.equal(first.next.inContact, true);
+
+  const stateRef = first.next;
+  const lockPosRef = first.next.lockPos;
+  const previousAnkleRef = first.next.prevAnklePos;
+  const targetRef = first.blendedTargetAnkle;
+  const second = updateFootContactLockState({
+    prev: first.next,
+    currentAnklePos: { x: 0.12, y: 0.38, z: 0.2 },
+    hipPos: hip,
+    groundY: 0,
+    soleOffsetM: 0.08,
+    maxLegReachM: 0.84,
+    dtSec: 0.016,
+    out: scratch,
+  });
+
+  assert.strictEqual(second, first, 'the caller-owned result object must be reused');
+  assert.strictEqual(second.next, stateRef, 'the foot-lock state object must be reused');
+  assert.strictEqual(second.next.lockPos, lockPosRef, 'the lock position vector must be reused');
+  assert.strictEqual(second.next.prevAnklePos, previousAnkleRef, 'the previous ankle vector must be reused');
+  assert.strictEqual(second.blendedTargetAnkle, targetRef, 'the blended target vector must be reused');
+  assert.equal(second.next.locked, false, 'lifting the foot must still release the stance lock');
+  assert.equal(second.next.inContact, false);
+  assert.equal(second.blendedTargetAnkle.y, 0.38, 'swing foot height must remain unforced');
+});
+
 test('Ball physics is a no-op for zero, negative, or non-finite time deltas', () => {
   const movingBall = {
     ...createInitialBallState(1.2, 3.4, null),

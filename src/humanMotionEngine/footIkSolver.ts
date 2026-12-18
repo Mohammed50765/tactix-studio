@@ -5,6 +5,7 @@ import {
   computePelvisDropOffset,
   createInitialFootLockState,
   FootLockState,
+  FootLockStepResult,
   solveTwoBoneLegIK,
   updateFootContactLockState,
 } from './footIkMath';
@@ -39,6 +40,18 @@ export class RuntimeFootIKSolver {
 
   private leftLock: FootLockState = createInitialFootLockState();
   private rightLock: FootLockState = createInitialFootLockState();
+  private readonly leftFootStepScratch: FootLockStepResult = {
+    next: createInitialFootLockState(),
+    blendedTargetAnkle: { x: 0, y: 0, z: 0 },
+    ankleHeightAboveGroundM: 0,
+    groundBlend: 0,
+  };
+  private readonly rightFootStepScratch: FootLockStepResult = {
+    next: createInitialFootLockState(),
+    blendedTargetAnkle: { x: 0, y: 0, z: 0 },
+    ankleHeightAboveGroundM: 0,
+    groundBlend: 0,
+  };
   private smoothedPelvisOffsetM = 0;
 
   // Pre-IK baseline pose snapshot so spine/pelvis/head/leg corrections NEVER accumulate across frames or pause
@@ -510,6 +523,7 @@ export class RuntimeFootIKSolver {
         maxLegReachM: leftMaxReach,
         dtSec: safeDt,
         actorSpeedMps: params.speedMps,
+        out: this.leftFootStepScratch,
       });
       this.leftLock = leftStep.next;
 
@@ -522,6 +536,7 @@ export class RuntimeFootIKSolver {
         maxLegReachM: rightMaxReach,
         dtSec: safeDt,
         actorSpeedMps: params.speedMps,
+        out: this.rightFootStepScratch,
       });
       this.rightLock = rightStep.next;
 
