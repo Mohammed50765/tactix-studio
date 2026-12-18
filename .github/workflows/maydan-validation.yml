@@ -73,3 +73,10 @@ jobs:
           grep -qi '^referrer-policy: strict-origin-when-cross-origin' /tmp/maydan-headers.txt
           grep -qi '^permissions-policy: camera=(self), microphone=(self), geolocation=()' /tmp/maydan-headers.txt
           test -s /tmp/maydan-index.html
+          grep -qi '<title>MAYDAN' /tmp/maydan-index.html
+
+          curl --silent --show-error --fail http://127.0.0.1:4317/manifest.json -o /tmp/maydan-manifest.json
+          node --input-type=module -e "import fs from 'node:fs'; const manifest = JSON.parse(fs.readFileSync('/tmp/maydan-manifest.json', 'utf8')); if (!manifest.name?.startsWith('MAYDAN') || manifest.short_name !== 'MAYDAN' || !Array.isArray(manifest.icons) || manifest.icons.length < 3) throw new Error('Invalid MAYDAN PWA manifest'); for (const icon of manifest.icons) console.log(icon.src);" > /tmp/maydan-pwa-icons.txt
+          while IFS= read -r asset; do
+            curl --silent --show-error --fail "http://127.0.0.1:4317${asset}" -o /dev/null
+          done < /tmp/maydan-pwa-icons.txt
