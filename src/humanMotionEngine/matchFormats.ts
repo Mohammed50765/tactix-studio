@@ -145,6 +145,15 @@ export const MATCH_FORMAT_PRESETS: Record<
         { role: 'RW', jerseyNumber: 11, xFrac: 0.48, zDepthFrac: 0.66 },
         { role: 'ST', jerseyNumber: 9, xFrac: 0.0, zDepthFrac: 0.86 },
       ],
+      '2-2-2': [
+        { role: 'GK', jerseyNumber: 1, xFrac: 0.0, zDepthFrac: 0.06 },
+        { role: 'CB', jerseyNumber: 4, xFrac: -0.34, zDepthFrac: 0.26 },
+        { role: 'CB', jerseyNumber: 5, xFrac: 0.34, zDepthFrac: 0.26 },
+        { role: 'CM', jerseyNumber: 8, xFrac: -0.38, zDepthFrac: 0.54 },
+        { role: 'CM', jerseyNumber: 10, xFrac: 0.38, zDepthFrac: 0.54 },
+        { role: 'ST', jerseyNumber: 9, xFrac: -0.30, zDepthFrac: 0.82 },
+        { role: 'ST', jerseyNumber: 11, xFrac: 0.30, zDepthFrac: 0.82 },
+      ],
       '3-1-2': [
         { role: 'GK', jerseyNumber: 1, xFrac: 0.0, zDepthFrac: 0.06 },
         { role: 'LB', jerseyNumber: 3, xFrac: -0.52, zDepthFrac: 0.27 },
