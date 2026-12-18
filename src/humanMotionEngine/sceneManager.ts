@@ -564,7 +564,8 @@ export class SceneManager {
       case 'stadium_aerial':
         return { alpha: -0.78, beta: 0.78, radius: 112.0 };
       case 'stadium_exterior':
-        return { alpha: -2.32, beta: 1.38, radius: 160.0 };
+        // Elevated three-quarter architectural view, matching the reference's wide exterior composition.
+        return { alpha: -2.32, beta: 1.12, radius: 190.0 };
       case 'broadcast':
         return { alpha: -Math.PI / 2, beta: 1.04, radius: 13.5 };
       case 'tactical_overview':
