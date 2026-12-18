@@ -80,6 +80,11 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
     labelAr: 'ضربة رأسية (لا يوجد مقطع التقط حركي مجاني؛ تم تكييف اللقطة لتمريرة/إنهاء أرضي)',
   },
   {
+    pattern: /sliding\s*tackle|slide\s*tackle|\btackle\b|زحلقة|زاحف|زحف/i,
+    labelEn: 'Sliding tackle uses MAYDAN procedural approximation (not an authored optical mocap clip)',
+    labelAr: 'التدخل الزاحف ينفذ بحركة إجرائية خاصة بـ MAYDAN وليس بمقطع التقاط حركي بصري جاهز',
+  },
+  {
     pattern: /bicycle|overhead\s+kick|مقصية|دبل\s+كيك|scorpion/i,
     labelEn: 'Acrobatic overhead kick (unsupported; adapted to standard instep strike)',
     labelAr: 'ركلة مقصية (غير مدعومة؛ تم تكييفها لتسديدة مباشرة بالقدم)',
@@ -104,6 +109,11 @@ function detectConcept(text: string): {
   uncertainties: string[];
 } {
   const lower = text.toLowerCase();
+  const actionableLower = lower
+    .replace(/without\\s+(?:a\\s+)?(?:sliding\\s+)?tackle/gi, ' ')
+    .replace(/without\\s+(?:a\\s+)?slide\\s+tackle/gi, ' ')
+    .replace(/بدون\\s+(?:أي\\s+)?(?:تدخل\\s*)?زاحف/gi, ' ')
+    .replace(/بدون\\s+تدخل\\s+دفاعي/gi, ' ');
   const uncertainties: string[] = [];
 
   if (/goalkeeper|goal\s*keeper|\bgk\b|keeper|حارس|حارس\s*المرمى|تصد[يّ]\s*الحارس|ارتماء\s*الحارس|التقاط\s*الحارس/i.test(lower)) {
