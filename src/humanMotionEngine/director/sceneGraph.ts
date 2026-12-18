@@ -141,13 +141,6 @@ export function inferActionExecutionMetadata(
   if (cmd.type === 'shoot') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick (@0.634)' };
   }
-  if (cmd.type === 'goalkeeper_set') return { executionSource: 'hybrid-clip', clipOrMethodLabel: 'Goalkeeper_Set_Ready + Tracking Offset' };
-  if (cmd.type === 'goalkeeper_save') return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Goalkeeper_Dive_Left / Goalkeeper_Dive_Right' };
-  if (cmd.type === 'goalkeeper_claim') return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Goalkeeper_Claim + Animation-Synced Catch' };
-  if (cmd.type === 'goalkeeper_punch') return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Goalkeeper_Punch + Timed Parry' };
-  if (cmd.type === 'defender_tackle') return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Defender_Tackle_Left / Defender_Tackle_Right' };
-  if (cmd.type === 'defender_block') return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Defender_Block + Timed Deflection' };
-  if (cmd.type === 'defender_clear') return { executionSource: 'hybrid-clip', clipOrMethodLabel: 'Kick + Defender Clearance Contact' };
   if (cmd.type === 'receive') {
     return {
       executionSource: 'procedural-approx',
