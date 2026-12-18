@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction } from './ballPhysicsMath';
+import { computeFootballMotionPose, FootballMotionInput } from './footballMotionMath';
+import { BallStateSnapshot } from './types';
+
+const base: FootballMotionInput = {
+  phase: 0.3,
+  speedMps: 0.8,
+  turnRateDegPerSec: 0,
+  locomotionState: 'idle',
+  role: 'ST',
+  dribbleStyle: null,
+  isShielding: false,
+  isIntercepting: false,
+  isBallCarrier: false,
+  ballSide: 1,
+  activeAction: null,
+  goalkeeperReady: false,
+  actionProgress: 0.56,
+  strikeFoot: 'right',
+};
+
+test('aerial header has a timed jump, trunk drive, neck snap and head contact pose', () => {
+  const preLoad = computeFootballMotionPose({ ...base, activeAction: 'header', actionProgress: 0.2 });
+  const contact = computeFootballMotionPose({ ...base, activeAction: 'header', actionProgress: 0.56 });
+  const landing = computeFootballMotionPose({ ...base, activeAction: 'header', actionProgress: 0.9 });
+
+  assert.ok((contact.Head?.pitchDeg ?? 0) < (preLoad.Head?.pitchDeg ?? 0));
+  assert.ok(Math.abs(contact.Neck?.pitchDeg ?? 0) > 5);
+  assert.ok(Math.abs(contact.Spine?.pitchDeg ?? 0) > Math.abs(preLoad.Spine?.pitchDeg ?? 0));
+  assert.notDeepEqual(landing.LeftLeg, contact.LeftLeg);
+  for (const pose of [preLoad, contact, landing]) {
+    for (const angles of Object.values(pose)) {
+      for (const value of Object.values(angles ?? {})) {
+        assert.ok(Number.isFinite(value));
+        assert.ok(Math.abs(value) <= 32.001);
+      }
+    }
+  }
+});
+
+test('defensive clearance has a dedicated planted-foot swing distinct from a generic kick', () => {
+  const clear = computeFootballMotionPose({ ...base, role: 'CB', activeAction: 'defender_clear', actionProgress: 0.62, strikeFoot: 'left' });
+  const kick = computeFootballMotionPose({ ...base, role: 'CB', activeAction: 'kick', actionProgress: 0.62, strikeFoot: 'left' });
+  assert.notDeepEqual(clear.LeftUpLeg, kick.LeftUpLeg);
+  assert.notDeepEqual(clear.Spine, kick.Spine);
+  assert.ok((clear.LeftLeg?.pitchDeg ?? 0) > 0);
+});
+
+test('header contact releases the ball from head height with an aerial impulse and records the contact', () => {
+  const ball: BallStateSnapshot = {
+    x: 0, y: 1.8, z: 0, vx: 0, vy: -1, vz: 0,
+    spinX: 0, spinY: 0, spinZ: 0,
+    possessionState: 'contested', ownerActorId: null, lastTouchActorId: null,
+    lastEventLabel: 'Aerial ball', lastContactNormalizedTime: null,
+  };
+  const actor: BallActorProxy = {
+    id: 'striker_9', team: 'home', x: 0, z: -0.3, vx: 0.2, vz: 0.4,
+    headingDeg: 0, activeAction: 'header', actionNormalizedTime: 0.56,
+  };
+  const action: PendingFootballContactAction = {
+    id: 'header_1', actorId: actor.id, actionType: 'header', animationState: 'header',
+    targetX: 0, targetZ: 18, powerMps: 12, loftMps: 4.5, curveSpin: 0.1,
+    contactNormalizedTime: 0.56, fallbackDurationSec: 0.8, elapsedSec: 0, executed: false,
+  };
+  const result = applyFootballContactImpulse(ball, actor, action);
+  assert.equal(result.y, 1.92);
+  assert.equal(result.possessionState, 'in-flight');
+  assert.equal(result.ownerActorId, null);
+  assert.equal(result.lastTouchActorId, actor.id);
+  assert.match(result.lastEventLabel, /^HEADER/);
+  assert.ok(result.vy > 0);
+  assert.ok(result.vz > 0);
+});
