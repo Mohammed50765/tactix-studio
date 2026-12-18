@@ -6,7 +6,7 @@ import { Scene } from '@babylonjs/core/scene';
 import { BallInteractionEngine } from '../ballInteractionEngine';
 import { CMU_SOCCER_KICK_CONTACT_DELAY_SEC } from '../animationLibrary';
 import { CharacterActor } from '../characterActor';
-import { reconstructScenarioAtTime, stepScenarioSubstep } from '../scenarioTimeline';
+import { executeScenarioCommandOnActors, reconstructScenarioAtTime, stepScenarioSubstep } from '../scenarioTimeline';
 import { getTacticalScenarioById } from '../tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from '../tacticalScenarioEngine';
 import { buildAutonomousSceneGraph } from './autonomousDirector';
@@ -184,6 +184,90 @@ test('Defender block script always includes a shot event before the timed block 
   const scenario = compileSceneGraphToScenario(graph);
   assert.ok(scenario.events.some((event) => event.type === 'shoot'));
   assert.ok(scenario.events.some((event) => event.type === 'defender_block'));
+});
+
+test('Scripted goalkeeper save and defender tackle drive real one-shots and resolve the ball at their contact markers', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const ballEngine = new BallInteractionEngine();
+  const keeper = new CharacterActor({
+    id: 'script_keeper',
+    label: 'GK #1',
+    jerseyNumber: 1,
+    team: 'home',
+    role: 'GK',
+    startX: 0,
+    startZ: 0,
+    startHeadingDeg: 0,
+  }, scene);
+
+  try {
+    ballEngine.reset(0, 0.8, null);
+    executeScenarioCommandOnActors({
+      id: 'scripted_gk_save',
+      timeSec: 0,
+      actorId: keeper.id,
+      type: 'goalkeeper_save',
+      direction: 'right',
+    }, [keeper], ballEngine, true, { simTimeSec: 0 });
+
+    assert.equal(keeper.animationController.getActiveOneShotState().state, 'goalkeeper_dive_right');
+    for (let i = 0; i < 40; i++) {
+      keeper.stepDeterministicLocomotion(1 / 60);
+      ballEngine.step(
+        1 / 60,
+        [keeper.getBallProxy()],
+        new Map([[keeper.id, keeper.getBallContactNormalizedTime()]]),
+        null,
+        false
+      );
+    }
+    const parried = ballEngine.getState();
+    assert.equal(parried.lastTouchActorId, keeper.id);
+    assert.equal(parried.possessionState, 'in-flight');
+    assert.ok(parried.vx > 2, 'Right-side save must parry toward the scripted right outlet');
+
+    const defender = new CharacterActor({
+      id: 'script_cb',
+      label: 'CB #4',
+      jerseyNumber: 4,
+      team: 'home',
+      role: 'CB',
+      startX: 0,
+      startZ: 0,
+      startHeadingDeg: 0,
+    }, scene);
+    try {
+      ballEngine.reset(0, 0.8, null);
+      executeScenarioCommandOnActors({
+        id: 'scripted_cb_tackle',
+        timeSec: 0,
+        actorId: defender.id,
+        type: 'defender_tackle',
+        direction: 'right',
+      }, [defender], ballEngine, true, { simTimeSec: 0 });
+      assert.equal(defender.animationController.getActiveOneShotState().state, 'defender_tackle_right');
+
+      for (let i = 0; i < 40; i++) {
+        defender.stepDeterministicLocomotion(1 / 60);
+        ballEngine.step(
+          1 / 60,
+          [defender.getBallProxy()],
+          new Map([[defender.id, defender.getBallContactNormalizedTime()]]),
+          null,
+          false
+        );
+      }
+      assert.equal(ballEngine.getState().ownerActorId, defender.id);
+      assert.match(ballEngine.getState().lastEventLabel, /Interception/);
+    } finally {
+      defender.dispose();
+    }
+  } finally {
+    keeper.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
 });
 
 test('Phase 7: TacticalSceneGraph serialization, scenario lift/compile round-trip, and deterministic camera/overlay evaluation', () => {
