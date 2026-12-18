@@ -3048,6 +3048,21 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
       assert.ok(animatedNodes.has('joint_Neck'), `${clipName} must animate neck counterbalance`);
       assert.ok(animatedNodes.has('joint_Head'), `${clipName} must preserve head/ball tracking posture`);
     }
+    for (const clipName of [
+      'Goalkeeper_Dive_Left', 'Goalkeeper_Dive_Right',
+      'Defender_Tackle_Left', 'Defender_Tackle_Right',
+    ]) {
+      const group = rig1.animationGroups.find((entry) => entry.name === clipName)!;
+      const handTrack = group.targetedAnimations.find((track) => track.target.name === 'joint_Hand_L');
+      const elbowTrack = group.targetedAnimations.find((track) => track.target.name === 'joint_Forearm_L');
+      const footTrack = group.targetedAnimations.find((track) => track.target.name === 'joint_Foot_L');
+      assert.ok((handTrack?.animation.getKeys().length ?? 0) >= 4,
+        `${clipName} must animate a late palm-support and recovery phase`);
+      assert.ok((elbowTrack?.animation.getKeys().length ?? 0) >= 4,
+        `${clipName} must bend and extend the support elbow during recovery`);
+      assert.ok((footTrack?.animation.getKeys().length ?? 0) >= 4,
+        `${clipName} must re-plant the foot while returning upright`);
+    }
     assert.ok(rig1.metadata.animationClipNames.includes('Kick'), 'Procedural fallback must include a dedicated right-foot shooting animation');
     assert.ok(rig1.metadata.animationClipNames.includes('Kick_Left'), 'Procedural fallback must include a mirrored left-foot shooting animation');
     const rightKick = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Kick');
