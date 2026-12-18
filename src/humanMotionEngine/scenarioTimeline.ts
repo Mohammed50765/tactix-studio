@@ -165,7 +165,82 @@ export function executeScenarioCommandOnActors(
   const simTimeSec = options?.simTimeSec ?? cmd.timeSec;
   const coopState = options?.coopState;
 
-  if (cmd.type === 'move' || cmd.type === 'press') {
+  const sideFromBall = (): 'left' | 'right' => {
+    if (cmd.direction === 'left' || cmd.direction === 'right') return cmd.direction;
+    const ball = ballEngine.getState();
+    const headingRad = (actor.getAgentState().headingDeg * Math.PI) / 180;
+    const rightX = Math.cos(headingRad);
+    const rightZ = -Math.sin(headingRad);
+    const lateral = (ball.x - actor.getAgentState().x) * rightX +
+      (ball.z - actor.getAgentState().z) * rightZ;
+    return lateral < 0 ? 'left' : 'right';
+  };
+
+  if (cmd.type === 'goalkeeper_set') {
+    if (actor.role !== 'GK') return;
+    actor.setGoalkeeperReady(cmd.ready ?? true);
+    actor.setMoveCommand({
+      targetX: cmd.targetX ?? null,
+      targetZ: cmd.targetZ ?? null,
+      pace: 'jockey',
+      facingOverrideDeg: cmd.facingDeg ?? null,
+      isShielding: false,
+      isIntercepting: false,
+    });
+    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.4);
+  } else if (cmd.type === 'goalkeeper_save' || cmd.type === 'goalkeeper_claim' ||
+      cmd.type === 'goalkeeper_punch' || cmd.type === 'defender_tackle' ||
+      cmd.type === 'defender_block' || cmd.type === 'defender_clear') {
+    const isKeeperAction = cmd.type === 'goalkeeper_save' || cmd.type === 'goalkeeper_claim' ||
+      cmd.type === 'goalkeeper_punch';
+    if (isKeeperAction && actor.role !== 'GK') return;
+    if (!isKeeperAction && !['CB', 'RB', 'LB', 'CDM'].includes(actor.role)) return;
+
+    actor.setGoalkeeperReady(false);
+    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.25);
+    const side = sideFromBall();
+    const state = cmd.type === 'goalkeeper_save'
+      ? (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
+      : cmd.type === 'goalkeeper_claim'
+        ? 'goalkeeper_claim'
+        : cmd.type === 'goalkeeper_punch'
+          ? 'goalkeeper_punch'
+          : cmd.type === 'defender_block'
+            ? 'defender_block'
+            : cmd.type === 'defender_tackle'
+              ? (side === 'left' ? 'defender_tackle_left' : 'defender_tackle_right')
+              : 'kick';
+    const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
+      cmd.foot ?? (side === 'left' ? 'left' : 'right'));
+    const actionType = cmd.type === 'goalkeeper_claim'
+      ? 'receive'
+      : cmd.type === 'defender_tackle'
+        ? 'intercept'
+        : cmd.type === 'defender_clear'
+          ? 'clear'
+          : 'deflect';
+    actor.setMoveCommand({
+      targetX: null,
+      targetZ: null,
+      pace: 'jockey',
+      facingOverrideDeg: cmd.facingDeg ?? null,
+      isShielding: false,
+      isIntercepting: cmd.type === 'defender_tackle',
+    });
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType,
+      animationState: state,
+      targetX: cmd.targetX,
+      targetZ: cmd.targetZ,
+      powerMps: cmd.powerMps ?? (cmd.type === 'defender_clear' ? 17 : 5.2),
+      loftMps: cmd.loftMps ?? (cmd.type === 'defender_clear' ? 2.2 : 0.25),
+      curveSpin: cmd.curveSpin ?? 0,
+      strikeFoot: triggerInfo.foot,
+      contactNormalizedTime: triggerInfo.contactNormalizedTime,
+      fallbackDurationSec: triggerInfo.durationSec,
+    });
+  } else if (cmd.type === 'move' || cmd.type === 'press') {
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.55);
     actor.setMoveCommand({
       targetX: cmd.targetX ?? actor.getAgentState().x,
