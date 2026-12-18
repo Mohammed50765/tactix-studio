@@ -747,8 +747,8 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 isEn
-                  ? 'Search 42 reels by topic, tournament, star, or tactic...'
-                  : 'ابحث في 42 ريل بالبطولة أو النجم أو التكتيك (مثال: ميسي، تسلل، خماسي)...'
+                  ? `Search ${VAULT_LIBRARY.length} reels by topic, tournament, star, or tactic...`
+                  : `ابحث في ${VAULT_LIBRARY.length} ريل بالبطولة أو النجم أو التكتيك (مثال: ميسي، تسلل، خماسي)...`
               }
               className={`w-full bg-[#12161D] border border-white/[0.08] focus:border-[#F5C518] rounded-lg py-2 text-xs text-[#F4F5F7] placeholder:text-[#64748B] outline-none ${
                 isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'
@@ -785,7 +785,7 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
         </div>
       </section>
 
-      {/* 3A. PRO VAULT LIST (42 Hand-Authored 30s Reels) */}
+      {/* 3A. PRO VAULT LIST (all curated and featured episodes) */}
       {viewMode === 'vault' ? (
         <div
           data-testid="pro-vault-list"
