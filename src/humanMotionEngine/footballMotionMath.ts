@@ -1,4 +1,4 @@
-import { DribbleStyle, HumanLocomotionState, PlayerRole } from './types';
+import { DribbleStyle, HumanLocomotionState, PlayerRole, FootballOneShotState } from './types';
 
 export type FootballPoseBone =
   | 'Hips' | 'Spine' | 'Spine1' | 'Spine2'
@@ -36,7 +36,8 @@ export interface FootballMotionInput {
   isIntercepting: boolean;
   isBallCarrier: boolean;
   ballSide: -1 | 0 | 1;
-  activeAction: 'kick' | 'pass' | 'receive' | null;
+  activeAction: FootballOneShotState | null;
+  goalkeeperReady: boolean;
   actionProgress: number;
   strikeFoot: 'left' | 'right';
 }
@@ -95,17 +96,20 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
 
   // Role-aware football body language: every position keeps a distinct athletic intention.
   if (input.role === 'GK') {
-    // Goalkeeper ready set: broad base, hands forward, elbows soft and weight over the toes.
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4.5, 0, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5, 0, 0);
-    offsets.LeftUpLeg = pose(5, 0, -8);
-    offsets.RightUpLeg = pose(5, 0, 8);
-    offsets.LeftLeg = pose(13, 0, 0);
-    offsets.RightLeg = pose(13, 0, 0);
-    offsets.LeftArm = pose(-18, 0, -14);
-    offsets.RightArm = pose(-18, 0, 14);
-    offsets.LeftForeArm = pose(-22, 0, -5);
-    offsets.RightForeArm = pose(-22, 0, 5);
+    // Goalkeeper set is a deliberate command/idle reaction, not a permanent crouch while sprinting.
+    const ready = input.goalkeeperReady || speed < 0.25 ? 1 : 0.18;
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4.5 * ready, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5 * ready, 0, 0);
+    offsets.LeftUpLeg = pose(5 * ready, 0, -8 * ready);
+    offsets.RightUpLeg = pose(5 * ready, 0, 8 * ready);
+    offsets.LeftLeg = pose(13 * ready, 0, 0);
+    offsets.RightLeg = pose(13 * ready, 0, 0);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 18 * ready, 0, -14 * ready);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 18 * ready, 0, 14 * ready);
+    offsets.LeftForeArm = pose(-22 * ready, 0, -5 * ready);
+    offsets.RightForeArm = pose(-22 * ready, 0, 5 * ready);
+    offsets.LeftHand = pose(5 * ready, 0, -4 * ready);
+    offsets.RightHand = pose(5 * ready, 0, 4 * ready);
   } else if (input.role === 'CB' || input.role === 'RB' || input.role === 'LB' || input.role === 'CDM') {
     // Defensive roles stay compact and side-on to scan lanes and protect the central channel.
     const openSide = input.role === 'LB' ? -1 : input.role === 'RB' ? 1 : 0;
@@ -255,6 +259,104 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     }
   }
 
+  // Goalkeeper actions are explicit script commands with one shared normalized-time clock.
+  // They are additive on full mocap rigs and a full procedural fallback when no authored clip exists.
+  if (input.activeAction === 'goalkeeper_dive_left' || input.activeAction === 'goalkeeper_dive_right') {
+    const diveSide = input.activeAction === 'goalkeeper_dive_left' ? -1 : 1;
+    const launch = smoothstep(0.02, 0.28, actionProgress);
+    const reach = launch * (1 - smoothstep(0.74, 1, actionProgress));
+    const recovery = smoothstep(0.72, 1, actionProgress);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 8 * reach, 0, diveSide * 23 * reach);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5 * reach, -diveSide * 4 * reach, -diveSide * 17 * reach);
+    offsets.Spine1 = pose(2 * reach, -diveSide * 3 * reach, -diveSide * 9 * reach);
+    offsets.LeftArm = pose(-24 * reach, 0, diveSide < 0 ? -42 * reach : -14 * reach);
+    offsets.RightArm = pose(-24 * reach, 0, diveSide > 0 ? 42 * reach : 14 * reach);
+    offsets.LeftForeArm = pose(-28 * reach, 0, diveSide < 0 ? -14 * reach : 0);
+    offsets.RightForeArm = pose(-28 * reach, 0, diveSide > 0 ? 14 * reach : 0);
+    offsets.LeftHand = pose(-8 * reach, 0, diveSide < 0 ? -12 * reach : 0);
+    offsets.RightHand = pose(-8 * reach, 0, diveSide > 0 ? 12 * reach : 0);
+    offsets.LeftUpLeg = pose(8 * reach, 0, -diveSide * 10 * reach);
+    offsets.RightUpLeg = pose(-6 * reach, 0, diveSide * 7 * reach);
+    offsets.LeftLeg = pose(15 * reach, 0, 0);
+    offsets.RightLeg = pose(8 * reach, 0, 0);
+    offsets.LeftFoot = pose(-12 * reach, 0, 0);
+    offsets.RightFoot = pose(-8 * reach, 0, 0);
+    if (recovery > 0) {
+      offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) - recovery * 3, 0, -diveSide * 4 * (1 - recovery));
+      offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) + recovery * 6, 0, 0);
+      offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) + recovery * 6, 0, 0);
+    }
+  } else if (input.activeAction === 'goalkeeper_claim') {
+    const reach = Math.sin(actionProgress * Math.PI);
+    const lift = smoothstep(0.04, 0.46, actionProgress) * (1 - smoothstep(0.7, 1, actionProgress));
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 3 * reach, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) - 10 * lift, 0, 0);
+    offsets.LeftArm = pose(-42 * lift, 0, -17 * lift);
+    offsets.RightArm = pose(-42 * lift, 0, 17 * lift);
+    offsets.LeftForeArm = pose(-42 * lift, 0, -4 * lift);
+    offsets.RightForeArm = pose(-42 * lift, 0, 4 * lift);
+    offsets.LeftHand = pose(18 * lift, 0, 0);
+    offsets.RightHand = pose(18 * lift, 0, 0);
+    offsets.LeftUpLeg = pose(4 * reach, 0, -7 * reach);
+    offsets.RightUpLeg = pose(4 * reach, 0, 7 * reach);
+    offsets.LeftLeg = pose(10 * reach, 0, 0);
+    offsets.RightLeg = pose(10 * reach, 0, 0);
+  } else if (input.activeAction === 'goalkeeper_punch') {
+    const punch = Math.sin(actionProgress * Math.PI);
+    const lift = smoothstep(0.02, 0.42, actionProgress) * (1 - smoothstep(0.74, 1, actionProgress));
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) - 5 * lift, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) - 14 * lift, 0, 0);
+    offsets.LeftArm = pose(-52 * lift, 0, -20 * lift);
+    offsets.RightArm = pose(-52 * lift, 0, 20 * lift);
+    offsets.LeftForeArm = pose(-20 * lift, 0, -6 * lift);
+    offsets.RightForeArm = pose(-20 * lift, 0, 6 * lift);
+    offsets.LeftHand = pose(-10 * punch, 0, 0);
+    offsets.RightHand = pose(-10 * punch, 0, 0);
+    offsets.LeftUpLeg = pose(-5 * lift, 0, -4 * lift);
+    offsets.RightUpLeg = pose(-5 * lift, 0, 4 * lift);
+  } else if (input.activeAction === 'defender_block') {
+    const block = Math.sin(actionProgress * Math.PI);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4 * block, -side * 5 * block, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 7 * block, side * 8 * block, -side * 5 * block);
+    offsets.LeftArm = pose(-22 * block, 0, -side * 18 * block);
+    offsets.RightArm = pose(-22 * block, 0, side * 18 * block);
+    offsets.LeftForeArm = pose(-18 * block, 0, 0);
+    offsets.RightForeArm = pose(-18 * block, 0, 0);
+    offsets.LeftUpLeg = pose(side > 0 ? 18 * block : 5 * block, 0, -side * 8 * block);
+    offsets.RightUpLeg = pose(side < 0 ? 18 * block : 5 * block, 0, side * 8 * block);
+    offsets.LeftLeg = pose(18 * block, 0, 0);
+    offsets.RightLeg = pose(18 * block, 0, 0);
+    offsets.LeftFoot = pose(-10 * block, 0, 0);
+    offsets.RightFoot = pose(-10 * block, 0, 0);
+  } else if (input.activeAction === 'defender_tackle_left' || input.activeAction === 'defender_tackle_right') {
+    const tackleSide = input.activeAction === 'defender_tackle_left' ? -1 : 1;
+    const launch = smoothstep(0.02, 0.3, actionProgress);
+    const sweep = launch * (1 - smoothstep(0.76, 1, actionProgress));
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 11 * sweep, tackleSide * 5 * sweep, tackleSide * 20 * sweep);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 8 * sweep, -tackleSide * 4 * sweep, tackleSide * 14 * sweep);
+    offsets.Spine1 = pose(3 * sweep, -tackleSide * 2 * sweep, tackleSide * 8 * sweep);
+    offsets.LeftUpLeg = pose(tackleSide < 0 ? -35 * sweep : 14 * sweep, 0, -tackleSide * 10 * sweep);
+    offsets.RightUpLeg = pose(tackleSide > 0 ? -35 * sweep : 14 * sweep, 0, tackleSide * 10 * sweep);
+    offsets.LeftLeg = pose(tackleSide < 0 ? 8 * sweep : 30 * sweep, 0, 0);
+    offsets.RightLeg = pose(tackleSide > 0 ? 8 * sweep : 30 * sweep, 0, 0);
+    offsets.LeftFoot = pose(tackleSide < 0 ? -24 * sweep : 6 * sweep, 0, 0);
+    offsets.RightFoot = pose(tackleSide > 0 ? -24 * sweep : 6 * sweep, 0, 0);
+    offsets.LeftArm = pose(-18 * sweep, 0, -tackleSide * 24 * sweep);
+    offsets.RightArm = pose(-18 * sweep, 0, tackleSide * 24 * sweep);
+    offsets.LeftForeArm = pose(-12 * sweep, 0, -4 * sweep);
+    offsets.RightForeArm = pose(-12 * sweep, 0, 4 * sweep);
+  } else if (input.activeAction === 'defender_intercept') {
+    const step = Math.sin(actionProgress * Math.PI);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 5 * step, side * 2 * step, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 7 * step, -side * 3 * step, 0);
+    offsets.LeftUpLeg = pose(14 * step, 0, -side * 4 * step);
+    offsets.RightUpLeg = pose(14 * step, 0, side * 4 * step);
+    offsets.LeftLeg = pose(18 * step, 0, 0);
+    offsets.RightLeg = pose(18 * step, 0, 0);
+    offsets.LeftArm = pose(-12 * step, 0, -10 * step);
+    offsets.RightArm = pose(-12 * step, 0, 10 * step);
+  }
+
   // One-shot actions complement the source mocap with controlled counter-balance only.
   if (input.activeAction === 'kick' || input.activeAction === 'pass') {
     const preparation = 1 - smoothstep(0.16, 0.5, actionProgress);
@@ -305,4 +407,33 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   }
 
   return offsets;
+}
+
+
+/** Root translation applied in local actor space for dives and sliding defensive actions. */
+export function computeFootballRootOffset(input: FootballMotionInput): { x: number; y: number; z: number } {
+  const progress = clamp(input.actionProgress, 0, 1);
+  const reach = smoothstep(0.02, 0.28, progress) * (1 - smoothstep(0.74, 1, progress));
+  const side = input.ballSide === 0 ? 1 : input.ballSide;
+
+  if (input.activeAction === 'goalkeeper_dive_left' || input.activeAction === 'goalkeeper_dive_right') {
+    const sign = input.activeAction === 'goalkeeper_dive_left' ? -1 : 1;
+    return { x: sign * 0.78 * reach, y: -0.34 * reach, z: 0.18 * reach };
+  }
+  if (input.activeAction === 'defender_tackle_left' || input.activeAction === 'defender_tackle_right') {
+    const sign = input.activeAction === 'defender_tackle_left' ? -1 : 1;
+    return { x: sign * 0.62 * reach, y: -0.28 * reach, z: 0.25 * reach };
+  }
+  if (input.activeAction === 'goalkeeper_claim') {
+    const arc = Math.sin(progress * Math.PI);
+    return { x: side * 0.08 * arc, y: 0.12 * arc, z: 0.08 * arc };
+  }
+  if (input.activeAction === 'goalkeeper_punch') {
+    const arc = Math.sin(progress * Math.PI);
+    return { x: side * 0.06 * arc, y: 0.2 * arc, z: 0.06 * arc };
+  }
+  if (input.activeAction === 'defender_block') {
+    return { x: side * 0.08 * reach, y: -0.08 * reach, z: 0.06 * reach };
+  }
+  return { x: 0, y: 0, z: 0 };
 }
