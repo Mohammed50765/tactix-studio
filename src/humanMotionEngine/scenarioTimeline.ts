@@ -17,6 +17,7 @@ import {
   PitchZoneBounds,
   ScenarioCameraCue,
   ScenarioEventCommand,
+  FootballOneShotState,
 } from './types';
 
 import { AwarenessPeerSnapshot } from './athleteReactionMath';
@@ -106,6 +107,42 @@ export function resetScenarioActorsAndBall(
   }
 }
 
+
+function resolveScriptedBallSide(
+  actor: CharacterActor,
+  ball: { x: number; z: number },
+  requested?: ScenarioEventCommand['direction']
+): -1 | 1 {
+  if (requested === 'left') return -1;
+  if (requested === 'right') return 1;
+  const state = actor.getAgentState();
+  const heading = (state.headingDeg * Math.PI) / 180;
+  const lateral = (ball.x - state.x) * Math.cos(heading) +
+    (ball.z - state.z) * -Math.sin(heading);
+  return lateral < 0 ? -1 : 1;
+}
+
+function scriptedDeflectionTarget(
+  actor: CharacterActor,
+  ball: { x: number; z: number },
+  side: -1 | 1,
+  requestedX?: number,
+  requestedZ?: number
+): { x: number; z: number } {
+  if (requestedX !== undefined && requestedZ !== undefined) {
+    return { x: requestedX, z: requestedZ };
+  }
+  const heading = (actor.getAgentState().headingDeg * Math.PI) / 180;
+  const rightX = Math.cos(heading);
+  const rightZ = -Math.sin(heading);
+  const forwardX = Math.sin(heading);
+  const forwardZ = Math.cos(heading);
+  return {
+    x: ball.x + rightX * side * 4.2 + forwardX * 0.8,
+    z: ball.z + rightZ * side * 4.2 + forwardZ * 0.8,
+  };
+}
+
 /**
  * Dispatches a single scenario event command onto its target actor and shared ball engine.
  */
@@ -163,6 +200,144 @@ export function executeScenarioCommandOnActors(
       targetZ: cmd.targetZ ?? ballEngine.getState().z,
       pace: cmd.pace ?? 'sprint',
       isIntercepting: true,
+    });
+    const contactInfo = actor.animationController.triggerOneShot('defender_intercept', deterministicReplay);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'intercept',
+      animationState: 'defender_intercept',
+      contactNormalizedTime: contactInfo.contactNormalizedTime,
+      fallbackDurationSec: contactInfo.durationSec,
+    });
+  } else if (cmd.type === 'goalkeeper_set') {
+    const ball = ballEngine.getState();
+    const state = actor.getAgentState();
+    const facingDeg = cmd.facingDeg ?? (Math.atan2(ball.x - state.x, ball.z - state.z) * 180) / Math.PI;
+    actor.setGoalkeeperReady(true);
+    actor.setMoveCommand({
+      targetX: cmd.targetX ?? null,
+      targetZ: cmd.targetZ ?? null,
+      pace: cmd.pace ?? 'jockey',
+      facingOverrideDeg: facingDeg,
+      isShielding: false,
+      isIntercepting: false,
+      dribbleStyle: null,
+    });
+  } else if (cmd.type === 'goalkeeper_save') {
+    const ball = ballEngine.getState();
+    const side = resolveScriptedBallSide(actor, ball, cmd.direction);
+    const state: FootballOneShotState = side < 0 ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right';
+    const actorState = actor.getAgentState();
+    const facingDeg = cmd.facingDeg ?? (Math.atan2(ball.x - actorState.x, ball.z - actorState.z) * 180) / Math.PI;
+    actor.setGoalkeeperReady(false);
+    actor.setMoveCommand({ targetX: null, targetZ: null, pace: 'walk', facingOverrideDeg: facingDeg });
+    const trigger = actor.animationController.triggerOneShot(state, deterministicReplay, side < 0 ? 'left' : 'right');
+    const target = scriptedDeflectionTarget(actor, ball, side, cmd.targetX, cmd.targetZ);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'deflect',
+      animationState: state,
+      targetX: target.x,
+      targetZ: target.z,
+      powerMps: cmd.powerMps ?? 8.2,
+      loftMps: cmd.loftMps ?? 1.35,
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
+    });
+  } else if (cmd.type === 'goalkeeper_claim') {
+    const ball = ballEngine.getState();
+    const actorState = actor.getAgentState();
+    const facingDeg = cmd.facingDeg ?? (Math.atan2(ball.x - actorState.x, ball.z - actorState.z) * 180) / Math.PI;
+    actor.setGoalkeeperReady(false);
+    actor.setMoveCommand({ targetX: null, targetZ: null, pace: 'walk', facingOverrideDeg: facingDeg });
+    const trigger = actor.animationController.triggerOneShot('goalkeeper_claim', deterministicReplay);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'trap',
+      animationState: 'goalkeeper_claim',
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
+    });
+  } else if (cmd.type === 'goalkeeper_punch') {
+    const ball = ballEngine.getState();
+    const side = resolveScriptedBallSide(actor, ball, cmd.direction);
+    const actorState = actor.getAgentState();
+    const facingDeg = cmd.facingDeg ?? (Math.atan2(ball.x - actorState.x, ball.z - actorState.z) * 180) / Math.PI;
+    actor.setGoalkeeperReady(false);
+    actor.setMoveCommand({ targetX: null, targetZ: null, pace: 'walk', facingOverrideDeg: facingDeg });
+    const trigger = actor.animationController.triggerOneShot('goalkeeper_punch', deterministicReplay, side < 0 ? 'left' : 'right');
+    const target = scriptedDeflectionTarget(actor, ball, side, cmd.targetX, cmd.targetZ);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'deflect',
+      animationState: 'goalkeeper_punch',
+      targetX: target.x,
+      targetZ: target.z,
+      powerMps: cmd.powerMps ?? 9.5,
+      loftMps: cmd.loftMps ?? 2.4,
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
+    });
+  } else if (cmd.type === 'defender_tackle') {
+    const ball = ballEngine.getState();
+    const side = resolveScriptedBallSide(actor, ball, cmd.direction);
+    const state: FootballOneShotState = side < 0 ? 'defender_tackle_left' : 'defender_tackle_right';
+    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.1);
+    actor.setMoveCommand({
+      targetX: ball.x,
+      targetZ: ball.z,
+      pace: cmd.pace ?? 'sprint',
+      facingOverrideDeg: cmd.facingDeg ?? null,
+      isIntercepting: true,
+      dribbleStyle: null,
+    });
+    const trigger = actor.animationController.triggerOneShot(state, deterministicReplay, side < 0 ? 'left' : 'right');
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'intercept',
+      animationState: state,
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
+    });
+  } else if (cmd.type === 'defender_block') {
+    const ball = ballEngine.getState();
+    const side = resolveScriptedBallSide(actor, ball, cmd.direction);
+    const actorState = actor.getAgentState();
+    const facingDeg = cmd.facingDeg ?? (Math.atan2(ball.x - actorState.x, ball.z - actorState.z) * 180) / Math.PI;
+    actor.setMoveCommand({ targetX: null, targetZ: null, pace: 'jockey', facingOverrideDeg: facingDeg, isIntercepting: true });
+    const trigger = actor.animationController.triggerOneShot('defender_block', deterministicReplay, side < 0 ? 'left' : 'right');
+    const target = scriptedDeflectionTarget(actor, ball, side, cmd.targetX, cmd.targetZ);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'deflect',
+      animationState: 'defender_block',
+      targetX: target.x,
+      targetZ: target.z,
+      powerMps: cmd.powerMps ?? 7.2,
+      loftMps: cmd.loftMps ?? 0.65,
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
+    });
+  } else if (cmd.type === 'defender_clear') {
+    const ball = ballEngine.getState();
+    const actorState = actor.getAgentState();
+    const headingDeg = cmd.facingDeg ?? (cmd.targetX !== undefined && cmd.targetZ !== undefined
+      ? (Math.atan2(cmd.targetX - actorState.x, cmd.targetZ - actorState.z) * 180) / Math.PI
+      : actorState.headingDeg);
+    actor.setMoveCommand({ targetX: null, targetZ: null, pace: 'walk', facingOverrideDeg: headingDeg });
+    const foot = cmd.foot ?? selectPreferredStrikeFoot(actorState.headingDeg, actorState.x, actorState.z, cmd.targetX, cmd.targetZ, ball.x, ball.z);
+    const trigger = actor.animationController.triggerOneShot('kick', deterministicReplay, foot);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'clear',
+      animationState: 'kick',
+      targetX: cmd.targetX,
+      targetZ: cmd.targetZ,
+      powerMps: cmd.powerMps ?? 19.5,
+      loftMps: cmd.loftMps ?? 4.3,
+      strikeFoot: trigger.foot,
+      contactNormalizedTime: trigger.contactNormalizedTime,
+      fallbackDurationSec: trigger.durationSec,
     });
   } else if (cmd.type === 'pass' || cmd.type === 'shoot') {
     if (coopState) {
@@ -268,6 +443,7 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: cmd.type,
+      animationState: oneShotState,
       targetX: solvedTargetX,
       targetZ: solvedTargetZ,
       powerMps: solvedPower,
@@ -284,6 +460,7 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: 'receive',
+      animationState: 'receive',
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
       fallbackDurationSec: triggerInfo.durationSec,
     });
