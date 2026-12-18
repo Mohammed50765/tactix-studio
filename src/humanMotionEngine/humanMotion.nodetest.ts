@@ -29,6 +29,7 @@ import { computeNormalizedBlendWeights } from './blendMath';
 import '@babylonjs/loaders/glTF';
 import { bvhEulerChannelsToBabylonQuat, parseBvhText } from './bvhParser';
 import {
+  getOrCreateCachedPromise,
   mirrorCanonicalBoneSide,
   mirrorQuaternionSagittalX,
   retargetParsedBvhToSkeleton,
@@ -105,6 +106,43 @@ import {
 import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
+
+test('CMU BVH in-flight cache shares concurrent downloads/parses and retries after a rejected load', async () => {
+  const cache = new Map<string, Promise<number>>();
+  let loadCount = 0;
+  let releaseLoad!: (value: number) => void;
+  const gate = new Promise<number>((resolve) => {
+    releaseLoad = resolve;
+  });
+  const loader = async () => {
+    loadCount += 1;
+    return gate;
+  };
+
+  const first = getOrCreateCachedPromise(cache, 'clip-a', loader);
+  const second = getOrCreateCachedPromise(cache, 'clip-a', loader);
+  assert.strictEqual(first, second, 'parallel actors must share one pending BVH load');
+  assert.equal(loadCount, 0, 'loader should begin on the promise microtask');
+  releaseLoad(42);
+  assert.equal(await first, 42);
+  assert.equal(await second, 42);
+  assert.equal(loadCount, 1);
+
+  let failureCount = 0;
+  await assert.rejects(
+    getOrCreateCachedPromise(cache, 'clip-b', async () => {
+      failureCount += 1;
+      throw new Error('temporary network failure');
+    }),
+    /temporary network failure/
+  );
+  const retry = getOrCreateCachedPromise(cache, 'clip-b', async () => {
+    failureCount += 1;
+    return 7;
+  });
+  assert.equal(await retry, 7);
+  assert.equal(failureCount, 2, 'failed request must be evicted and retryable');
+});
 
 test('AnimationController can update a caller-owned one-shot snapshot without replacing it', () => {
   const controller = new AnimationController();

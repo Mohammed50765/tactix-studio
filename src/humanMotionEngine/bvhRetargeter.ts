@@ -9,20 +9,37 @@ import { bvhEulerChannelsToBabylonQuat, parseBvhText, ParsedBvhClip } from './bv
 import { analyzeAndStripHorizontalRootMotion, buildHumanoidBoneMapping, Vec3Sample } from './retargetingMath';
 import { ClipProvenanceMetadata } from './types';
 
-// In-memory cache of fetched & parsed CMU BVH files so multi-player clones parse once
-const parsedBvhCache = new Map<string, ParsedBvhClip>();
+// In-flight promise cache: concurrent actors share the same network request AND BVH parse.
+const parsedBvhCache = new Map<string, Promise<ParsedBvhClip>>();
 
-export async function fetchAndParseCmuBvh(url: string): Promise<ParsedBvhClip> {
-  const cached = parsedBvhCache.get(url);
-  if (cached) return cached;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch CMU BVH clip "${url}" (HTTP ${res.status})`);
-  }
-  const text = await res.text();
-  const parsed = parseBvhText(text);
-  parsedBvhCache.set(url, parsed);
-  return parsed;
+/** Reuses a pending load, and evicts failed loads so the caller can retry later. */
+export function getOrCreateCachedPromise<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>
+): Promise<T> {
+  const existing = cache.get(key);
+  if (existing) return existing;
+
+  const pending = Promise.resolve()
+    .then(load)
+    .catch((error: unknown) => {
+      if (cache.get(key) === pending) cache.delete(key);
+      throw error;
+    });
+  cache.set(key, pending);
+  return pending;
+}
+
+export function fetchAndParseCmuBvh(url: string): Promise<ParsedBvhClip> {
+  return getOrCreateCachedPromise(parsedBvhCache, url, async () => {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch CMU BVH clip "${url}" (HTTP ${res.status})`);
+    }
+    const text = await res.text();
+    return parseBvhText(text);
+  });
 }
 
 export interface BvhRetargetResult {
