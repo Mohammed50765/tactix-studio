@@ -486,8 +486,22 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     scriptedEvents.forEach((event, eventIndex) => {
       const commandType = specialActionType[event.action];
       if (!commandType || !choreography.players.some((player) => player.id === event.actorId)) return;
-      if (actions.some((action) => action.beatId === sceneBeat.id &&
-          action.actorId === event.actorId && action.type === commandType)) return;
+      const existingAction = actions.find((action) =>
+        action.beatId === sceneBeat.id &&
+        action.actorId === event.actorId &&
+        action.type === commandType
+      );
+      if (existingAction) {
+        // Keep authored choreography timing, but enrich an already-generated pass with
+        // delivery intent from the script. Without this merge, the duplicate guard drops
+        // "lofted cross" metadata before it reaches BallInteractionEngine.
+        if (event.action === 'pass' && /lofted cross|cross into|عرضية/i.test(event.summaryEn)) {
+          existingAction.passLoftType = 'loft-cross';
+          existingAction.loftMps = Math.max(existingAction.loftMps ?? 0, 4.2);
+          existingAction.targetActorId ??= event.targetActorId;
+        }
+        return;
+      }
 
       const targetActor = event.targetActorId
         ? choreography.players.find((player) => player.id === event.targetActorId)
