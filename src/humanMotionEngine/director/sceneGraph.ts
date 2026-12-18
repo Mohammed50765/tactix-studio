@@ -12,7 +12,7 @@ import {
 } from '../types';
 
 export type DirectorLanguage = 'ar' | 'en';
-export type ActionExecutionSource = 'mocap-clip' | 'procedural-approx';
+export type ActionExecutionSource = 'mocap-clip' | 'animation-library' | 'hybrid-clip' | 'procedural-approx';
 export type OverlayTone = 'gold' | 'crimson' | 'emerald' | 'neutral';
 export type OverlayPosition = 'top' | 'bottom' | 'center-low';
 
@@ -128,25 +128,25 @@ export function inferActionExecutionMetadata(
   }
   if (cmd.type === 'shield') {
     return {
-      executionSource: 'procedural-approx',
+      executionSource: 'hybrid-clip',
       clipOrMethodLabel: 'UAL_Crouch_Fwd_Loop + Procedural Shielding Offset',
     };
   }
   if (cmd.type === 'hold_face') {
-    return { executionSource: 'mocap-clip', clipOrMethodLabel: 'UAL_Idle_Loop' };
+    return { executionSource: 'animation-library', clipOrMethodLabel: 'UAL_Idle_Loop' };
   }
   const pace = cmd.pace ?? (cmd.type === 'press' || cmd.type === 'intercept' ? 'sprint' : 'jog');
   switch (pace) {
     case 'walk':
-      return { executionSource: 'mocap-clip', clipOrMethodLabel: 'UAL_Walk_Loop' };
+      return { executionSource: 'animation-library', clipOrMethodLabel: 'UAL_Walk_Loop' };
     case 'sprint':
-      return { executionSource: 'mocap-clip', clipOrMethodLabel: 'UAL_Sprint_Loop' };
+      return { executionSource: 'animation-library', clipOrMethodLabel: 'UAL_Sprint_Loop' };
     case 'jockey':
-      return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Lateral_Shuffle / UAL_Crouch' };
+      return { executionSource: 'hybrid-clip', clipOrMethodLabel: 'CMU_Lateral_Shuffle / UAL_Crouch' };
     case 'backward':
       return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Walk_Backward' };
     default:
-      return { executionSource: 'mocap-clip', clipOrMethodLabel: 'UAL_Jog_Fwd_Loop' };
+      return { executionSource: 'animation-library', clipOrMethodLabel: 'UAL_Jog_Fwd_Loop' };
   }
 }
 
@@ -203,7 +203,16 @@ export function compileSceneGraphToScenario(
           labelAr: c.labelAr,
           labelEn: c.labelEn,
         }))
-      : [{ timeSec: 0, preset: 'broadcast', focusActorId: 'ball' }];
+      : [{
+          timeSec: 0,
+          preset: graph.players.length === 1 ? 'player_track' : 'tactical_overview',
+          focusActorId:
+            graph.players.length === 1
+              ? graph.players[0]?.id ?? 'ball'
+              : graph.players.length > 1
+                ? 'centroid'
+                : 'ball',
+        }];
 
   const markers: ScenarioMarker[] =
     graph.beats.length > 0
@@ -262,7 +271,7 @@ export function liftScenarioToSceneGraph(
   options?: { language?: DirectorLanguage; aspect?: ProductionViewportAspect; sourceScript?: string }
 ): TacticalSceneGraph {
   const language = options?.language ?? 'ar';
-  const aspect = options?.aspect ?? '16:9';
+  const aspect = options?.aspect ?? '9:16';
   const durationSec = Math.max(4, scenario.durationSec);
 
   const sortedMarkers =
@@ -318,8 +327,13 @@ export function liftScenarioToSceneGraph(
           {
             id: `${scenario.id}_cam_1`,
             timeSec: 0,
-            preset: 'broadcast',
-            focusActorId: 'ball',
+            preset: scenario.players.length === 1 ? 'player_track' : 'tactical_overview',
+            focusActorId:
+              scenario.players.length === 1
+                ? scenario.players[0]?.id ?? 'ball'
+                : scenario.players.length > 1
+                  ? 'centroid'
+                  : 'ball',
             durationSec,
             transition: 'cut',
           },

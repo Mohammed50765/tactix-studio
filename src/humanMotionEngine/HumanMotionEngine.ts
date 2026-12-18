@@ -523,6 +523,13 @@ export class HumanMotionEngine {
     for (const spec of scenario.players) {
       const actor = new CharacterActor(spec, this.sceneManager.scene, {
         onAnimationContact: (actorId) => this.handleActorContactEvent(actorId),
+        onRigLoadFallback: (actorId, error) => {
+          this.diagnostics.log(
+            'warn',
+            'CharacterLoader',
+            `${actorId}: primary skinned athlete could not load; using procedural fallback. ${error.message}`
+          );
+        },
       });
       actor.footIkSolver.setEnabled(this.footIkEnabled);
       spawned.push(actor);
@@ -548,13 +555,28 @@ export class HumanMotionEngine {
 
     const primaryRig = this.actors[0]?.getRig();
     if (primaryRig) {
-      this.diagnostics.setAssetMetadata(primaryRig.metadata);
-      const r = primaryRig.metadata.retargeting;
-      this.diagnostics.log(
-        'info',
-        'Retargeting',
-        `Loaded ${this.actors.length} skinned actor(s) · ${primaryRig.metadata.boneCount} bones · ${r?.retargetedClipCount ?? 0} retargeted clips (UAL + CMU Optical Mocap)`
-      );
+      const metadata = primaryRig.metadata;
+      this.diagnostics.setAssetMetadata(metadata);
+      if (metadata.sourceType === 'skinned-humanoid') {
+        const retargeted = metadata.retargeting?.retargetedClipCount ?? 0;
+        this.diagnostics.log(
+          'info',
+          'CharacterLoader',
+          `Loaded ${this.actors.length} primary skinned athlete(s) · ${metadata.boneCount} bones · ${retargeted} retargeted UAL/CMU clips`
+        );
+      } else if (metadata.sourceType === 'procedural-rig') {
+        this.diagnostics.log(
+          'warn',
+          'CharacterLoader',
+          `Primary athlete asset unavailable; current scene is using procedural rig "${metadata.name}" instead of the skinned production athlete.`
+        );
+      } else {
+        this.diagnostics.log(
+          'info',
+          'CharacterLoader',
+          `Loaded imported character "${metadata.name}" · ${metadata.boneCount} bones · ${metadata.animationClipNames.length} clips`
+        );
+      }
     }
 
     const bounds = scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
@@ -575,7 +597,7 @@ export class HumanMotionEngine {
     if (!isMulti) {
       this.movementController.reset();
       this.focusActorId = 'player_1';
-      this.cameraPreset = 'broadcast';
+      this.cameraPreset = 'player_track';
     } else {
       this.focusActorId = scenario.cameraCues[0]?.focusActorId ?? 'centroid';
       this.cameraPreset = scenario.cameraCues[0]?.preset ?? 'broadcast';

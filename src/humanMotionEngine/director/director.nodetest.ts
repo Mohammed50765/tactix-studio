@@ -21,12 +21,42 @@ import { runQualityControlAndAutoRepair } from './qualityControl';
 import {
   compileSceneGraphToScenario,
   deserializeSceneGraph,
+  inferActionExecutionMetadata,
   evaluateSceneGraphCameraAtTime,
   evaluateSceneGraphOverlaysAtTime,
   liftScenarioToSceneGraph,
   serializeSceneGraph,
   TacticalSceneGraph,
 } from './sceneGraph';
+
+test('Scene graph defaults to Reels framing and labels motion provenance honestly', () => {
+  const solo = getTacticalScenarioById('single-player-lab');
+  const soloGraph = liftScenarioToSceneGraph({ ...solo, cameraCues: [] });
+
+  assert.equal(soloGraph.aspect, '9:16');
+  assert.equal(soloGraph.cameras[0]?.preset, 'player_track');
+  assert.equal(soloGraph.cameras[0]?.focusActorId, 'player_1');
+
+  const team = getTacticalScenarioById('transition-counter-recovery');
+  const teamGraph = liftScenarioToSceneGraph({ ...team, cameraCues: [] });
+  assert.equal(teamGraph.cameras[0]?.preset, 'tactical_overview');
+  assert.equal(teamGraph.cameras[0]?.focusActorId, 'centroid');
+
+  const noCameraCompiled = compileSceneGraphToScenario({ ...soloGraph, cameras: [] });
+  assert.equal(noCameraCompiled.cameraCues[0]?.preset, 'player_track');
+  assert.equal(noCameraCompiled.cameraCues[0]?.focusActorId, 'player_1');
+
+  assert.equal(inferActionExecutionMetadata({ type: 'pass' }).executionSource, 'mocap-clip');
+  assert.equal(inferActionExecutionMetadata({ type: 'shoot' }).executionSource, 'mocap-clip');
+  assert.equal(inferActionExecutionMetadata({ type: 'receive' }).executionSource, 'procedural-approx');
+  assert.equal(inferActionExecutionMetadata({ type: 'shield' }).executionSource, 'hybrid-clip');
+  assert.equal(inferActionExecutionMetadata({ type: 'hold_face' }).executionSource, 'animation-library');
+  assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'walk' }).executionSource, 'animation-library');
+  assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'sprint' }).executionSource, 'animation-library');
+  assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'jockey' }).executionSource, 'hybrid-clip');
+  assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'backward' }).executionSource, 'mocap-clip');
+  assert.equal(inferActionExecutionMetadata({ type: 'move', pace: 'jog' }).executionSource, 'animation-library');
+});
 
 test('Phase 7: TacticalSceneGraph serialization, scenario lift/compile round-trip, and deterministic camera/overlay evaluation', () => {
   const baseScenario = getTacticalScenarioById('transition-counter-recovery');
@@ -103,7 +133,12 @@ test('Phase 9 & 10: Autonomous Director + Cinematic Direction produces verified 
   assert.ok(directed.audioCues.some((c) => c.kind === 'pass-kick'));
   assert.ok(directed.audioCues.some((c) => c.kind === 'shot-strike'));
   assert.ok(
-    directed.actions.every((a) => a.executionSource === 'mocap-clip' || a.executionSource === 'procedural-approx')
+    directed.actions.every((a) =>
+      a.executionSource === 'mocap-clip' ||
+      a.executionSource === 'animation-library' ||
+      a.executionSource === 'hybrid-clip' ||
+      a.executionSource === 'procedural-approx'
+    )
   );
 
   const sfx = renderSceneGraphSfxTrack(directed, 48000);

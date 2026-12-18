@@ -29,6 +29,7 @@ import {
 
 export interface CharacterActorCallbacks {
   onAnimationContact?: (actorId: string) => void;
+  onRigLoadFallback?: (actorId: string, error: Error) => void;
 }
 
 /**
@@ -209,7 +210,11 @@ export class CharacterActor {
       }
       this.attachRig(rig, showOverheadBadge);
       return rig;
-    } catch {
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      if (!this.disposed) {
+        this.callbacks?.onRigLoadFallback?.(this.id, error);
+      }
       const fallback = createProceduralFootballerRig(this.scene, shadowGenerator);
       if (this.disposed) {
         fallback.dispose();

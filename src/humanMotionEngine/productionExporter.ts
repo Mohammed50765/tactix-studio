@@ -136,7 +136,7 @@ function blitCanvasCover(
   dstCtx.font = 'bold 20px sans-serif';
   dstCtx.fillStyle = 'rgba(245, 197, 24, 0.72)';
   dstCtx.textAlign = 'right';
-  dstCtx.fillText('@maydan.6v6', dstW - 28, dstH - 28);
+  dstCtx.fillText('MAYDAN', dstW - 28, dstH - 28);
   dstCtx.restore();
 }
 

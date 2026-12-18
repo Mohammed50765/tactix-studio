@@ -401,6 +401,12 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
   const mocapCount = activeGraph
     ? activeGraph.actions.filter((a) => a.executionSource === 'mocap-clip').length
     : 0;
+  const libraryCount = activeGraph
+    ? activeGraph.actions.filter((a) => a.executionSource === 'animation-library').length
+    : 0;
+  const hybridCount = activeGraph
+    ? activeGraph.actions.filter((a) => a.executionSource === 'hybrid-clip').length
+    : 0;
   const approxCount = activeGraph
     ? activeGraph.actions.filter((a) => a.executionSource === 'procedural-approx').length
     : 0;
@@ -638,7 +644,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
             <span>Engine: {plan.analysisSource}</span>
             {activeGraph && (
               <span>
-                Actions: {mocapCount} Mocap · {approxCount} Procedural
+                Actions: {mocapCount} CMU · {libraryCount} UAL · {hybridCount} Hybrid · {approxCount} Procedural
               </span>
             )}
           </div>
