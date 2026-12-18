@@ -72,7 +72,7 @@ export function createInMemoryRateLimiter(options: InMemoryRateLimitOptions) {
       globalBucket !== null &&
       globalMaxRequests !== null &&
       globalBucket.count > globalMaxRequests;
-    const ipResetAt = bucket.startedAtMs + windowMs;
+    const ipResetAt = ipLimited ? bucket.startedAtMs + windowMs : 0;
     const globalResetAt = globalLimited && globalBucket ? globalBucket.startedAtMs + windowMs : 0;
     const resetAfterSec = Math.max(
       0,

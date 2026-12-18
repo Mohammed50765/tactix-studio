@@ -13,12 +13,16 @@ import {
 function runLimiter(
   limiter: ReturnType<typeof createInMemoryRateLimiter>,
   ip: string
-): { nextCalls: number; statusCode: number | null; payload: unknown } {
+): { nextCalls: number; statusCode: number | null; payload: unknown; headers: Record<string, string> } {
   let nextCalls = 0;
   let statusCode: number | null = null;
   let payload: unknown = null;
+  const headers: Record<string, string> = {};
   const response = {
-    setHeader: () => response,
+    setHeader: (name: string, value: string | number) => {
+      headers[name.toLowerCase()] = String(value);
+      return response;
+    },
     status: (code: number) => {
       statusCode = code;
       return response;
@@ -35,7 +39,7 @@ function runLimiter(
       nextCalls += 1;
     }) as NextFunction
   );
-  return { nextCalls, statusCode, payload };
+  return { nextCalls, statusCode, payload, headers };
 }
 
 test('rate limiter enforces per-IP and global ceilings and resets by window', () => {
@@ -59,6 +63,25 @@ test('rate limiter enforces per-IP and global ceilings and resets by window', ()
 
   clock += 1_001;
   assert.equal(runLimiter(limiter, '192.0.2.1').nextCalls, 1);
+});
+
+test('global rate-limit reset header reflects only the exhausted global window', () => {
+  let clock = 10_000;
+  const limiter = createInMemoryRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 5,
+    globalMaxRequests: 2,
+    now: () => clock,
+  });
+
+  assert.equal(runLimiter(limiter, '192.0.2.10').nextCalls, 1);
+  clock = 30_000;
+  assert.equal(runLimiter(limiter, '192.0.2.11').nextCalls, 1);
+  clock = 40_000;
+  const blocked = runLimiter(limiter, '192.0.2.12');
+  assert.equal(blocked.statusCode, 429);
+  assert.equal(blocked.headers['rateLimit-reset'], '30');
+  assert.equal(blocked.headers['retry-after'], '30');
 });
 
 test('image proxy URL validation rejects redirects to unlisted hosts and unsafe URL forms', () => {
