@@ -129,6 +129,9 @@ function detectConcept(text: string): {
   if (/third[\s-]*man|اللاعب الثالث|جدارية.*عمق|up[\s-]*back[\s-]*through|بين الخطوط/i.test(lower)) {
     return { conceptId: 'third-man-penetration', confidence: 'high', uncertainties };
   }
+  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
+    return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
+  }
   if (/overlap|over[\s-]*lap|تداخل|الظهير.*خلف|ظهير متداخل|عرضية|cross|cutback/i.test(lower)) {
     return { conceptId: 'fullback-overlap-cross', confidence: 'high', uncertainties };
   }
@@ -148,9 +151,6 @@ function detectConcept(text: string): {
     return { conceptId: 'winger-cut-inside-finish', confidence: 'high', uncertainties };
   }
 
-  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
-    return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
-  }
   uncertainties.push(
     'Script did not name a specific named tactical pattern; constructed a structured progression-to-finish tactical sequence with standard attacking/defending defaults.'
   );
