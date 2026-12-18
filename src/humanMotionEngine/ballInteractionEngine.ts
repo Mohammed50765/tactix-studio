@@ -29,6 +29,8 @@ export class BallInteractionEngine {
   private readonly spinAxis = new Vector3(1, 0, 0);
   private readonly upAxis = new Vector3(0, 1, 0);
   private readonly enrichedActorsBuffer: BallActorProxy[] = [];
+  private readonly actorById = new Map<string, BallActorProxy>();
+  private readonly pendingActionByActorId = new Map<string, PendingFootballContactAction>();
 
   private doesActorClipMatchAction(
     actor: BallActorProxy | undefined,
@@ -152,10 +154,16 @@ export class BallInteractionEngine {
     ballShadowDisc?: Mesh | null
   ): BallStateSnapshot {
     if (!paused) {
+      // Build reusable O(1) actor lookup once per simulation step (first match preserves Array.find semantics).
+      this.actorById.clear();
+      for (const actor of actors) {
+        if (!this.actorById.has(actor.id)) this.actorById.set(actor.id, actor);
+      }
+
       // Evaluate pending contact actions against each actor's matching active clip normalized time
       for (const action of this.pendingActions) {
         if (action.executed) continue;
-        const actor = actors.find((a) => a.id === action.actorId);
+        const actor = this.actorById.get(action.actorId);
         const normTime = activeNormTimeByActor.get(action.actorId) ?? null;
         const clipMatchesAction = this.doesActorClipMatchAction(actor, action);
         if (shouldExecuteContactAction(action, normTime, dtSec, { clipMatchesAction })) {
@@ -168,6 +176,10 @@ export class BallInteractionEngine {
         }
       }
       this.pendingActions = this.pendingActions.filter((a) => !a.executed);
+      this.pendingActionByActorId.clear();
+      for (const action of this.pendingActions) {
+        this.pendingActionByActorId.set(action.actorId, action);
+      }
 
       // Enrich actor proxies with any remaining pending windup target so the ball settles
       // smoothly into the striking foot pocket prior to release
@@ -175,9 +187,7 @@ export class BallInteractionEngine {
       if (this.pendingActions.length > 0) {
         this.enrichedActorsBuffer.length = 0;
         for (const proxy of actors) {
-          const pending = this.pendingActions.find(
-            (a) => a.actorId === proxy.id && !a.executed
-          );
+          const pending = this.pendingActionByActorId.get(proxy.id);
           if (!pending) {
             this.enrichedActorsBuffer.push(proxy);
           } else {
