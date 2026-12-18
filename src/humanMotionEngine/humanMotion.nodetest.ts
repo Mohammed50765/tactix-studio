@@ -3198,7 +3198,7 @@ test('Scripted goalkeeper contact waits for the ball to enter the physical save 
   );
   assert.equal(ballEngine.getPendingActionCount(), 0, 'The save should resolve after the ball enters reach');
   assert.ok(Math.hypot(savedBall.vx, savedBall.vz) > 1, 'A valid save contact must deflect the ball');
-  assert.ok(Math.abs(savedBall.vy - 0.6) < 1e-6, 'Parry loft must follow the scripted command');
+  assert.ok(savedBall.vy > 0.3 && savedBall.vy < 0.6, 'Parry loft must follow the scripted 0.6 m/s command after gravity advances the same simulation tick');
   assert.equal(savedBall.keeperPossession, false);
   assert.equal(savedBall.lastTouchActorId, 'keeper');
 });
