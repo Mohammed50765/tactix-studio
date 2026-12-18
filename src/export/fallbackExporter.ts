@@ -182,34 +182,42 @@ export async function exportViaMediaRecorder(
       if (ev.data.size > 0) chunks.push(ev.data);
     };
 
+    let recorderError: ExportErrorLike | null = null;
     const stopPromise = new Promise<Blob>((resolve, reject) => {
       recorder.onerror = (ev) => {
         const mediaErr = (ev as Event & { error?: DOMException }).error;
         const detail = mediaErr
           ? `${mediaErr.name}: ${mediaErr.message}`
           : `MediaRecorder error event (mimeType=${picked.mimeType})`;
-        reject(
-          createFallbackError(
-            'EXPORT/RECORDER_ERROR',
-            'حدث خطأ أثناء تسجيل الفيديو عبر MediaRecorder.',
-            detail
-          )
+        recorderError = createFallbackError(
+          'EXPORT/RECORDER_ERROR',
+          'حدث خطأ أثناء تسجيل الفيديو عبر MediaRecorder.',
+          detail
         );
+        reject(recorderError);
       };
       recorder.onstop = () => resolve(new Blob(chunks, { type: picked.mimeType }));
     });
+    // The recorder may fail while the animation loop is still active. Mark the rejection
+    // handled immediately; the frame loop and finalizer will surface/consume it explicitly.
+    void stopPromise.catch(() => undefined);
 
     const theme = getTheme(project.themeId);
     let caches = buildRenderCaches(theme);
 
     recorder.start(200);
+    let recorderStarted = true;
     audioSource?.start(0);
 
     const startTime = performance.now();
     await new Promise<void>((resolve, reject) => {
       let rafId = 0;
-      const onAbort = (): void => {
+      const cleanup = (): void => {
         cancelAnimationFrame(rafId);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = (): void => {
+        cleanup();
         reject(
           createFallbackError(
             'EXPORT/CANCELLED',
@@ -226,41 +234,52 @@ export async function exportViaMediaRecorder(
           onAbort();
           return;
         }
-        const elapsedMs = performance.now() - startTime;
-        const clampedMs = Math.min(totalDurationMs, elapsedMs);
-        caches = renderFrame(ctx, clampedMs, project, theme, caches, {
-          ...assets,
-          showSafeZone: false,
-          showProfileSquareCrop: false,
-          selectedPlayerId: undefined,
-          captionSync: {
-            isExporting: true,
-            isPlaying: true,
-            exportedAudioDurationsMs,
-          },
-        });
-
-        const currentFrame = Math.min(totalFrames, Math.floor((clampedMs / 1000) * fps));
-        onProgress?.({
-          phase: 'rendering',
-          currentFrame,
-          totalFrames,
-          percent: Math.min(96, Math.round((clampedMs / totalDurationMs) * 96)),
-          etaSec: Math.max(0, Math.ceil((totalDurationMs - clampedMs) / 1000)),
-          engine: 'mediarecorder',
-          width: CANVAS_WIDTH,
-          height: CANVAS_HEIGHT,
-          fps,
-          codec: picked.mimeType,
-          downgradedTo720p: false,
-        });
-
-        if (elapsedMs >= totalDurationMs) {
-          signal?.removeEventListener('abort', onAbort);
-          resolve();
+        if (recorderError) {
+          cleanup();
+          reject(recorderError);
           return;
         }
-        rafId = requestAnimationFrame(step);
+
+        try {
+          const elapsedMs = performance.now() - startTime;
+          const clampedMs = Math.min(totalDurationMs, elapsedMs);
+          caches = renderFrame(ctx, clampedMs, project, theme, caches, {
+            ...assets,
+            showSafeZone: false,
+            showProfileSquareCrop: false,
+            selectedPlayerId: undefined,
+            captionSync: {
+              isExporting: true,
+              isPlaying: true,
+              exportedAudioDurationsMs,
+            },
+          });
+
+          const currentFrame = Math.min(totalFrames, Math.floor((clampedMs / 1000) * fps));
+          onProgress?.({
+            phase: 'rendering',
+            currentFrame,
+            totalFrames,
+            percent: Math.min(96, Math.round((clampedMs / totalDurationMs) * 96)),
+            etaSec: Math.max(0, Math.ceil((totalDurationMs - clampedMs) / 1000)),
+            engine: 'mediarecorder',
+            width: CANVAS_WIDTH,
+            height: CANVAS_HEIGHT,
+            fps,
+            codec: picked.mimeType,
+            downgradedTo720p: false,
+          });
+
+          if (elapsedMs >= totalDurationMs) {
+            cleanup();
+            resolve();
+            return;
+          }
+          rafId = requestAnimationFrame(step);
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
       };
 
       rafId = requestAnimationFrame(step);
@@ -270,6 +289,7 @@ export async function exportViaMediaRecorder(
       recorder.stop();
     }
     const blob = await stopPromise;
+    recorderStarted = false;
 
     if (blob.size === 0) {
       throw createFallbackError(
@@ -311,6 +331,16 @@ export async function exportViaMediaRecorder(
       downgradedTo720p: false,
     };
   } finally {
+    if (recorderStarted && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // The stream may already be stopping after a MediaRecorder error.
+      }
+    }
+    if (recorderStarted) {
+      await stopPromise.catch(() => undefined);
+    }
     try {
       audioSource?.stop();
     } catch {
