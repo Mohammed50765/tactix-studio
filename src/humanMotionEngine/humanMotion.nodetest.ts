@@ -2978,6 +2978,14 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     const actor = new CharacterActor(baseSpec, scene);
     const rig1 = createProceduralFootballerRig(scene, shadowGen);
     assert.equal(rig1.metadata.boneCount, 53, 'Procedural fallback must expose its full articulated 53-bone skeleton');
+    assert.ok(rig1.metadata.animationClipNames.includes('Pass'), 'Procedural fallback must include a dedicated right-foot passing animation');
+    assert.ok(rig1.metadata.animationClipNames.includes('Pass_Left'), 'Procedural fallback must include a mirrored left-foot passing animation');
+    const rightPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass');
+    const leftPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass_Left');
+    assert.equal(rightPass?.mappedState, 'pass');
+    assert.equal(leftPass?.mappedState, 'pass');
+    assert.equal(rightPass?.contactEvents?.[0]?.type, 'pass-release');
+    assert.equal(leftPass?.contactEvents?.[0]?.foot, 'left');
     assert.equal(rig1.skeletons[0]?.bones.length, 53, 'Skeleton bones and published metadata must stay aligned');
     for (const requiredBone of ['Root', 'Spine2', 'Clavicle_L', 'Hand_L', 'Thumb1_R', 'Index1_L', 'Middle3_R', 'Toe_L', 'ToeTip_R']) {
       assert.ok(rig1.metadata.boneNames.includes(requiredBone), `Procedural fallback must include ${requiredBone}`);
