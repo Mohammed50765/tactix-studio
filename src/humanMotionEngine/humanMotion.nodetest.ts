@@ -1555,6 +1555,14 @@ test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero
   assert.equal(computeExportFrameTimestampUs(0, 30), 0);
   assert.equal(computeExportFrameTimestampUs(90, 30), 3_000_000);
   assert.equal(computeExportFrameTimestampUs(239, 30), 7_966_667);
+  assert.equal(buildDeterministicExportSchedule(Number.NaN, 60).durationSec, 1);
+  assert.equal(buildDeterministicExportSchedule(Number.POSITIVE_INFINITY, 30).durationSec, 1);
+  assert.equal(buildDeterministicExportSchedule(-10, 30).durationSec, 1);
+  assert.equal(buildDeterministicExportSchedule(100, 30).durationSec, 40);
+  assert.equal(buildDeterministicExportSchedule(2, Number.NaN as 30 | 60).fps, 30);
+  assert.equal(computeExportFrameTimestampUs(Number.NaN, 30), 0);
+  assert.equal(computeExportFrameTimestampUs(Number.POSITIVE_INFINITY, 30), 0);
+  assert.equal(computeExportFrameTimestampUs(-2, 30), 0);
 
   for (let i = 1; i < schedule.totalFrames; i++) {
     assert.ok(

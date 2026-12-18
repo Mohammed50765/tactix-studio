@@ -16,6 +16,7 @@ import {
   stepScenarioSubstep,
 } from './scenarioTimeline';
 import { SceneManager } from './sceneManager';
+import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import { getTacticalScenarioById } from './tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import {
@@ -216,7 +217,8 @@ export class HumanMotionEngine {
       }
     }
 
-    const simDtSec = this.paused ? 0 : rawDtSec * this.timeScale;
+    const safeRawDtSec = sanitizeSimulationDeltaSeconds(rawDtSec);
+    const simDtSec = this.paused ? 0 : safeRawDtSec * this.timeScale;
     const activeScenario = this.scenarioEngine.getScenario();
     const isSinglePlayerLab = activeScenario.id === 'single-player-lab';
     const activeBounds = activeScenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
@@ -303,7 +305,7 @@ export class HumanMotionEngine {
     }
 
     // Smooth camera tracking
-    this.sceneManager.updateCameraTracking(this.computeCameraFocusPoint(), rawDtSec);
+    this.sceneManager.updateCameraTracking(this.computeCameraFocusPoint(), safeRawDtSec);
 
     const now = performance.now();
     if (now - this.lastNotifyAt >= 120) {
@@ -816,7 +818,8 @@ export class HumanMotionEngine {
 
   public setTimeScale(scale: number): void {
     if (this.isExportingVideo) return;
-    this.timeScale = Math.max(0.25, Math.min(2.0, scale));
+    const safeScale = Number.isFinite(scale) ? scale : 1.0;
+    this.timeScale = Math.max(0.25, Math.min(2.0, safeScale));
     for (const actor of this.actors) {
       actor.animationController.setPlaybackSpeed(this.timeScale);
     }

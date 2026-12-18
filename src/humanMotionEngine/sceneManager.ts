@@ -20,6 +20,7 @@ import { BALL_RADIUS_M, clampToPitchBounds } from './locomotionMath';
 import { PERFORMANCE_PRESETS, resolveHardwareScalingLevel } from './performanceProfiles';
 import { buildMaydanArena, MaydanArenaRig } from './stadiumBuilder';
 import { resolveArenaFieldDimensions } from './stadiumSpec';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   CameraPresetId,
   GoalDimensionsSpec,
@@ -92,7 +93,11 @@ export class SceneManager {
 
   private readonly liveRenderLoopTick = () => {
     if (this.disposed || !this.liveLoopActive) return;
-    const dtSec = Math.min(0.05, Math.max(0.001, this.engine.getDeltaTime() / 1000));
+    const dtSec = sanitizeSimulationDeltaSeconds(
+      this.engine.getDeltaTime() / 1000,
+      DEFAULT_MAX_SIMULATION_DELTA_SEC,
+      0.001
+    );
     this.lastDtSec = dtSec;
     this.callbacks.onBeforeFrame(dtSec);
     this.scene.render();
@@ -283,14 +288,15 @@ export class SceneManager {
    */
   public renderExportFrame(dtSec: number): void {
     if (this.disposed) return;
-    this.lastDtSec = dtSec;
+    this.lastDtSec = sanitizeSimulationDeltaSeconds(dtSec);
     this.scene.render();
   }
 
   public renderDeterministicFrame(dtSec: number): void {
     if (this.disposed) return;
-    this.lastDtSec = dtSec;
-    this.callbacks.onBeforeFrame(dtSec);
+    const safeDtSec = sanitizeSimulationDeltaSeconds(dtSec);
+    this.lastDtSec = safeDtSec;
+    this.callbacks.onBeforeFrame(safeDtSec);
     this.scene.render();
   }
 
@@ -639,7 +645,7 @@ export class SceneManager {
   }
 
   public updateCameraTracking(focusPos: { x: number; z: number }, dtSec: number): void {
-    const safeDt = Math.max(0, dtSec);
+    const safeDt = sanitizeSimulationDeltaSeconds(dtSec);
     // Exponential damping ensures identical convergence across 30fps export and 60fps+ live playback
     const lerp = 1 - Math.exp(-5.5 * safeDt);
     const target = this.resolveTargetForPreset(this.cameraPreset, focusPos);

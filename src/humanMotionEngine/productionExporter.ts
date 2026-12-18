@@ -30,20 +30,24 @@ export function buildDeterministicExportSchedule(
   durationSec: number,
   fps: 30 | 60 = 30
 ): DeterministicExportSchedule {
-  const clampedDuration = Math.max(1, Math.min(40, durationSec));
-  const totalFrames = Math.max(1, Math.round(clampedDuration * fps));
-  const exactDurationSec = totalFrames / fps;
+  const safeFps: 30 | 60 = fps === 60 ? 60 : 30;
+  const safeDurationSec = Number.isFinite(durationSec) ? durationSec : 1;
+  const clampedDuration = Math.max(1, Math.min(40, safeDurationSec));
+  const totalFrames = Math.max(1, Math.round(clampedDuration * safeFps));
+  const exactDurationSec = totalFrames / safeFps;
   return {
-    fps,
+    fps: safeFps,
     durationSec: exactDurationSec,
     totalFrames,
-    dtSec: 1 / fps,
-    frameDurationUs: Math.round(1_000_000 / fps),
+    dtSec: 1 / safeFps,
+    frameDurationUs: Math.round(1_000_000 / safeFps),
   };
 }
 
 export function computeExportFrameTimestampUs(frameIndex: number, fps: 30 | 60): number {
-  return Math.round((frameIndex * 1_000_000) / fps);
+  const safeFrameIndex = Number.isFinite(frameIndex) ? Math.max(0, Math.floor(frameIndex)) : 0;
+  const safeFps = fps === 60 ? 60 : 30;
+  return Math.round((safeFrameIndex * 1_000_000) / safeFps);
 }
 
 export interface Human3DExportOptions {
