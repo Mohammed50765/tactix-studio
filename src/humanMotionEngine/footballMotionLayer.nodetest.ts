@@ -45,6 +45,52 @@ test('football pose math remains finite and biomechanically bounded for every dr
   }
 });
 
+test('dribble skill mechanics articulate the plant foot, feint load, stepover and pivot turn', () => {
+  const insideCut = computeFootballMotionPose({
+    ...baseInput, phase: 0.08, dribbleStyle: 'inside-cut',
+  });
+  const outsideCut = computeFootballMotionPose({
+    ...baseInput, phase: 0.08, dribbleStyle: 'outside-cut',
+  });
+  assert.notDeepEqual(insideCut.LeftFoot, outsideCut.LeftFoot,
+    'Inside and outside cuts must rotate the plant foot in opposite directions');
+  assert.notDeepEqual(insideCut.RightToeBase, outsideCut.RightToeBase,
+    'Inside and outside cuts must alter the recovery touch on the opposite toe');
+
+  const feintLeftLoad = computeFootballMotionPose({
+    ...baseInput, phase: 0.08, dribbleStyle: 'body-feint',
+  });
+  const feintRightLoad = computeFootballMotionPose({
+    ...baseInput, phase: 0.58, dribbleStyle: 'body-feint',
+  });
+  assert.notDeepEqual(feintLeftLoad.LeftUpLeg, feintRightLoad.LeftUpLeg,
+    'Body feint must transfer weight between lead and support legs');
+  assert.notDeepEqual(feintLeftLoad.Head, feintRightLoad.Head,
+    'Head counter-feint must oppose the shoulder/hip fake');
+
+  const stepOverRight = computeFootballMotionPose({
+    ...baseInput, phase: 0.125, dribbleStyle: 'stepover',
+  });
+  const stepOverLeft = computeFootballMotionPose({
+    ...baseInput, phase: 0.375, dribbleStyle: 'stepover',
+  });
+  assert.notDeepEqual(stepOverRight.LeftToeBase, stepOverLeft.LeftToeBase,
+    'Step-over must alternate the lifted/crossing foot');
+  assert.notDeepEqual(stepOverRight.RightUpLeg, stepOverLeft.RightUpLeg,
+    'Step-over must alternate the lead hip');
+
+  const turnPivotLeft = computeFootballMotionPose({
+    ...baseInput, phase: 0.08, dribbleStyle: 'turn-with-ball',
+  });
+  const turnPivotRight = computeFootballMotionPose({
+    ...baseInput, phase: 0.58, dribbleStyle: 'turn-with-ball',
+  });
+  assert.notDeepEqual(turnPivotLeft.LeftFoot, turnPivotRight.LeftFoot,
+    'Turn-with-ball must switch the planted/pivot foot');
+  assert.notDeepEqual(turnPivotLeft.Head, turnPivotRight.Head,
+    'Head and trunk must counter-rotate when the player pivots');
+});
+
 test('football pose distinguishes defensive jockey, shielding and strike follow-through', () => {
   const running = computeFootballMotionPose(baseInput);
   const defending = computeFootballMotionPose({
