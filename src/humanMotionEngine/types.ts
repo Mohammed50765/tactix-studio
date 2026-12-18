@@ -28,7 +28,28 @@ export type HumanLocomotionState =
   | 'receive'
   | 'shield'
   | 'jockey'
-  | 'jump_land';
+  | 'jump_land'
+  | 'goalkeeper_dive_left'
+  | 'goalkeeper_dive_right'
+  | 'goalkeeper_claim'
+  | 'goalkeeper_punch'
+  | 'defender_block'
+  | 'defender_tackle_left'
+  | 'defender_tackle_right'
+  | 'defender_intercept';
+
+export type FootballOneShotState =
+  | 'kick'
+  | 'pass'
+  | 'receive'
+  | 'goalkeeper_dive_left'
+  | 'goalkeeper_dive_right'
+  | 'goalkeeper_claim'
+  | 'goalkeeper_punch'
+  | 'defender_block'
+  | 'defender_tackle_left'
+  | 'defender_tackle_right'
+  | 'defender_intercept';
 
 export type AnimationCategory =
   | 'locomotion'
@@ -356,7 +377,9 @@ export interface ScenarioEventCommand {
   id: string;
   timeSec: number;
   actorId: string;
-  type: 'move' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept';
+  type: 'move' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept'
+    | 'goalkeeper_set' | 'goalkeeper_save' | 'goalkeeper_claim' | 'goalkeeper_punch'
+    | 'defender_tackle' | 'defender_block' | 'defender_clear';
   targetX?: number;
   targetZ?: number;
   targetActorId?: string;
@@ -366,6 +389,7 @@ export interface ScenarioEventCommand {
   loftMps?: number;
   curveSpin?: number;
   foot?: 'left' | 'right';
+  direction?: 'left' | 'right' | 'center' | 'high' | 'low';
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
   desiredApexM?: number;
