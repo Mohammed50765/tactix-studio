@@ -286,7 +286,7 @@ test('FootballMotionLayer maps real articulated hand bones and restores dive roo
   try {
     const skeleton = new Skeleton('finger_test', 'finger_test', scene);
     const root = new TransformNode('finger_root', scene);
-    const names = ['Hips', 'Hand_L', 'Index1_L', 'Thumb1_L', 'Hand_R', 'Index1_R', 'Thumb1_R'];
+    const names = ['Hips', 'Neck', 'Head', 'Hand_L', 'Index1_L', 'Thumb1_L', 'Toe_L', 'Hand_R', 'Index1_R', 'Thumb1_R', 'Toe_R'];
     let parent: TransformNode = root;
     let parentBone: Bone | null = null;
     const nodes = new Map<string, TransformNode>();
@@ -303,7 +303,7 @@ test('FootballMotionLayer maps real articulated hand bones and restores dive roo
 
     const layer = new FootballMotionLayer();
     layer.bindSkeleton(skeleton, root);
-    assert.ok(layer.getMappedBoneCount() >= 6, 'The articulated finger chains must bind to canonical humanoid digits');
+    assert.ok(layer.getMappedBoneCount() >= 10, 'Finger, toe, neck and head aliases must bind to canonical humanoid bones');
 
     const leftIndex = nodes.get('Index1_L')!;
     const baseline = leftIndex.rotationQuaternion!.clone();
@@ -335,6 +335,30 @@ test('FootballMotionLayer maps real articulated hand bones and restores dive roo
     assert.ok(Math.abs(Quaternion.Dot(catchFinger, leftIndex.rotationQuaternion!)) < 0.999,
       'Keeper punch must close into a different finger posture than a catch');
     layer.restore();
+
+    const leftToe = nodes.get('Toe_L')!;
+    const head = nodes.get('Head')!;
+    const neck = nodes.get('Neck')!;
+    const toeBaseline = leftToe.rotationQuaternion!.clone();
+    const headBaseline = head.rotationQuaternion!.clone();
+    const neckBaseline = neck.rotationQuaternion!.clone();
+    layer.apply({
+      ...baseInput,
+      activeAction: null,
+      handAction: null,
+      dribbleStyle: 'inside-cut',
+      phase: 0.08,
+      role: 'RW',
+    });
+    assert.ok(Math.abs(Quaternion.Dot(toeBaseline, leftToe.rotationQuaternion!)) < 0.99999,
+      'Procedural Toe_L alias must receive the inside-cut toe articulation');
+    assert.ok(Math.abs(Quaternion.Dot(headBaseline, head.rotationQuaternion!)) < 0.99999,
+      'Head alias must receive the cut anticipation counter-rotation');
+    assert.ok(Math.abs(Quaternion.Dot(neckBaseline, neck.rotationQuaternion!)) < 0.99999,
+      'Neck alias must receive the independent cervical counter-rotation');
+    layer.restore();
+    assert.ok(Math.abs(Quaternion.Dot(toeBaseline, leftToe.rotationQuaternion!)) > 0.99999,
+      'Toe aliases must restore exactly between animation evaluations');
     skeleton.dispose();
     root.dispose();
   } finally {
