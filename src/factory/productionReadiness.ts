@@ -97,6 +97,50 @@ export function analyzeProductionReadiness(
   const everySceneHas = (value: (scene: ProductionReadinessScene) => string | null | undefined) =>
     scenes.length > 0 && scenes.every((scene) => hasText(value(scene)));
 
+  const missingSceneDetails = (count: number, requirementAr: string, requirementEn: string) => ({
+    detailAr: scenes.length === 0
+      ? 'أضف مشهداً واحداً على الأقل ثم أكمل بياناته.'
+      : count > 0
+        ? requirementAr + ' عدد المشاهد التي تحتاج استكمالاً: ' + count + '.'
+        : undefined,
+    detailEn: scenes.length === 0
+      ? 'Add at least one scene, then complete its details.'
+      : count > 0
+        ? requirementEn + ' Scenes needing completion: ' + count + '.'
+        : undefined,
+  });
+
+  const missingVoiceScenes = scenes.filter((scene) => !hasText(scene.voiceLine)).length;
+  const missingCaptionScenes = scenes.filter((scene) => !hasText(scene.onScreenText)).length;
+  const missingTacticalScenes = scenes.filter((scene) => !hasText(scene.moveId)).length;
+  const missingCinematographyScenes = scenes.filter((scene) =>
+    !hasText(scene.visualDirection) || !hasText(scene.cameraNote) || !hasText(scene.ballAndSpaceNotes)
+  ).length;
+
+  const timelineDetailAr = timelineReady
+    ? undefined
+    : scenes.length === 0
+      ? 'أضف مشهداً واحداً على الأقل قبل فحص التسلسل الزمني.'
+      : !rangesAreValid
+        ? 'تأكد من أن توقيت كل مشهد رقم صالح وأن نهايته تأتي بعد بدايته.'
+        : !startsAtZero
+          ? 'يجب أن يبدأ أول مشهد عند 0 ثانية.'
+          : !windowsAreContiguous
+            ? 'أزل الفجوات أو التداخلات بين بدايات المشاهد ونهاياتها.'
+            : 'طابق مجموع مدد المشاهد مع المدة الإجمالية للفيديو.';
+
+  const timelineDetailEn = timelineReady
+    ? undefined
+    : scenes.length === 0
+      ? 'Add at least one scene before checking the timeline.'
+      : !rangesAreValid
+        ? 'Ensure each scene has valid numeric timing and ends after it starts.'
+        : !startsAtZero
+          ? 'The first scene must start at 0 seconds.'
+          : !windowsAreContiguous
+            ? 'Remove gaps or overlaps between consecutive scene boundaries.'
+            : 'Make the combined scene duration match the total video duration.';
+
   const requiredChecks: ProductionReadinessCheck[] = [
     {
       id: 'title',
@@ -104,6 +148,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Clear video title',
       passed: hasText(input.title),
       required: true,
+      detailAr: hasText(input.title) ? undefined : 'أدخل عنواناً يوضح الفكرة الأساسية للفيديو.',
+      detailEn: hasText(input.title) ? undefined : 'Enter a title that communicates the main idea of the video.',
     },
     {
       id: 'hook',
@@ -111,6 +157,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Selected opening hook',
       passed: hasText(input.selectedHook),
       required: true,
+      detailAr: hasText(input.selectedHook) ? undefined : 'اختر جملة افتتاحية واضحة قبل تجهيز المشاهد.',
+      detailEn: hasText(input.selectedHook) ? undefined : 'Choose a clear opening line before preparing the scenes.',
     },
     {
       id: 'script',
@@ -118,6 +166,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Complete voiceover script',
       passed: hasText(input.fullVoiceoverScript),
       required: true,
+      detailAr: hasText(input.fullVoiceoverScript) ? undefined : 'اكتب نص التعليق الكامل، وليس الهوك وحده.',
+      detailEn: hasText(input.fullVoiceoverScript) ? undefined : 'Add the full voiceover script, not only the opening hook.',
     },
     {
       id: 'timeline',
@@ -125,8 +175,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Scene timing is continuous and matches the duration',
       passed: timelineReady,
       required: true,
-      detailAr: timelineReady ? undefined : 'راجع بدايات ونهايات المشاهد والمدة الإجمالية.',
-      detailEn: timelineReady ? undefined : 'Review scene boundaries and the total duration.',
+      detailAr: timelineDetailAr,
+      detailEn: timelineDetailEn,
     },
     {
       id: 'voice',
@@ -134,6 +184,7 @@ export function analyzeProductionReadiness(
       labelEn: 'Voiceover line for every scene',
       passed: everySceneHas((scene) => scene.voiceLine),
       required: true,
+      ...missingSceneDetails(missingVoiceScenes, 'أضف سطراً صوتياً لكل مشهد.', 'Add a voiceover line to every scene.'),
     },
     {
       id: 'captions',
@@ -141,6 +192,7 @@ export function analyzeProductionReadiness(
       labelEn: 'On-screen caption for every scene',
       passed: everySceneHas((scene) => scene.onScreenText),
       required: true,
+      ...missingSceneDetails(missingCaptionScenes, 'أضف نص الشاشة للمشهد.', 'Add on-screen text to the scene.'),
     },
     {
       id: 'tactical',
@@ -148,6 +200,7 @@ export function analyzeProductionReadiness(
       labelEn: 'Tactical move assigned to every scene',
       passed: everySceneHas((scene) => scene.moveId),
       required: true,
+      ...missingSceneDetails(missingTacticalScenes, 'حدد الحركة التكتيكية للمشهد.', 'Assign a tactical move to the scene.'),
     },
     {
       id: 'cinematography',
@@ -159,6 +212,11 @@ export function analyzeProductionReadiness(
           : ''
       ),
       required: true,
+      ...missingSceneDetails(
+        missingCinematographyScenes,
+        'أكمل التوجيه البصري والكاميرا وملاحظات الكرة والمساحات.',
+        'Complete the visual direction, camera note, and ball-and-space notes.'
+      ),
     },
     {
       id: 'audioDirection',
@@ -166,6 +224,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Voice and sound-effects direction',
       passed: hasText(input.voiceAndSfxDirection),
       required: true,
+      detailAr: hasText(input.voiceAndSfxDirection) ? undefined : 'حدد نبرة التعليق والمؤثرات المطلوبة.',
+      detailEn: hasText(input.voiceAndSfxDirection) ? undefined : 'Describe the intended voice tone and sound effects.',
     },
     {
       id: 'cover',
@@ -173,6 +233,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Video cover headline',
       passed: hasText(input.thumbnailHeadline),
       required: true,
+      detailAr: hasText(input.thumbnailHeadline) ? undefined : 'أدخل عبارة قصيرة وواضحة للغلاف.',
+      detailEn: hasText(input.thumbnailHeadline) ? undefined : 'Add a short, clear headline for the cover.',
     },
     {
       id: 'caption',
@@ -180,6 +242,8 @@ export function analyzeProductionReadiness(
       labelEn: 'Publishing caption',
       passed: hasText(input.caption),
       required: true,
+      detailAr: hasText(input.caption) ? undefined : 'اكتب وصف المنشور قبل تجهيز حزمة النشر.',
+      detailEn: hasText(input.caption) ? undefined : 'Write the post caption before preparing the publishing kit.',
     },
     {
       id: 'payoff',
@@ -187,6 +251,12 @@ export function analyzeProductionReadiness(
       labelEn: 'Two-line, saveable final takeaway',
       passed: hasText(input.finalRuleLine1) && hasText(input.finalRuleLine2),
       required: true,
+      detailAr: hasText(input.finalRuleLine1) && hasText(input.finalRuleLine2)
+        ? undefined
+        : 'أكمل السطرين الختاميين اللذين يلخصان القاعدة التكتيكية.',
+      detailEn: hasText(input.finalRuleLine1) && hasText(input.finalRuleLine2)
+        ? undefined
+        : 'Complete both closing lines that summarize the tactical takeaway.',
     },
   ];
 

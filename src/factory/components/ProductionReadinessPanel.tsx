@@ -49,11 +49,9 @@ export const ProductionReadinessPanel: React.FC<ProductionReadinessPanelProps> =
             </div>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-bold ${
-              report.ready
-                ? 'border-[#34C759]/30 bg-[#34C759]/10 text-[#86EFAC]'
-                : 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#FCD34D]'
-            }`}
+            className={report.ready
+              ? 'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-bold border-[#34C759]/30 bg-[#34C759]/10 text-[#86EFAC]'
+              : 'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-bold border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#FCD34D]'}
           >
             {report.ready ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
             {report.ready
@@ -78,27 +76,36 @@ export const ProductionReadinessPanel: React.FC<ProductionReadinessPanelProps> =
       </div>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {report.checks.map((check) => (
-          <div
-            key={check.id}
-            title={isEn ? check.detailEn : check.detailAr}
-            className={`flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-[11px] ${
-              check.passed
-                ? 'border-[#34C759]/15 bg-[#34C759]/[0.04] text-[#C7D6CC]'
-                : check.required
-                  ? 'border-[#F59E0B]/20 bg-[#F59E0B]/[0.04] text-[#E8D3A3]'
-                  : 'border-white/[0.07] bg-white/[0.02] text-[#94A3B8]'
-            }`}
-          >
-            {check.passed
-              ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
-              : <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FBBF24]" />}
-            <span className="min-w-0 flex-1">{isEn ? check.labelEn : check.labelAr}</span>
-            {!check.required && (
-              <span className="shrink-0 text-[9px] opacity-70">{isEn ? 'OPTIONAL' : 'اختياري'}</span>
-            )}
-          </div>
-        ))}
+        {report.checks.map((check) => {
+          const detail = isEn ? check.detailEn : check.detailAr;
+          const stateClass = check.passed
+            ? 'border-[#34C759]/15 bg-[#34C759]/[0.04] text-[#C7D6CC]'
+            : check.required
+              ? 'border-[#F59E0B]/20 bg-[#F59E0B]/[0.04] text-[#E8D3A3]'
+              : 'border-white/[0.07] bg-white/[0.02] text-[#94A3B8]';
+          return (
+            <div
+              key={check.id}
+              title={detail}
+              className={'flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-[11px] ' + stateClass}
+            >
+              {check.passed
+                ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+                : <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FBBF24]" />}
+              <div className="min-w-0 flex-1">
+                <span>{isEn ? check.labelEn : check.labelAr}</span>
+                {!check.passed && detail && (
+                  <p className="mt-1 text-[10px] font-normal leading-5 opacity-80">
+                    {detail}
+                  </p>
+                )}
+              </div>
+              {!check.required && (
+                <span className="shrink-0 text-[9px] opacity-70">{isEn ? 'OPTIONAL' : 'اختياري'}</span>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="border-t border-white/[0.07] pt-3 space-y-2">
@@ -117,7 +124,7 @@ export const ProductionReadinessPanel: React.FC<ProductionReadinessPanelProps> =
                 type="button"
                 onClick={() =>
                   document
-                    .getElementById(`production-scene-${scene.id}`)
+                    .getElementById('production-scene-' + scene.id)
                     ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                 }
                 title={isEn ? 'Jump to scene editor' : 'الانتقال إلى تحرير هذا المشهد'}
@@ -128,7 +135,7 @@ export const ProductionReadinessPanel: React.FC<ProductionReadinessPanelProps> =
                 }}
               >
                 <span className="text-[10px] font-bold text-[#D4AF37]">
-                  {isEn ? `Scene ${index + 1}` : `المشهد ${index + 1}`}
+                  {isEn ? 'Scene ' + (index + 1) : 'المشهد ' + (index + 1)}
                 </span>
                 <span className="line-clamp-1 text-[10px] text-[#E5E7EB]">{scene.label}</span>
                 <span className="font-mono-tabular text-[9px] text-[#94A3B8]" dir="ltr">

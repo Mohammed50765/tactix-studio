@@ -55,7 +55,7 @@ test('complete production package passes all required checks', () => {
   assert.equal(report.checks.find((check) => check.id === 'english')?.required, false);
 });
 
-test('missing narration, captions and camera direction are surfaced', () => {
+test('missing narration, captions and camera direction are surfaced with actionable details', () => {
   const input = completeInput();
   input.scenes = input.scenes.map((scene, index) =>
     index === 1
@@ -67,16 +67,22 @@ test('missing narration, captions and camera direction are surfaced', () => {
   assert.equal(report.checks.find((check) => check.id === 'voice')?.passed, false);
   assert.equal(report.checks.find((check) => check.id === 'captions')?.passed, false);
   assert.equal(report.checks.find((check) => check.id === 'cinematography')?.passed, false);
+  assert.match(report.checks.find((check) => check.id === 'voice')?.detailAr ?? '', /1/);
+  assert.match(report.checks.find((check) => check.id === 'captions')?.detailEn ?? '', /1/);
+  assert.ok(report.checks.find((check) => check.id === 'cinematography')?.detailAr);
 });
 
-test('gaps and overlaps fail the timeline gate', () => {
+test('gaps and overlaps fail the timeline gate and explain the correction', () => {
   const input = completeInput();
   input.scenes = input.scenes.map((scene, index) =>
     index === 1 ? { ...scene, startSec: 3.5 } : scene
   );
   const report = analyzeProductionReadiness(input);
-  assert.equal(report.checks.find((check) => check.id === 'timeline')?.passed, false);
+  const timeline = report.checks.find((check) => check.id === 'timeline');
+  assert.equal(timeline?.passed, false);
   assert.equal(report.ready, false);
+  assert.match(timeline?.detailAr ?? '', /الفجوات/);
+  assert.match(timeline?.detailEn ?? '', /gaps or overlaps/);
 });
 
 test('timeline duration drift fails even when scene boundaries are contiguous', () => {
@@ -84,7 +90,9 @@ test('timeline duration drift fails even when scene boundaries are contiguous', 
   input.totalDurationSec = 7;
   const report = analyzeProductionReadiness(input);
   assert.equal(report.durationDriftSec, 1);
-  assert.equal(report.checks.find((check) => check.id === 'timeline')?.passed, false);
+  const timeline = report.checks.find((check) => check.id === 'timeline');
+  assert.equal(timeline?.passed, false);
+  assert.match(timeline?.detailAr ?? '', /مدة المشاهد/);
 });
 
 test('English checks use English scene text and English scene end times', () => {
@@ -108,4 +116,33 @@ test('the bilingual track is optional and never blocks Arabic readiness', () => 
   assert.equal(english?.passed, false);
   assert.equal(english?.required, false);
   assert.equal(report.ready, true);
+});
+
+test('missing global production fields explain what the editor must complete', () => {
+  const input = completeInput();
+  input.title = ' ';
+  input.selectedHook = '';
+  input.fullVoiceoverScript = '';
+  input.thumbnailHeadline = '';
+  input.caption = '';
+  input.finalRuleLine2 = '';
+  const report = analyzeProductionReadiness(input);
+
+  for (const id of ['title', 'hook', 'script', 'cover', 'caption', 'payoff']) {
+    const check = report.checks.find((item) => item.id === id);
+    assert.equal(check?.passed, false, id + ' should fail');
+    assert.ok(check?.detailAr, id + ' should explain how to fix it');
+    assert.ok(check?.detailEn, id + ' should include English guidance');
+  }
+});
+
+test('an empty scene list fails with a direct timeline instruction', () => {
+  const input = completeInput();
+  input.scenes = [];
+  const report = analyzeProductionReadiness(input);
+  const timeline = report.checks.find((check) => check.id === 'timeline');
+  assert.equal(timeline?.passed, false);
+  assert.equal(report.ready, false);
+  assert.match(timeline?.detailAr ?? '', /أضف مشهداً/);
+  assert.match(timeline?.detailEn ?? '', /Add at least one scene/);
 });
