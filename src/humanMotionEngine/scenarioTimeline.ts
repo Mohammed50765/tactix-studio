@@ -227,14 +227,43 @@ export function executeScenarioCommandOnActors(
       isShielding: false,
       isIntercepting: cmd.type === 'defender_tackle',
     });
+    const ballAtCommand = ballEngine.getState();
+    let contactTarget: { x: number; z: number } | null = null;
+    if (actionType === 'deflect') {
+      contactTarget = scriptedDeflectionTarget(
+        actor,
+        ballAtCommand,
+        side === 'left' ? -1 : 1,
+        cmd.targetX,
+        cmd.targetZ
+      );
+    } else if (cmd.type === 'defender_clear') {
+      if (cmd.targetX !== undefined && cmd.targetZ !== undefined) {
+        contactTarget = { x: cmd.targetX, z: cmd.targetZ };
+      } else {
+        const st = actor.getAgentState();
+        const heading = (st.headingDeg * Math.PI) / 180;
+        const rightX = Math.cos(heading);
+        const rightZ = -Math.sin(heading);
+        const forwardX = Math.sin(heading);
+        const forwardZ = Math.cos(heading);
+        const lateral = cmd.direction === 'left' ? -3.2 : cmd.direction === 'right' ? 3.2 : 0;
+        contactTarget = {
+          x: st.x + forwardX * 17 + rightX * lateral,
+          z: st.z + forwardZ * 17 + rightZ * lateral,
+        };
+      }
+    }
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType,
       animationState: state,
-      targetX: cmd.targetX,
-      targetZ: cmd.targetZ,
+      targetX: contactTarget?.x,
+      targetZ: contactTarget?.z,
       powerMps: cmd.powerMps ?? (cmd.type === 'defender_clear' ? 17 : 5.2),
-      loftMps: cmd.loftMps ?? (cmd.type === 'defender_clear' ? 2.2 : 0.25),
+      loftMps: cmd.loftMps ?? (cmd.type === 'defender_clear'
+        ? (cmd.direction === 'high' ? 3.4 : 2.2)
+        : cmd.type === 'goalkeeper_punch' ? 2.7 : 0.25),
       curveSpin: cmd.curveSpin ?? 0,
       strikeFoot: triggerInfo.foot,
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
