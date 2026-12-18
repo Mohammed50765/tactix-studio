@@ -105,48 +105,90 @@ export function computeTeamCooperationDirectives(params: {
   const defGoalDir = defendingTeam === 'home' ? -1 : 1; // own goal sign
   const defendingOutfield = getTeamOutfielders(defendingTeam);
 
-  const sortedByBall = [...defendingOutfield].sort(
-    (a, b) => Math.hypot(a.x - ball.x, a.z - ball.z) - Math.hypot(b.x - ball.x, b.z - ball.z)
-  );
-  const presserId = sortedByBall[0]?.id ?? null;
-  const coverId = sortedByBall[1]?.id ?? null;
+  // Select the two nearest defenders in one stable pass instead of sorting a copied roster.
+  // Strict comparisons preserve the original stable-sort tie order.
+  let presserId: string | null = null;
+  let coverId: string | null = null;
+  let presserBallDist = Infinity;
+  let coverBallDist = Infinity;
+  for (const defender of defendingOutfield) {
+    const distance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
+    if (distance < presserBallDist) {
+      coverId = presserId;
+      coverBallDist = presserBallDist;
+      presserId = defender.id;
+      presserBallDist = distance;
+    } else if (distance < coverBallDist) {
+      coverId = defender.id;
+      coverBallDist = distance;
+    }
+  }
 
-  // Find most dangerous central attacking target for cover shadow screening
+  // Find attacking roles without allocating sorted copies of the same roster.
   const attackingOutfield = getTeamOutfielders(possessingTeam);
   const atkGoalZ = possessingTeam === 'home' ? bounds.halfLengthM : -bounds.halfLengthM;
-  const dangerReceiver =
-    [...attackingOutfield]
-      .filter((a) => a.id !== ownerActor?.id)
-      .sort(
-        (a, b) =>
-          Math.abs(a.z - atkGoalZ) + Math.abs(a.x) * 0.35 -
-          (Math.abs(b.z - atkGoalZ) + Math.abs(b.x) * 0.35)
-      )[0] ?? null;
+  let dangerReceiver: TeamCoopActorInput | null = null;
+  let dangerScore = Infinity;
+  let breakawayRunner: TeamCoopActorInput | null = null;
+  let primarySupportId: string | null = null;
+  let thirdManId: string | null = null;
+  let primarySupportDist = Infinity;
+  let thirdManDist = Infinity;
 
-  // Find dangerous attacking runner behind defensive line for runner-tracking
-  const breakawayRunner =
-    attackingOutfield.find((a) =>
-      defendingTeam === 'away'
-        ? a.z > awayDefLineZ - 1.2 && a.speedMps > 3.6
-        : a.z < homeDefLineZ + 1.2 && a.speedMps > 3.6
-    ) ?? null;
-  const runnerTrackerId =
-    breakawayRunner && sortedByBall.length > 2
-      ? sortedByBall
-          .filter((d) => d.id !== presserId)
-          .sort(
-            (a, b) =>
-              Math.hypot(a.x - breakawayRunner.x, a.z - breakawayRunner.z) -
-              Math.hypot(b.x - breakawayRunner.x, b.z - breakawayRunner.z)
-          )[0]?.id ?? null
-      : null;
+  for (const attacker of attackingOutfield) {
+    if (attacker.id === ownerActor?.id) continue;
 
-  // Choose two nearest supporting attacking outlets for triangle geometry
-  const attSupportsSorted = [...attackingOutfield]
-    .filter((a) => a.id !== ownerActor?.id)
-    .sort((a, b) => Math.hypot(a.x - ball.x, a.z - ball.z) - Math.hypot(b.x - ball.x, b.z - ball.z));
-  const primarySupportId = attSupportsSorted[0]?.id ?? null;
-  const thirdManId = attSupportsSorted[1]?.id ?? null;
+    const candidateDangerScore =
+      Math.abs(attacker.z - atkGoalZ) + Math.abs(attacker.x) * 0.35;
+    if (candidateDangerScore < dangerScore) {
+      dangerReceiver = attacker;
+      dangerScore = candidateDangerScore;
+    }
+
+    // Array.find semantics: first qualifying actor in roster order wins.
+    if (
+      !breakawayRunner &&
+      (defendingTeam === 'away'
+        ? attacker.z > awayDefLineZ - 1.2 && attacker.speedMps > 3.6
+        : attacker.z < homeDefLineZ + 1.2 && attacker.speedMps > 3.6)
+    ) {
+      breakawayRunner = attacker;
+    }
+
+    const supportDistance = Math.hypot(attacker.x - ball.x, attacker.z - ball.z);
+    if (supportDistance < primarySupportDist) {
+      thirdManId = primarySupportId;
+      thirdManDist = primarySupportDist;
+      primarySupportId = attacker.id;
+      primarySupportDist = supportDistance;
+    } else if (supportDistance < thirdManDist) {
+      thirdManId = attacker.id;
+      thirdManDist = supportDistance;
+    }
+  }
+
+  // Preserve the original tie behavior: tracker ties follow the defender order sorted by ball distance.
+  let runnerTrackerId: string | null = null;
+  if (breakawayRunner && defendingOutfield.length > 2) {
+    let trackerDistance = Infinity;
+    let trackerBallDistance = Infinity;
+    for (const defender of defendingOutfield) {
+      if (defender.id === presserId) continue;
+      const distance = Math.hypot(
+        defender.x - breakawayRunner.x,
+        defender.z - breakawayRunner.z
+      );
+      const ballDistance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
+      if (
+        distance < trackerDistance ||
+        (distance === trackerDistance && ballDistance < trackerBallDistance)
+      ) {
+        runnerTrackerId = defender.id;
+        trackerDistance = distance;
+        trackerBallDistance = ballDistance;
+      }
+    }
+  }
 
   const directives: TeamCoopDirective[] = [];
   const chosenAttackTargets: Array<{ id: string; team: TeamSide; x: number; z: number }> = [];
