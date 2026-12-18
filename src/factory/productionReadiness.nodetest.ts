@@ -92,7 +92,7 @@ test('timeline duration drift fails even when scene boundaries are contiguous', 
   assert.equal(report.durationDriftSec, 1);
   const timeline = report.checks.find((check) => check.id === 'timeline');
   assert.equal(timeline?.passed, false);
-  assert.match(timeline?.detailAr ?? '', /مدة المشاهد/);
+  assert.match(timeline?.detailAr ?? '', /مجموع مدد المشاهد/);
 });
 
 test('English checks use English scene text and English scene end times', () => {
