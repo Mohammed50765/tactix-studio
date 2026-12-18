@@ -174,7 +174,21 @@ test('English draft does not fill missing English fields with Arabic summary val
   assert.ok(!kit.caption.includes('امسح الملعب'));
 });
 
-test('English scene rundown omits untranslated Arabic fields instead of mixing languages', () => {
+test('English scene rundown uses English beat boundaries instead of Arabic scene starts', () => {
+  const idea = createIdea(true);
+  idea.production!.scenes[0]!.endSecEn = 2.5;
+  idea.production!.scenes[1]!.endSecEn = 5;
+
+  const kit = buildPublishingKit(idea, 'en', brand);
+
+  assert.equal(kit.scenes[0]!.startSec, 0);
+  assert.equal(kit.scenes[0]!.endSec, 2.5);
+  assert.equal(kit.scenes[1]!.startSec, 2.5);
+  assert.equal(kit.scenes[1]!.endSec, 5);
+  assert.equal(kit.audit.checks.find((check) => check.id === 'timeline')?.ready, true);
+});
+
+test('English scene rundown omits untranslated Arabic fields and fails its localized audit', () => {
   const idea = createIdea(true);
   const scene = idea.production!.scenes[0]!;
   scene.phaseLabelEn = '';
@@ -186,6 +200,20 @@ test('English scene rundown omits untranslated Arabic fields instead of mixing l
   assert.equal(kit.scenes[0]!.phase, '');
   assert.equal(kit.scenes[0]!.narration, '');
   assert.equal(kit.scenes[0]!.onScreenText, '');
+  assert.equal(kit.audit.checks.find((check) => check.id === 'scene-labels')?.ready, false);
+  assert.equal(kit.audit.checks.find((check) => check.id === 'scene-narration')?.ready, false);
+  assert.equal(kit.audit.checks.find((check) => check.id === 'scene-captions')?.ready, false);
+  assert.equal(kit.audit.complete, false);
+});
+
+test('publishing audit rejects invalid or non-contiguous scene timings', () => {
+  const idea = createIdea(true);
+  idea.production!.scenes[1]!.endSec = 2;
+
+  const kit = buildPublishingKit(idea, 'ar', brand);
+
+  assert.equal(kit.audit.checks.find((check) => check.id === 'timeline')?.ready, false);
+  assert.equal(kit.audit.complete, false);
 });
 
 test('Arabic draft fallback joins short idea fields with actual line breaks', () => {
@@ -205,7 +233,7 @@ test('Markdown download contains the publishing copy and a manual pre-publish ch
   assert.ok(markdown.includes('## Instagram Caption'));
   assert.ok(markdown.includes('## Production Rundown'));
   assert.ok(markdown.includes('## Publishing Completeness'));
-  assert.ok(markdown.includes('- 100% complete (9/9)'));
+  assert.ok(markdown.includes('- 100% complete (13/13)'));
   assert.ok(markdown.includes('- [x] الافتتاحية جاهزة'));
   assert.ok(markdown.includes('- [ ] Review the final 9:16 render'));
   assert.ok(markdown.includes('### 1. الافتتاح (0.0–3.0s)'));
