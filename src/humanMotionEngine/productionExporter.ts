@@ -3,6 +3,7 @@ import {
   EXPORT_AUDIO_CODEC,
   EXPORT_AUDIO_SAMPLE_RATE,
   H264_LEVEL_42_CODECS,
+  ExportError,
 } from '../export/mp4Exporter';
 import { ProductionViewportAspect } from './types';
 import { computeFrameDelayMs } from '../export/frameCadence';
@@ -59,6 +60,8 @@ export interface Human3DExportOptions {
   filenameBase?: string;
   audioBuffer?: AudioBuffer | null;
   onProgress?: (percent: number, phase: string) => void;
+  /** Cancels export work when the owning engine is disposed. */
+  signal?: AbortSignal;
   /** Reset stateful simulation callbacks to frame zero before retrying with MediaRecorder. */
   onFallback?: (reason: unknown) => void;
   /**
@@ -78,6 +81,44 @@ export interface Human3DExportOptions {
   ) => void;
   /** Legacy step callback kept for backwards compatibility. */
   stepManualFrame?: (dtSec: number) => void;
+}
+
+function createExportCancelledError(): ExportError {
+  return new ExportError(
+    'EXPORT/CANCELLED',
+    'تم إلغاء التصدير بناءً على طلبك.',
+    'The owning 3D engine was disposed or its export AbortSignal was triggered.',
+    true
+  );
+}
+
+function throwIfExportCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw createExportCancelledError();
+}
+
+/** Waits for a frame deadline but wakes immediately when export is cancelled. */
+export function waitForExportDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(createExportCancelledError());
+  const safeDelayMs = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
+  if (safeDelayMs === 0) return Promise.resolve();
+
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      cleanup();
+      reject(createExportCancelledError());
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, safeDelayMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
 }
 
 export interface Human3DExportResult {
@@ -271,6 +312,7 @@ function createCanvasCaptureHandle(
 export async function exportHumanMotion3DVideo(
   options: Human3DExportOptions
 ): Promise<Human3DExportResult> {
+  throwIfExportCancelled(options.signal);
   const schedule = buildDeterministicExportSchedule(options.durationSec, options.fps ?? 30);
   const { fps, durationSec, totalFrames, dtSec } = schedule;
   const { width, height } = resolveHuman3DExportDimensions(options.aspect);
@@ -306,6 +348,7 @@ export async function exportHumanMotion3DVideo(
   const resolvedAudio = audioBuffer
     ? await resolveSupportedAudioConfig(audioSampleRate, audioChannels)
     : null;
+  throwIfExportCancelled(options.signal);
 
   if (selectedVideoConfig && (!audioBuffer || resolvedAudio)) {
     const target = new BufferTarget();
@@ -338,14 +381,17 @@ export async function exportHumanMotion3DVideo(
     let audioIncluded = false;
     try {
       await output.start();
+      throwIfExportCancelled(options.signal);
       if (audioSource && audioBuffer) {
         options.onProgress?.(2, 'Preparing synchronized AAC audio...');
         await audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec));
         audioSource.close();
         audioIncluded = true;
       }
+      throwIfExportCancelled(options.signal);
 
       for (let i = 0; i < totalFrames; i++) {
+        throwIfExportCancelled(options.signal);
         renderDeterministic(i);
         blitCanvasCover(options.canvas, ctx, width, height);
         if (options.renderOverlay) {
@@ -356,6 +402,7 @@ export async function exportHumanMotion3DVideo(
         await videoSource.add(i / fps, dtSec, {
           keyFrame: i % (fps * 2) === 0,
         });
+        throwIfExportCancelled(options.signal);
 
         if (i % 4 === 0 || i === totalFrames - 1) {
           options.onProgress?.(
@@ -367,7 +414,9 @@ export async function exportHumanMotion3DVideo(
       }
 
       videoSource.close();
+      throwIfExportCancelled(options.signal);
       await output.finalize();
+      throwIfExportCancelled(options.signal);
       const buffer = target.buffer;
       if (!buffer || buffer.byteLength === 0) {
         throw new Error('Mediabunny finalized an empty MP4 buffer.');
@@ -391,6 +440,7 @@ export async function exportHumanMotion3DVideo(
       videoSource.close();
       audioSource?.close();
       await output.cancel().catch(() => undefined);
+      if (options.signal?.aborted) throw createExportCancelledError();
       options.onFallback?.(error);
       options.onProgress?.(
         1,
@@ -400,6 +450,7 @@ export async function exportHumanMotion3DVideo(
   }
 
   // Automatic fallback: MediaRecorder capture from composition canvas
+  throwIfExportCancelled(options.signal);
   if (typeof MediaRecorder === 'undefined' || typeof offscreen.captureStream !== 'function') {
     throw new Error('Browser supports neither WebCodecs nor MediaRecorder video export.');
   }
@@ -491,6 +542,7 @@ export async function exportHumanMotion3DVideo(
   try {
     recorder.start(200);
     recorderStarted = true;
+    throwIfExportCancelled(options.signal);
     const captureStartedAtMs = performance.now();
     if (audioSource && audioBuffer) {
       try {
@@ -505,6 +557,7 @@ export async function exportHumanMotion3DVideo(
     }
 
     for (let i = 0; i < totalFrames; i++) {
+      throwIfExportCancelled(options.signal);
       if (recorderError) throw recorderError;
       renderDeterministic(i);
       blitCanvasCover(options.canvas, ctx, width, height);
@@ -519,13 +572,12 @@ export async function exportHumanMotion3DVideo(
         );
       }
       const delayMs = computeFrameDelayMs(captureStartedAtMs, i, fps, performance.now());
-      if (delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
+      await waitForExportDelay(delayMs, options.signal);
     }
 
     recorder.stop();
     await stopped;
+    throwIfExportCancelled(options.signal);
     recorderStarted = false;
     if (recorderError) throw recorderError;
   } finally {
