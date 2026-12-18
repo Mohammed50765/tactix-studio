@@ -209,7 +209,7 @@ export function executeScenarioCommandOnActors(
             ? 'defender_block'
             : cmd.type === 'defender_tackle'
               ? (side === 'left' ? 'defender_tackle_left' : 'defender_tackle_right')
-              : 'kick';
+              : cmd.type === 'defender_clear' ? 'defender_clear' : 'kick';
     const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
       cmd.foot ?? (side === 'left' ? 'left' : 'right'));
     const actionType = cmd.type === 'goalkeeper_claim'
@@ -423,6 +423,31 @@ export function executeScenarioCommandOnActors(
       loftMps: solvedLoft,
       curveSpin: solvedCurve,
       strikeFoot: triggerInfo.foot,
+      contactNormalizedTime: triggerInfo.contactNormalizedTime,
+      fallbackDurationSec: triggerInfo.durationSec,
+    });
+  } else if (cmd.type === 'header') {
+    if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.0);
+    const side = sideFromBall();
+    const ball = ballEngine.getState();
+    const targetX = cmd.targetX ?? ball.x + (side === 'left' ? -2.5 : 2.5);
+    const targetZ = cmd.targetZ ?? ball.z + 8;
+    const st = actor.getAgentState();
+    const headingDeg = (Math.atan2(targetX - st.x, targetZ - st.z) * 180) / Math.PI;
+    actor.setMoveCommand({
+      targetX: null, targetZ: null, pace: 'jockey',
+      facingOverrideDeg: headingDeg, isShielding: false, isIntercepting: false,
+    });
+    const triggerInfo = actor.animationController.triggerOneShot('header', deterministicReplay);
+    ballEngine.queueContactAction({
+      actorId: actor.id,
+      actionType: 'header',
+      animationState: 'header',
+      targetX,
+      targetZ,
+      powerMps: cmd.powerMps ?? 11.5,
+      loftMps: cmd.loftMps ?? 4.2,
+      curveSpin: cmd.curveSpin ?? 0,
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
       fallbackDurationSec: triggerInfo.durationSec,
     });
