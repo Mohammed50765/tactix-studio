@@ -381,7 +381,7 @@ test('Phase 8: Football Intelligence extracts concepts/formations cleanly and fl
   assert.equal(arabicPlan.homeFormation, '4-2-3-1');
   assert.equal(arabicPlan.interpretationConfidence, 'high');
   assert.equal(arabicPlan.beats.length, 3);
-  assert.ok(arabicPlan.unsupportedRequests.length >= 1, 'Expected heading gap to be explicitly flagged');
+  assert.ok(!arabicPlan.unsupportedRequests.some((request) => /header|heading|رأسية/i.test(request)), 'Procedural aerial heading is now supported and must not be reported as unavailable');
   const shareSum = arabicPlan.beats.reduce((acc, b) => acc + b.durationShare, 0);
   assert.ok(Math.abs(shareSum - 1.0) < 0.02);
 
