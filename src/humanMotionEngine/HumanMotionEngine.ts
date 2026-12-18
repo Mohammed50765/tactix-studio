@@ -101,6 +101,8 @@ export class HumanMotionEngine {
   private readonly normTimeMap = new Map<string, number>();
   private readonly ballProxyCache = new Map<string, BallActorProxy>();
   private readonly footIkActorOrder: CharacterActor[] = [];
+  private readonly footIkActorSet = new Set<CharacterActor>();
+  private readonly footIkBallPosition = { x: 0, y: 0, z: 0 };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     assertHumanPlayerModeActive(this.activeMode);
@@ -371,7 +373,10 @@ export class HumanMotionEngine {
     const maxIk = this.footIkEnabled ? perfCfg.maxIkActors : 0;
     const ballState = this.ballEngine.getState();
     const ballOwner = ballState.ownerActorId;
-    const ballPos = { x: ballState.x, y: ballState.y, z: ballState.z };
+    const ballPos = this.footIkBallPosition;
+    ballPos.x = ballState.x;
+    ballPos.y = ballState.y;
+    ballPos.z = ballState.z;
 
     fillFootIkActorPriorityOrder(
       this.actors,
@@ -380,9 +385,11 @@ export class HumanMotionEngine {
       this.focusActorId,
       this.footIkActorOrder
     );
+    this.footIkActorSet.clear();
+    for (const actor of this.footIkActorOrder) this.footIkActorSet.add(actor);
     for (const actor of this.actors) {
-      const shouldEnable = this.footIkActorOrder.includes(actor);
-      actor.setFootIkEnabled(shouldEnable);
+      const shouldEnable = this.footIkActorSet.has(actor);
+      if (actor.footIkSolver.isEnabled() !== shouldEnable) actor.setFootIkEnabled(shouldEnable);
       if (shouldEnable && reSolveIfPaused && this.paused) {
         actor.solveFootIKPostAnimation(0, ballPos);
       }
@@ -422,7 +429,10 @@ export class HumanMotionEngine {
     const maxIk = this.footIkEnabled ? PERFORMANCE_PRESETS[this.performancePreset].maxIkActors : 0;
     const ballState = this.ballEngine.getState();
     const ballOwner = ballState.ownerActorId;
-    const ballPos = { x: ballState.x, y: ballState.y, z: ballState.z };
+    const ballPos = this.footIkBallPosition;
+    ballPos.x = ballState.x;
+    ballPos.y = ballState.y;
+    ballPos.z = ballState.z;
     const ikStepDt = this.isExportingVideo ? dtSec : dtSec * this.timeScale;
 
     // Select by importance first, not by the order players happened to be spawned.
@@ -433,9 +443,11 @@ export class HumanMotionEngine {
       this.focusActorId,
       this.footIkActorOrder
     );
+    this.footIkActorSet.clear();
+    for (const actor of this.footIkActorOrder) this.footIkActorSet.add(actor);
     for (const actor of this.actors) {
-      const shouldEnable = this.footIkActorOrder.includes(actor);
-      actor.setFootIkEnabled(shouldEnable);
+      const shouldEnable = this.footIkActorSet.has(actor);
+      if (actor.footIkSolver.isEnabled() !== shouldEnable) actor.setFootIkEnabled(shouldEnable);
       if (shouldEnable) {
         actor.solveFootIKPostAnimation(ikStepDt, ballPos);
       }
@@ -449,6 +461,7 @@ export class HumanMotionEngine {
     }
     this.actors = [];
     this.footIkActorOrder.length = 0;
+    this.footIkActorSet.clear();
   }
 
   private resetActorsToCurrentScenario(): void {
