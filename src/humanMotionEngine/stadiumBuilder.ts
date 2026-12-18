@@ -279,6 +279,38 @@ function drawTurfTexture(
     ctx.fillRect(padX + i * vBandW, padY, vBandW, fieldH);
   }
 
+  // Fine directional turf fibers: visible close-up grass texture without heavy geometry.
+  // Deterministic sampling keeps exports and repeated scene builds visually identical.
+  const bladeCount = 14500;
+  for (let i = 0; i < bladeCount; i++) {
+    const seedA = (i * 7919 + 104729) % 1000003;
+    const seedB = (i * 6271 + 324528) % 1000033;
+    const seedC = (i * 3571 + 918273) % 1000037;
+    const px = grassOuterX + (seedA / 1000003) * grassOuterW;
+    const py = grassOuterY + (seedB / 1000033) * grassOuterH;
+    const length = 1.2 + (seedC / 1000037) * 4.8;
+    const lean = ((seedA % 101) - 50) * 0.035;
+    const lightBlade = i % 5 === 0;
+    ctx.strokeStyle = lightBlade
+      ? 'rgba(151, 190, 112, 0.16)'
+      : 'rgba(5, 34, 16, 0.13)';
+    ctx.lineWidth = i % 7 === 0 ? 1.15 : 0.72;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.quadraticCurveTo(px + lean * 0.45, py - length * 0.5, px + lean, py - length);
+    ctx.stroke();
+  }
+
+  // Very fine dry/wet micro-variation breaks the synthetic uniformity of the base carpet.
+  for (let i = 0; i < 6200; i++) {
+    const px = grassOuterX + ((i * 1543 + 31337) % 100003) / 100003 * grassOuterW;
+    const py = grassOuterY + ((i * 3253 + 65537) % 100019) / 100019 * grassOuterH;
+    ctx.fillStyle = i % 4 === 0
+      ? 'rgba(177, 194, 126, 0.10)'
+      : 'rgba(2, 25, 12, 0.09)';
+    ctx.fillRect(px, py, 1.2 + (i % 3) * 0.35, 1.2 + (i % 2) * 0.45);
+  }
+
   // Organic grass hue patches (deterministic multi-scale organic variation — never a blocky grid)
   for (let i = 0; i < 240; i++) {
     const h1 = ((i * 7919 + 104729) % 10000) / 10000;
@@ -861,9 +893,10 @@ export function buildMaydanArena(params: {
   turfMat.emissiveColor = new Color3(0.018, 0.036, 0.02);
   turfMat.detailMap.isEnabled = true;
   turfMat.detailMap.texture = grassDetailTex;
-  turfMat.detailMap.diffuseBlendLevel = 0.42;
-  turfMat.detailMap.bumpLevel = 0.82;
-  turfMat.detailMap.roughnessBlendLevel = 0.35;
+  // Keep the bump subtle: excessive micro-normal strength makes the turf look like rough gravel.
+  turfMat.detailMap.diffuseBlendLevel = 0.28;
+  turfMat.detailMap.bumpLevel = 0.46;
+  turfMat.detailMap.roughnessBlendLevel = 0.52;
   pitchMesh.material = turfMat;
   pitchMesh.receiveShadows = true;
   ownedMaterials.push(turfMat);
