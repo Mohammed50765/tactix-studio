@@ -11,7 +11,9 @@ export type TacticalConceptId =
   | 'one-two-wall-pass'
   | 'central-switch-and-shoot'
   | 'press-escape-231'
-  | 'press-escape-222';
+  | 'press-escape-222'
+  | 'goalkeeper-save-sequence'
+  | 'defender-tackle-sequence';
 
 export interface AnalyzedRoleSpec {
   id: string;
@@ -37,9 +39,11 @@ export interface AnalyzedMovementBeat {
   durationShare: number;
   keyEvents: Array<{
     actorId: string;
-    action: 'dribble' | 'move' | 'pass' | 'receive' | 'shoot' | 'press' | 'intercept' | 'cover' | 'recover';
+    action: 'dribble' | 'move' | 'pass' | 'receive' | 'shoot' | 'press' | 'intercept' | 'cover' | 'recover'
+      | 'set' | 'save' | 'claim' | 'punch' | 'tackle' | 'block' | 'clear';
     targetActorId?: string;
     pace?: 'walk' | 'jog' | 'sprint' | 'jockey' | 'backward';
+    direction?: 'left' | 'right' | 'center' | 'high' | 'low';
     summaryEn: string;
   }>;
 }
@@ -112,6 +116,12 @@ function detectConcept(text: string): {
   const lower = text.toLowerCase();
   const uncertainties: string[] = [];
 
+  if (/goalkeeper|goal\\s*keeper|\\bgk\\b|keeper|حارس|حارس\\s*المرمى|تصد[يّ]\\s*الحارس|ارتماء\\s*الحارس|التقاط\\s*الحارس/i.test(lower)) {
+    return { conceptId: 'goalkeeper-save-sequence', confidence: 'high', uncertainties };
+  }
+  if (/sliding\\s*tackle|slide\\s*tackle|\\btackle\\b|defender\\s*block|block\\s*the\\s*shot|تدخل\\s*زاحف|زحلقة|تدخل\\s*دفاعي|منع\\s*التسديدة|صد\\s*التسديدة/i.test(lower)) {
+    return { conceptId: 'defender-tackle-sequence', confidence: 'high', uncertainties };
+  }
   if (/(?:^|[\s(])2-2-2(?=$|[\s),.،])/i.test(lower)) {
     return { conceptId: 'press-escape-222', confidence: 'high', uncertainties };
   }
@@ -152,6 +162,18 @@ function detectConcept(text: string): {
 
 function buildRolesForConcept(conceptId: TacticalConceptId): AnalyzedRoleSpec[] {
   switch (conceptId) {
+    case 'goalkeeper-save-sequence':
+      return [
+        { id: 'home_gk', label: 'GK #1', jerseyNumber: 1, team: 'home', role: 'GK', tacticalDutyAr: 'يتمركز ويقرأ اتجاه التسديدة ثم يتصدى أو يمسك الكرة', tacticalDutyEn: 'Sets position, reads the shot and makes the selected save' },
+        { id: 'away_st', label: 'ST #9', jerseyNumber: 9, team: 'away', role: 'ST', tacticalDutyAr: 'يسدد نحو المرمى لاختبار الحارس', tacticalDutyEn: 'Shoots on target to test the goalkeeper' },
+        { id: 'home_cb', label: 'CB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يغطي المهاجم ويتابع الكرة المرتدة', tacticalDutyEn: 'Screens the striker and reacts to the rebound' },
+      ];
+    case 'defender-tackle-sequence':
+      return [
+        { id: 'home_cb', label: 'CB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يواجه حامل الكرة ويتدخل بتوقيت صحيح ثم يبعدها', tacticalDutyEn: 'Defends the carrier, times the challenge and clears the ball' },
+        { id: 'away_st', label: 'ST #9', jerseyNumber: 9, team: 'away', role: 'ST', tacticalDutyAr: 'يحاول تجاوز المدافع بالكرة', tacticalDutyEn: 'Attacks the defender with the ball' },
+        { id: 'home_gk', label: 'GK #1', jerseyNumber: 1, team: 'home', role: 'GK', tacticalDutyAr: 'يغطي المرمى خلف المدافع', tacticalDutyEn: 'Provides goal cover behind the defender' },
+      ];
     case 'third-man-penetration':
       return [
         { id: 'home_cm', label: 'CM #8', jerseyNumber: 8, team: 'home', role: 'CM', tacticalDutyAr: 'صانع التمريرة الأولى وكاسر الخط', tacticalDutyEn: 'Line-breaking passer & third-man runner' },
@@ -255,6 +277,140 @@ function buildTemplateCopy(
   const thirdId = roles[2]?.id ?? secondId;
 
   switch (conceptId) {
+    case 'goalkeeper-save-sequence': {
+      const lowerScript = scriptSnippet.toLowerCase();
+      const saveAction: 'save' | 'claim' | 'punch' =
+        /claim|catch|hold|التقاط|يمسك|يمسكها|يحتضن/.test(lowerScript) ? 'claim' :
+        /punch|fist|punches|قبضة|يبعدها بقبضة|لكمة/.test(lowerScript) ? 'punch' : 'save';
+      const direction = /left|يسار/.test(lowerScript) ? 'left' as const : /right|يمين/.test(lowerScript) ? 'right' as const : 'center' as const;
+      const actionTextAr = saveAction === 'claim' ? 'التقاط الكرة وتثبيتها' : saveAction === 'punch' ? 'إبعاد الكرة بقبضة اليد' : 'ارتماء جانبي والتصدي للتسديدة';
+      const actionTextEn = saveAction === 'claim' ? 'Claim and hold the ball' : saveAction === 'punch' ? 'Punch the ball clear' : 'Dive across goal and make the save';
+      return {
+        conceptId,
+        conceptLabelAr: 'تحرك حارس المرمى والتصدي للتسديدة',
+        conceptLabelEn: 'Goalkeeper Set, Read & Save',
+        teachingObjectiveAr: 'إظهار تمركز الحارس وقراءته لمسار التسديدة ثم تنفيذ حركة التصدي المناسبة في توقيت ملامسة الكرة.',
+        teachingObjectiveEn: 'Show the goalkeeper setting position, reading the shot and executing the specified save at the ball-contact moment.',
+        beats: [
+          {
+            beatOrder: 1, phaseKey: 'setup',
+            titleAr: 'التمركز ووضعية الاستعداد', titleEn: 'Set Position & Ready Stance',
+            narrationAr: 'يضبط الحارس موقعه أمام المرمى، يخفض مركز ثقله ويتابع الكرة قبل انطلاق التسديدة.',
+            narrationEn: 'The goalkeeper adjusts across goal, lowers the centre of mass and tracks the ball before the shot.',
+            captionAr: 'استعداد الحارس', captionEn: 'Goalkeeper Set',
+            explanationAr: 'وضعية الاستعداد تسمح بالدفع السريع بالقدمين إلى أي جهة.',
+            explanationEn: 'A balanced set position enables a fast push in either direction.',
+            durationShare: 0.28,
+            keyEvents: [
+              { actorId: 'home_gk', action: 'set', pace: 'jockey', summaryEn: 'Set feet, face the ball and prepare to react' },
+              { actorId: 'away_st', action: 'move', pace: 'jog', summaryEn: 'Prepare the shooting action' },
+            ],
+          },
+          {
+            beatOrder: 2, phaseKey: 'progression',
+            titleAr: 'قراءة التسديدة والانطلاق', titleEn: 'Read the Shot & Launch',
+            narrationAr: 'ينطلق المهاجم بالتسديدة، وينقل الحارس وزنه إلى جهة الكرة قبل الدفع والانخفاض نحو مسارها.',
+            narrationEn: 'The striker releases the shot and the goalkeeper transfers weight toward the ball before launching into its path.',
+            captionAr: 'قراءة اتجاه الكرة', captionEn: 'Read the Ball',
+            explanationAr: 'الخطوة التمهيدية والدفع الجانبي يجعلان الارتماء مرتبطاً باتجاه التسديدة.',
+            explanationEn: 'The first step and lateral push must match the direction of the shot.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: 'away_st', action: 'shoot', summaryEn: 'Strike the ball toward the selected side of goal' },
+              { actorId: 'home_gk', action: saveAction, direction, summaryEn: actionTextEn },
+            ],
+          },
+          {
+            beatOrder: 3, phaseKey: 'transition',
+            titleAr: saveAction === 'claim' ? 'تثبيت الكرة وإنهاء الخطر' : 'إبعاد الخطر ومتابعة الكرة',
+            titleEn: saveAction === 'claim' ? 'Secure Possession' : 'Deflect Danger & Recover',
+            narrationAr: saveAction === 'claim'
+              ? 'يضم الحارس الكرة إلى صدره ويثبتها قبل إعادة تنظيم الفريق.'
+              : saveAction === 'punch'
+                ? 'يبعد الحارس الكرة بعيداً عن منطقة الخطر ثم يستعيد توازنه.'
+                : 'يتابع الحارس مسار الكرة المرتدة ويستعيد توازنه استعداداً للمحاولة التالية.',
+            narrationEn: saveAction === 'claim'
+              ? 'The goalkeeper gathers the ball into the chest and secures possession before resetting.'
+              : saveAction === 'punch'
+                ? 'The goalkeeper punches the ball away from danger and recovers balance.'
+                : 'The goalkeeper tracks the rebound and recovers balance for the next phase.',
+            captionAr: 'تصرف بعد التصدي', captionEn: 'Secure the Next Action',
+            explanationAr: 'لا تنتهي الحركة عند ملامسة الكرة؛ يجب أن يثبت الحارس أو يتابع الارتداد.',
+            explanationEn: 'The save is not complete at contact; secure the ball or react to the rebound.',
+            durationShare: 0.38,
+            keyEvents: [
+              { actorId: 'home_cb', action: 'move', pace: 'jog', summaryEn: 'Defender tracks the rebound and protects the box' },
+              { actorId: 'home_gk', action: 'move', pace: 'walk', summaryEn: 'Regain balanced goalkeeper stance' },
+            ],
+          },
+        ],
+      };
+    }
+    case 'defender-tackle-sequence': {
+      const lowerScript = scriptSnippet.toLowerCase();
+      const block = /block|shot|تسديد|منع/.test(lowerScript);
+      const side = /left|يسار/.test(lowerScript) ? 'left' as const : /right|يمين/.test(lowerScript) ? 'right' as const : 'center' as const;
+      return {
+        conceptId,
+        conceptLabelAr: block ? 'إغلاق مسار التسديدة والاعتراض' : 'تدخل دفاعي واستخلاص الكرة',
+        conceptLabelEn: block ? 'Defensive Block & Recovery' : 'Timed Tackle & Ball Recovery',
+        teachingObjectiveAr: block
+          ? 'إظهار اقتراب المدافع وإغلاق زاوية التسديد بجسمه ثم إبعاد الكرة ومواصلة التغطية.'
+          : 'إظهار الاقتراب الدفاعي وخفض مركز الثقل ثم تنفيذ تدخل جانبي بتوقيت وصول الكرة واستخلاصها.',
+        teachingObjectiveEn: block
+          ? 'Show the defender closing the shooting lane, blocking the strike and recovering the loose ball.'
+          : 'Show the defender approaching, lowering the centre of mass and timing a lateral tackle to win possession.',
+        beats: [
+          {
+            beatOrder: 1, phaseKey: 'setup',
+            titleAr: 'المواجهة وتوجيه حامل الكرة', titleEn: 'Close Down & Show Outside',
+            narrationAr: 'يقترب المدافع بخطوات قصيرة ويضبط زاوية جسمه حتى لا يندفع أمام المهاجم.',
+            narrationEn: 'The defender closes with short controlled steps and shapes the body without diving in too early.',
+            captionAr: 'ضبط المسافة الدفاعية', captionEn: 'Defensive Distance',
+            explanationAr: 'المسافة والتوازن أهم من الاندفاع المبكر.',
+            explanationEn: 'Distance and balance matter more than an early lunge.',
+            durationShare: 0.3,
+            keyEvents: [
+              { actorId: 'home_cb', action: 'move', pace: 'jockey', summaryEn: 'Close the ball carrier under control' },
+              { actorId: 'away_st', action: 'dribble', pace: 'jog', summaryEn: 'Carry at the defender to create the duel' },
+            ],
+          },
+          {
+            beatOrder: 2, phaseKey: 'progression',
+            titleAr: block ? 'إغلاق مسار التسديدة' : 'توقيت التدخل واستخلاص الكرة',
+            titleEn: block ? 'Close the Shooting Lane' : 'Time the Tackle',
+            narrationAr: block
+              ? 'يفتح المدافع جسمه ويضع ساقيه وذراعيه في مسار التسديدة دون ترك المهاجم يمر.'
+              : 'عند ابتعاد الكرة عن قدم المهاجم يمد المدافع قدمه إلى المسار ويخفض جسمه خلف التدخل.',
+            narrationEn: block
+              ? 'The defender opens the body and places the legs and arms in the shot lane.'
+              : 'As the ball moves away from the attacker’s foot, the defender reaches into the lane with the body behind the challenge.',
+            captionAr: block ? 'صد التسديدة' : 'توقيت الافتكاك',
+            captionEn: block ? 'Block the Shot' : 'Win the Challenge',
+            explanationAr: 'يجب أن يتزامن التدخل مع ابتعاد الكرة عن قدم الخصم.',
+            explanationEn: 'The defensive action must coincide with the ball leaving the attacker’s immediate control.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: 'home_cb', action: block ? 'block' : 'tackle', direction: side, summaryEn: block ? 'Block the shot at the contact moment' : 'Win the ball with a timed lateral tackle' },
+            ],
+          },
+          {
+            beatOrder: 3, phaseKey: 'transition',
+            titleAr: 'إبعاد الكرة واستعادة التوازن', titleEn: 'Clear the Danger & Recover',
+            narrationAr: 'بعد قطع الكرة يبعدها المدافع نحو المساحة الآمنة ثم يعود إلى خطه الدفاعي.',
+            narrationEn: 'After the challenge, the defender clears toward a safe area and recovers the defensive line.',
+            captionAr: 'إبعاد الخطر', captionEn: 'Clear & Recover',
+            explanationAr: 'استخلاص الكرة لا يكفي إذا بقيت في منطقة الخطر.',
+            explanationEn: 'Winning the ball is not enough if it remains in the danger area.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: 'home_cb', action: 'clear', direction: 'high', summaryEn: 'Clear the ball away from the danger zone' },
+              { actorId: 'home_gk', action: 'set', summaryEn: 'Hold the covering position behind the defender' },
+            ],
+          },
+        ],
+      };
+    }
     case 'third-man-penetration':
       return {
         conceptId,
@@ -1050,6 +1206,8 @@ export async function analyzeFootballScriptWithAi(params: {
       'central-switch-and-shoot',
       'press-escape-231',
       'press-escape-222',
+      'goalkeeper-save-sequence',
+      'defender-tackle-sequence',
     ];
     const resolvedConcept =
       a.conceptId && validConceptIds.includes(a.conceptId)
