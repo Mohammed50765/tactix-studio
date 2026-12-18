@@ -6,6 +6,7 @@ import {
   createInitialFootLockState,
   FootLockState,
   FootLockStepResult,
+  TwoBoneLegIKResult,
   solveTwoBoneLegIK,
   updateFootContactLockState,
 } from './footIkMath';
@@ -51,6 +52,24 @@ export class RuntimeFootIKSolver {
     blendedTargetAnkle: { x: 0, y: 0, z: 0 },
     ankleHeightAboveGroundM: 0,
     groundBlend: 0,
+  };
+  private readonly leftLegSolveScratch: TwoBoneLegIKResult = {
+    solvedKneePos: { x: 0, y: 0, z: 0 },
+    solvedAnklePos: { x: 0, y: 0, z: 0 },
+    upperLength: 0,
+    lowerLength: 0,
+    targetDistance: 0,
+    kneeAngleDeg: 0,
+    reachable: false,
+  };
+  private readonly rightLegSolveScratch: TwoBoneLegIKResult = {
+    solvedKneePos: { x: 0, y: 0, z: 0 },
+    solvedAnklePos: { x: 0, y: 0, z: 0 },
+    upperLength: 0,
+    lowerLength: 0,
+    targetDistance: 0,
+    kneeAngleDeg: 0,
+    reachable: false,
   };
   private smoothedPelvisOffsetM = 0;
 
@@ -682,7 +701,8 @@ export class RuntimeFootIKSolver {
           this.leftLeg.knee.getAbsolutePosition(),
           this.leftLeg.ankle.getAbsolutePosition(),
           this.tmpLeftTarget,
-          forwardPole
+          forwardPole,
+          this.leftLegSolveScratch
         );
         this.aimBoneTowardWorldTarget(this.leftLeg.hip, this.leftLeg.knee, solvedL.solvedKneePos, leftBlend);
         this.aimBoneTowardWorldTarget(this.leftLeg.knee, this.leftLeg.ankle, solvedL.solvedAnklePos, leftBlend);
@@ -746,7 +766,8 @@ export class RuntimeFootIKSolver {
           this.rightLeg.knee.getAbsolutePosition(),
           this.rightLeg.ankle.getAbsolutePosition(),
           this.tmpRightTarget,
-          forwardPole
+          forwardPole,
+          this.rightLegSolveScratch
         );
         this.aimBoneTowardWorldTarget(this.rightLeg.hip, this.rightLeg.knee, solvedR.solvedKneePos, rightBlend);
         this.aimBoneTowardWorldTarget(this.rightLeg.knee, this.rightLeg.ankle, solvedR.solvedAnklePos, rightBlend);

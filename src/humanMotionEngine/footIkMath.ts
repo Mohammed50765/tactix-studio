@@ -34,40 +34,6 @@ export interface FootLockStepResult {
   groundBlend: number;
 }
 
-function sub(a: Vec3Like, b: Vec3Like): Vec3Like {
-  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
-}
-
-function add(a: Vec3Like, b: Vec3Like): Vec3Like {
-  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
-}
-
-function scale(v: Vec3Like, s: number): Vec3Like {
-  return { x: v.x * s, y: v.y * s, z: v.z * s };
-}
-
-function dot(a: Vec3Like, b: Vec3Like): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-function cross(a: Vec3Like, b: Vec3Like): Vec3Like {
-  return {
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  };
-}
-
-function len(v: Vec3Like): number {
-  return Math.hypot(v.x, v.y, v.z);
-}
-
-function normalize(v: Vec3Like): Vec3Like {
-  const l = len(v);
-  if (l < 1e-7) return { x: 0, y: 1, z: 0 };
-  return { x: v.x / l, y: v.y / l, z: v.z / l };
-}
-
 /**
  * Analytical Law-of-Cosines Two-Bone Leg IK Solver (Hip -> Knee -> Ankle).
  * Enforces anatomical knee flexion limits so the leg never hyperextends or bends backwards.
@@ -77,64 +43,114 @@ export function solveTwoBoneLegIK(
   kneePos: Vec3Like,
   anklePos: Vec3Like,
   targetAnklePos: Vec3Like,
-  poleForwardDir: Vec3Like
+  poleForwardDir: Vec3Like,
+  out?: TwoBoneLegIKResult
 ): TwoBoneLegIKResult {
-  const upperVec = sub(kneePos, hipPos);
-  const lowerVec = sub(anklePos, kneePos);
-  const L1 = Math.max(0.05, len(upperVec));
-  const L2 = Math.max(0.05, len(lowerVec));
+  const upperX = kneePos.x - hipPos.x;
+  const upperY = kneePos.y - hipPos.y;
+  const upperZ = kneePos.z - hipPos.z;
+  const lowerX = anklePos.x - kneePos.x;
+  const lowerY = anklePos.y - kneePos.y;
+  const lowerZ = anklePos.z - kneePos.z;
+  const L1 = Math.max(0.05, Math.hypot(upperX, upperY, upperZ));
+  const L2 = Math.max(0.05, Math.hypot(lowerX, lowerY, lowerZ));
 
-  const toTarget = sub(targetAnklePos, hipPos);
-  const rawDist = len(toTarget);
+  const toTargetX = targetAnklePos.x - hipPos.x;
+  const toTargetY = targetAnklePos.y - hipPos.y;
+  const toTargetZ = targetAnklePos.z - hipPos.z;
+  const rawDist = Math.hypot(toTargetX, toTargetY, toTargetZ);
 
-  // Clamp reach safely within [minReach, maxReach] to avoid straight-line hyperextension singularity
+  // Clamp reach safely within [minReach, maxReach] to avoid straight-line hyperextension singularity.
   const maxReach = (L1 + L2) * 0.992;
   const minReach = Math.max(Math.abs(L1 - L2) + 0.04, (L1 + L2) * 0.22);
   const clampedDist = Math.max(minReach, Math.min(maxReach, rawDist));
   const reachable = rawDist <= maxReach && rawDist >= minReach;
 
-  const dir = rawDist > 1e-6 ? scale(toTarget, 1 / rawDist) : { x: 0, y: -1, z: 0 };
-  const solvedAnklePos = add(hipPos, scale(dir, clampedDist));
+  const invRawDist = rawDist > 1e-6 ? 1 / rawDist : 0;
+  const dirX = rawDist > 1e-6 ? toTargetX * invRawDist : 0;
+  const dirY = rawDist > 1e-6 ? toTargetY * invRawDist : -1;
+  const dirZ = rawDist > 1e-6 ? toTargetZ * invRawDist : 0;
+  const solvedAnkleX = hipPos.x + dirX * clampedDist;
+  const solvedAnkleY = hipPos.y + dirY * clampedDist;
+  const solvedAnkleZ = hipPos.z + dirZ * clampedDist;
 
-  // Law of Cosines for hip interior angle alpha (between hip->target and hip->knee)
+  // Law of Cosines for hip interior angle alpha (between hip->target and hip->knee).
   const cosAlpha = Math.max(
     -1,
     Math.min(1, (L1 * L1 + clampedDist * clampedDist - L2 * L2) / (2 * L1 * clampedDist))
   );
   const alpha = Math.acos(cosAlpha);
 
-  // Law of Cosines for knee interior angle gamma
+  // Law of Cosines for knee interior angle gamma.
   const cosGamma = Math.max(
     -1,
     Math.min(1, (L1 * L1 + L2 * L2 - clampedDist * clampedDist) / (2 * L1 * L2))
   );
-  const kneeAngleDeg = Number(((Math.acos(cosGamma) * 180) / Math.PI).toFixed(2));
+  const kneeAngleDeg = Math.round(((Math.acos(cosGamma) * 180) / Math.PI) * 100) / 100;
 
-  // Project pole direction orthogonal to hip->target axis so knee bends forward anatomically
-  const poleNorm = normalize(poleForwardDir);
-  const projOnDir = scale(dir, dot(poleNorm, dir));
-  let bendNormal = sub(poleNorm, projOnDir);
-  if (len(bendNormal) < 1e-4) {
-    // Fallback perpendicular vector if leg points straight along pole direction
-    const fallbackUp = Math.abs(dir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
-    bendNormal = cross(dir, fallbackUp);
+  // Project the normalized pole direction onto the plane perpendicular to hip->target.
+  const poleLength = Math.hypot(poleForwardDir.x, poleForwardDir.y, poleForwardDir.z);
+  const poleX = poleLength > 1e-7 ? poleForwardDir.x / poleLength : 0;
+  const poleY = poleLength > 1e-7 ? poleForwardDir.y / poleLength : 1;
+  const poleZ = poleLength > 1e-7 ? poleForwardDir.z / poleLength : 0;
+  const poleDotDir = poleX * dirX + poleY * dirY + poleZ * dirZ;
+  let bendX = poleX - dirX * poleDotDir;
+  let bendY = poleY - dirY * poleDotDir;
+  let bendZ = poleZ - dirZ * poleDotDir;
+  let bendLength = Math.hypot(bendX, bendY, bendZ);
+
+  if (bendLength < 1e-4) {
+    // Fallback perpendicular vector if leg points straight along pole direction.
+    if (Math.abs(dirY) < 0.9) {
+      bendX = -dirZ;
+      bendY = 0;
+      bendZ = dirX;
+    } else {
+      bendX = 0;
+      bendY = dirZ;
+      bendZ = -dirY;
+    }
+    bendLength = Math.hypot(bendX, bendY, bendZ);
   }
-  bendNormal = normalize(bendNormal);
+  if (bendLength > 1e-7) {
+    const invBendLength = 1 / bendLength;
+    bendX *= invBendLength;
+    bendY *= invBendLength;
+    bendZ *= invBendLength;
+  } else {
+    bendX = 0;
+    bendY = 1;
+    bendZ = 0;
+  }
 
-  // Reconstruct solved knee position along plane (dir, bendNormal)
-  const alongTarget = scale(dir, Math.cos(alpha) * L1);
-  const alongBend = scale(bendNormal, Math.sin(alpha) * L1);
-  const solvedKneePos = add(hipPos, add(alongTarget, alongBend));
+  // Reconstruct solved knee position along plane (dir, bendNormal).
+  const alongTargetScale = Math.cos(alpha) * L1;
+  const alongBendScale = Math.sin(alpha) * L1;
+  const solvedKneeX = hipPos.x + dirX * alongTargetScale + bendX * alongBendScale;
+  const solvedKneeY = hipPos.y + dirY * alongTargetScale + bendY * alongBendScale;
+  const solvedKneeZ = hipPos.z + dirZ * alongTargetScale + bendZ * alongBendScale;
 
-  return {
-    solvedKneePos,
-    solvedAnklePos,
-    upperLength: L1,
-    lowerLength: L2,
-    targetDistance: clampedDist,
-    kneeAngleDeg,
-    reachable,
+  const result = out ?? {
+    solvedKneePos: { x: 0, y: 0, z: 0 },
+    solvedAnklePos: { x: 0, y: 0, z: 0 },
+    upperLength: 0,
+    lowerLength: 0,
+    targetDistance: 0,
+    kneeAngleDeg: 0,
+    reachable: false,
   };
+  result.solvedKneePos.x = solvedKneeX;
+  result.solvedKneePos.y = solvedKneeY;
+  result.solvedKneePos.z = solvedKneeZ;
+  result.solvedAnklePos.x = solvedAnkleX;
+  result.solvedAnklePos.y = solvedAnkleY;
+  result.solvedAnklePos.z = solvedAnkleZ;
+  result.upperLength = L1;
+  result.lowerLength = L2;
+  result.targetDistance = clampedDist;
+  result.kneeAngleDeg = kneeAngleDeg;
+  result.reachable = reachable;
+  return result;
 }
 
 export function createInitialFootLockState(): FootLockState {

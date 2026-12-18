@@ -640,6 +640,30 @@ test('Analytical Two-Bone Leg IK solves anatomical knee flexion, stance-foot loc
   assert.ok(Math.abs(solvedL1 - solved.upperLength) < 1e-4);
   assert.ok(Math.abs(solvedL2 - solved.lowerLength) < 1e-4);
 
+  const ikScratch = {
+    solvedKneePos: { x: 0, y: 0, z: 0 },
+    solvedAnklePos: { x: 0, y: 0, z: 0 },
+    upperLength: 0,
+    lowerLength: 0,
+    targetDistance: 0,
+    kneeAngleDeg: 0,
+    reachable: false,
+  };
+  const scratchKneeRef = ikScratch.solvedKneePos;
+  const scratchAnkleRef = ikScratch.solvedAnklePos;
+  const reusedSolved = solveTwoBoneLegIK(
+    hip,
+    knee,
+    ankle,
+    { x: 0.1, y: 0.24, z: 0.05 },
+    { x: 0, y: 0, z: 1 },
+    ikScratch
+  );
+  assert.strictEqual(reusedSolved, ikScratch);
+  assert.strictEqual(reusedSolved.solvedKneePos, scratchKneeRef);
+  assert.strictEqual(reusedSolved.solvedAnklePos, scratchAnkleRef);
+  assert.deepEqual(reusedSolved, solved, 'reused IK output must match the allocation-based reference');
+
   // Stance-foot lock hysteresis: enters lock when low & slow, releases smoothly on swing lift
   let lock = createInitialFootLockState();
   const planted = updateFootContactLockState({
