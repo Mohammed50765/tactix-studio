@@ -296,15 +296,22 @@ export async function exportHumanMotion3DVideo(
     }
   };
 
-  // Try MAYDAN's WebCodecs + mp4-muxer H.264 pipeline first
+  // Try MAYDAN's WebCodecs + mp4-muxer H.264 pipeline first.
+  // If the browser cannot encode the requested audio format, prefer the real-time
+  // MediaRecorder path below so narration/SFX can still be captured as a live audio track.
   const selectedVideoConfig = await resolveSupportedH264Config(width, height, fps);
-  if (selectedVideoConfig) {
-    const audioBuffer = options.audioBuffer ?? null;
-    const audioChannels = audioBuffer ? (Math.min(2, Math.max(1, audioBuffer.numberOfChannels)) as 1 | 2) : 1;
-    const audioSampleRate = audioBuffer ? audioBuffer.sampleRate || EXPORT_AUDIO_SAMPLE_RATE : EXPORT_AUDIO_SAMPLE_RATE;
-    const resolvedAudio = audioBuffer
-      ? await resolveSupportedAudioConfig(audioSampleRate, audioChannels)
-      : null;
+  const audioBuffer = options.audioBuffer ?? null;
+  const audioChannels = audioBuffer
+    ? (Math.min(2, Math.max(1, audioBuffer.numberOfChannels)) as 1 | 2)
+    : 1;
+  const audioSampleRate = audioBuffer
+    ? audioBuffer.sampleRate || EXPORT_AUDIO_SAMPLE_RATE
+    : EXPORT_AUDIO_SAMPLE_RATE;
+  const resolvedAudio = audioBuffer
+    ? await resolveSupportedAudioConfig(audioSampleRate, audioChannels)
+    : null;
+
+  if (selectedVideoConfig && (!audioBuffer || resolvedAudio)) {
 
     const target = new ArrayBufferTarget();
     const muxer = new Muxer({
@@ -413,11 +420,64 @@ export async function exportHumanMotion3DVideo(
     throw new Error('Browser supports neither WebCodecs nor MediaRecorder video export.');
   }
 
-  const stream = offscreen.captureStream(fps);
+  const videoStream = offscreen.captureStream(fps);
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 });
+
+  let audioContext: AudioContext | null = null;
+  let audioSource: AudioBufferSourceNode | null = null;
+  let audioStream: MediaStream | null = null;
+  let recordingStream = videoStream;
+  let audioIncluded = false;
+
+  if (audioBuffer && typeof AudioContext !== 'undefined') {
+    try {
+      audioContext = new AudioContext();
+      await audioContext.resume();
+      const destination = audioContext.createMediaStreamDestination();
+      audioStream = destination.stream;
+      audioSource = audioContext.createBufferSource();
+      audioSource.buffer = audioBuffer;
+      audioSource.connect(destination);
+      recordingStream = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioStream.getAudioTracks(),
+      ]);
+    } catch {
+      audioSource = null;
+      audioStream?.getTracks().forEach((track) => track.stop());
+      audioStream = null;
+      if (audioContext) {
+        await audioContext.close().catch(() => undefined);
+        audioContext = null;
+      }
+      recordingStream = videoStream;
+    }
+  }
+
+  const recorderOptions = { mimeType, videoBitsPerSecond: 4_500_000 };
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(recordingStream, recorderOptions);
+  } catch (error) {
+    // Some browsers reject mixed MediaStreams; fall back to video-only rather than failing export.
+    audioStream?.getTracks().forEach((track) => track.stop());
+    audioStream = null;
+    audioSource = null;
+    if (audioContext) {
+      await audioContext.close().catch(() => undefined);
+      audioContext = null;
+    }
+    recordingStream = videoStream;
+    try {
+      recorder = new MediaRecorder(recordingStream, recorderOptions);
+    } catch {
+      videoStream.getTracks().forEach((track) => track.stop());
+      throw error;
+    }
+  }
+
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
     if (ev.data.size > 0) chunks.push(ev.data);
@@ -426,26 +486,58 @@ export async function exportHumanMotion3DVideo(
   const stopped = new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
   });
-  recorder.start(200);
+  let recorderStarted = false;
+  try {
+    recorder.start(200);
+    recorderStarted = true;
+    if (audioSource && audioBuffer) {
+      try {
+        const clipDuration = Math.min(durationSec, audioBuffer.duration);
+        if (clipDuration > 0) {
+          audioSource.start(0, 0, clipDuration);
+          audioIncluded = true;
+        }
+      } catch {
+        audioIncluded = false;
+      }
+    }
 
-  for (let i = 0; i < totalFrames; i++) {
-    renderDeterministic(i);
-    blitCanvasCover(options.canvas, ctx, width, height);
-    if (options.renderOverlay) {
-      options.renderOverlay(ctx, width, height, i / fps);
+    for (let i = 0; i < totalFrames; i++) {
+      renderDeterministic(i);
+      blitCanvasCover(options.canvas, ctx, width, height);
+      if (options.renderOverlay) {
+        options.renderOverlay(ctx, width, height, i / fps);
+      }
+      if (i % 6 === 0 || i === totalFrames - 1) {
+        options.onProgress?.(
+          Math.round(((i + 1) / totalFrames) * 100),
+          `Recording WebM (${i + 1}/${totalFrames})`
+        );
+      }
+      await new Promise((r) => setTimeout(r, Math.round(1000 / fps)));
     }
-    if (i % 6 === 0 || i === totalFrames - 1) {
-      options.onProgress?.(
-        Math.round(((i + 1) / totalFrames) * 100),
-        `Recording WebM (${i + 1}/${totalFrames})`
-      );
+
+    recorder.stop();
+    recorderStarted = false;
+    await stopped;
+  } finally {
+    if (recorderStarted && recorder.state !== 'inactive') {
+      recorder.stop();
+      await stopped;
     }
-    await new Promise((r) => setTimeout(r, Math.round(1000 / fps)));
+    try {
+      audioSource?.stop();
+    } catch {
+      // The audio buffer may already have completed naturally.
+    }
+    recordingStream.getTracks().forEach((track) => track.stop());
+    if (audioStream && audioStream !== recordingStream) {
+      audioStream.getTracks().forEach((track) => track.stop());
+    }
+    if (audioContext) {
+      await audioContext.close().catch(() => undefined);
+    }
   }
-
-  recorder.stop();
-  await stopped;
-  stream.getTracks().forEach((t) => t.stop());
 
   const blob = new Blob(chunks, { type: mimeType });
   return {
@@ -458,6 +550,6 @@ export async function exportHumanMotion3DVideo(
     fps,
     durationSec,
     frameCount: totalFrames,
-    audioIncluded: false,
+    audioIncluded,
   };
 }
