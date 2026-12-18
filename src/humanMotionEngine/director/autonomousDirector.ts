@@ -469,6 +469,7 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
   // These commands are deliberately additive to the authored choreography so a narrated save,
   // claim, punch, tackle, block or clearance cannot remain narration-only.
   const specialActionType: Partial<Record<string, SceneGraphActionNode['type']>> = {
+    pass: 'pass',
     set: 'goalkeeper_set',
     save: 'goalkeeper_save',
     claim: 'goalkeeper_claim',
