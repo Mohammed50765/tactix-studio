@@ -229,6 +229,41 @@ function trimAudioBufferToDuration(
 }
 
 
+interface CanvasCaptureHandle {
+  stream: MediaStream;
+  requestFrame: () => void;
+}
+
+/**
+ * Prefer manual canvas capture so one explicit request maps to one rendered frame.
+ * Older browsers fall back to the native frame-rate capture behavior.
+ */
+function createCanvasCaptureHandle(
+  canvas: HTMLCanvasElement,
+  fps: 30 | 60
+): CanvasCaptureHandle {
+  try {
+    const manualStream = canvas.captureStream(0);
+    const manualTrack = manualStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+    if (manualTrack && typeof manualTrack.requestFrame === 'function') {
+      return {
+        stream: manualStream,
+        requestFrame: () => manualTrack.requestFrame?.call(manualTrack),
+      };
+    }
+    manualStream.getTracks().forEach((track) => track.stop());
+  } catch {
+    // Fall through to timed automatic capture on browsers without manual frame requests.
+  }
+
+  return {
+    stream: canvas.captureStream(fps),
+    requestFrame: () => undefined,
+  };
+}
+
 /**
  * Exports a deterministic 3D tactical video directly from the Babylon.js canvas, reusing MAYDAN's
  * H.264 WebCodecs + mp4-muxer pipeline with automatic MediaRecorder fallback.
@@ -369,7 +404,8 @@ export async function exportHumanMotion3DVideo(
     throw new Error('Browser supports neither WebCodecs nor MediaRecorder video export.');
   }
 
-  const videoStream = offscreen.captureStream(fps);
+  const captureHandle = createCanvasCaptureHandle(offscreen, fps);
+  const videoStream = captureHandle.stream;
   const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
@@ -458,6 +494,7 @@ export async function exportHumanMotion3DVideo(
       if (options.renderOverlay) {
         options.renderOverlay(ctx, width, height, i / fps);
       }
+      captureHandle.requestFrame();
       if (i % 6 === 0 || i === totalFrames - 1) {
         options.onProgress?.(
           Math.round(((i + 1) / totalFrames) * 100),
@@ -493,6 +530,9 @@ export async function exportHumanMotion3DVideo(
   }
 
   const blob = new Blob(chunks, { type: mimeType });
+  if (blob.size === 0) {
+    throw new Error('MediaRecorder stopped without producing WebM data.');
+  }
   return {
     blob,
     filename: `${baseName}.webm`,
