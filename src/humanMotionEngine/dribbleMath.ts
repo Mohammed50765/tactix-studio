@@ -54,17 +54,17 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
   ];
   const safeInput: DribbleStepInput = {
     ...input,
-    style: supportedStyles.includes(safeInput.style) ? safeInput.style : 'close-control',
-    ownerSpeedMps: safeNumber(safeInput.ownerSpeedMps, 0, 0, 8.4),
-    turnRateDegPerSec: safeNumber(safeInput.turnRateDegPerSec, 0, -360, 360),
-    stridePhase: safeNumber(safeInput.stridePhase, 0, 0, 1),
-    forwardDistM: safeNumber(safeInput.forwardDistM, 0, -20, 20),
-    lateralDistM: safeNumber(safeInput.lateralDistM, 0, -20, 20),
-    nearestOpponentDistM: safeNumber(safeInput.nearestOpponentDistM, 100, 0, 100),
-    nearestOpponentLatSign: safeNumber(safeInput.nearestOpponentLatSign, 0, -1, 1),
-    activeRightSide: safeInput.activeRightSide === true,
-    rightFootTouchWindow: safeInput.rightFootTouchWindow === true,
-    leftFootTouchWindow: safeInput.leftFootTouchWindow === true,
+    style: supportedStyles.includes(input.style) ? input.style : 'close-control',
+    ownerSpeedMps: safeNumber(input.ownerSpeedMps, 0, 0, 8.4),
+    turnRateDegPerSec: safeNumber(input.turnRateDegPerSec, 0, -360, 360),
+    stridePhase: safeNumber(input.stridePhase, 0, 0, 1),
+    forwardDistM: safeNumber(input.forwardDistM, 0, -20, 20),
+    lateralDistM: safeNumber(input.lateralDistM, 0, -20, 20),
+    nearestOpponentDistM: safeNumber(input.nearestOpponentDistM, 100, 0, 100),
+    nearestOpponentLatSign: safeNumber(input.nearestOpponentLatSign, 0, -1, 1),
+    activeRightSide: input.activeRightSide === true,
+    rightFootTouchWindow: input.rightFootTouchWindow === true,
+    leftFootTouchWindow: input.leftFootTouchWindow === true,
   };
   const speedFrac = Math.min(1, safeInput.ownerSpeedMps / 8.4);
   const alternatingSign = safeInput.leftFootTouchWindow ? -0.14 : safeInput.rightFootTouchWindow ? 0.14 : 0.08;
