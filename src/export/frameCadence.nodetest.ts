@@ -11,7 +11,7 @@ test('frame deadlines land on exact one-second boundaries at 30fps and 60fps', (
 });
 
 test('frame delay is calculated from absolute deadlines and catches up without accumulating drift', () => {
-  assert.equal(computeFrameDelayMs(500, 0, 60, 512.5), 1_000 / 60 - 12.5);
+  assert.ok(Math.abs(computeFrameDelayMs(500, 0, 60, 512.5) - (1_000 / 60 - 12.5)) < 1e-9);
   assert.equal(computeFrameDelayMs(500, 1, 60, 535), 0);
   assert.equal(computeFrameDelayMs(0, 29, 30, 975), 25);
 });
