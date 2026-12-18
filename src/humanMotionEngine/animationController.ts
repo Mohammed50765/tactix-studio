@@ -850,6 +850,10 @@ export class AnimationController {
     return this.currentNormalizedTime;
   }
 
+  public hasClipForState(state: HumanLocomotionState): boolean {
+    return this.clips.some((clip) => clip.mappedState === state);
+  }
+
   public getActiveOneShotState(
     out?: {
       state: FootballOneShotState | null;
