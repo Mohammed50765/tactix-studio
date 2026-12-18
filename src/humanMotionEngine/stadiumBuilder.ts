@@ -740,6 +740,79 @@ export function buildMaydanArena(params: {
   ownedMaterials.push(plazaMat);
   ownedMeshes.push(plaza);
 
+  // 2b) Distant illuminated city + orbital access road: gives the exterior camera a real setting.
+  const accessRoad = buildOvalLoftMesh(
+    'maydan_outer_access_road',
+    [
+      { rx: 112, rz: 132, y: -0.012, vCoord: 0 },
+      { rx: 94, rz: 114, y: -0.012, vCoord: 1 },
+    ],
+    budgets.ovalSegments,
+    3,
+    false,
+    scene
+  );
+  const roadMat = new StandardMaterial('mat_maydan_outer_access_road', scene);
+  roadMat.diffuseColor = Color3.FromHexString('#252A32');
+  roadMat.specularColor = new Color3(0.22, 0.22, 0.24);
+  accessRoad.parent = rootNode;
+  accessRoad.material = roadMat;
+  accessRoad.isPickable = false;
+  ownedMeshes.push(accessRoad);
+  ownedMaterials.push(roadMat);
+
+  const cityWindowTex = new DynamicTexture('maydan_city_window_texture', { width: 256, height: 512 }, scene, true);
+  const cityCtx = cityWindowTex.getContext() as unknown as CanvasRenderingContext2D;
+  cityCtx.fillStyle = '#17202D';
+  cityCtx.fillRect(0, 0, 256, 512);
+  for (let y = 12; y < 500; y += 24) {
+    for (let x = 8; x < 250; x += 22) {
+      const lit = ((x * 13 + y * 7) % 11) > 3;
+      cityCtx.fillStyle = lit ? 'rgba(255,190,105,0.88)' : 'rgba(70,91,116,0.28)';
+      cityCtx.fillRect(x, y, 8, 12);
+    }
+  }
+  cityWindowTex.update();
+  cityWindowTex.wrapU = Texture.WRAP_ADDRESSMODE;
+  cityWindowTex.wrapV = Texture.WRAP_ADDRESSMODE;
+  cityWindowTex.uScale = 1;
+  cityWindowTex.vScale = 2;
+  ownedTextures.push(cityWindowTex);
+
+  const cityMat = new StandardMaterial('mat_maydan_distant_city', scene);
+  cityMat.diffuseTexture = cityWindowTex;
+  cityMat.emissiveTexture = cityWindowTex;
+  cityMat.emissiveColor = new Color3(0.48, 0.34, 0.19);
+  cityMat.specularColor = new Color3(0.08, 0.09, 0.12);
+  cityMat.backFaceCulling = false;
+  ownedMaterials.push(cityMat);
+
+  const cityBlocks: Mesh[] = [];
+  for (let i = 0; i < 64; i++) {
+    const angle = (i / 64) * Math.PI * 2;
+    const radial = 119 + ((i * 37) % 23);
+    const width = 3.2 + ((i * 17) % 7);
+    const depth = 3.5 + ((i * 29) % 8);
+    const height = 5.5 + ((i * 31) % 22);
+    const building = MeshBuilder.CreateBox(
+      'maydan_city_block_' + i,
+      { width, height, depth },
+      scene
+    );
+    building.position.set(Math.cos(angle) * radial, height * 0.5 - 0.02, Math.sin(angle) * radial);
+    building.rotation.y = -angle + 0.18;
+    cityBlocks.push(building);
+  }
+  const mergedCity = Mesh.MergeMeshes(cityBlocks, true, true, undefined, false, false);
+  if (mergedCity) {
+    mergedCity.name = 'maydan_distant_illuminated_city';
+    mergedCity.parent = rootNode;
+    mergedCity.material = cityMat;
+    mergedCity.isPickable = false;
+    ownedMeshes.push(mergedCity);
+  }
+
+
   const apronFloor = MeshBuilder.CreateDisc(
     'maydan_arena_apron',
     { radius: 1, tessellation: budgets.ovalSegments },
@@ -922,8 +995,6 @@ export function buildMaydanArena(params: {
   }
 
   // 6) Faceted Geometric Diagrid Roof Canopy + Oval Oculus + Floodlight Crown
-  const roofTex = createRoofDiagridTexture(scene);
-  ownedTextures.push(roofTex);
   const roofMat = new StandardMaterial('mat_maydan_roof_diagrid', scene);
   const roofFacetTex = createFacetedMetalTexture(scene, true);
   ownedTextures.push(roofFacetTex);
