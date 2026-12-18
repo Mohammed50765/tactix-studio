@@ -136,7 +136,10 @@ export function inferActionExecutionMetadata(
     return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Defensive Shot Block + Ball Deflection' };
   }
   if (cmd.type === 'defender_clear') {
-    return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick + High Defensive Clearance' };
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'MAYDAN Dedicated Defensive Clearance Pose + Timed Ball Strike' };
+  }
+  if (cmd.type === 'header') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'MAYDAN Aerial Jump + Neck/Head Impact Pose + Head-Height Ball Impulse' };
   }
   if (cmd.type === 'shoot') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick (@0.634)' };
