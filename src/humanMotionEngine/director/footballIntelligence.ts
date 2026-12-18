@@ -80,20 +80,12 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
     labelAr: 'ضربة رأسية (لا يوجد مقطع التقط حركي مجاني؛ تم تكييف اللقطة لتمريرة/إنهاء أرضي)',
   },
   {
-    pattern: /sliding\s+tackle|slide\s+tackle|زحلقة|تدخل\s+زاحف|انزلاق\s+دفاعي/i,
-    labelEn: 'Sliding tackle mocap clip (not available in free CMU/CC0 pack; adapted to upright press & interception)',
-    labelAr: 'تدخل زاحف (غير متوفر في الحزم المجانية؛ تم تكييفه لضغط وقطع تمريرة وقوفاً)',
-  },
   {
     pattern: /bicycle|overhead\s+kick|مقصية|دبل\s+كيك|scorpion/i,
     labelEn: 'Acrobatic overhead kick (unsupported; adapted to standard instep strike)',
     labelAr: 'ركلة مقصية (غير مدعومة؛ تم تكييفها لتسديدة مباشرة بالقدم)',
   },
   {
-    pattern: /goalkeeper\s+dive|gk\s+save|تصدّي\s+الحارس|ارتماء\s+الحارس/i,
-    labelEn: 'Goalkeeper dive save mocap clip (not available in free CMU/CC0 pack)',
-    labelAr: 'ارتماء الحارس (غير متوفر في حزم الالتقاط المجانية)',
-  },
 ];
 
 function detectFormation(text: string): { home: string; away: string } {
@@ -116,10 +108,10 @@ function detectConcept(text: string): {
   const lower = text.toLowerCase();
   const uncertainties: string[] = [];
 
-  if (/goalkeeper|goal\\s*keeper|\\bgk\\b|keeper|حارس|حارس\\s*المرمى|تصد[يّ]\\s*الحارس|ارتماء\\s*الحارس|التقاط\\s*الحارس/i.test(lower)) {
+  if (/goalkeeper|goal\s*keeper|\bgk\b|keeper|حارس|حارس\s*المرمى|تصد[يّ]\s*الحارس|ارتماء\s*الحارس|التقاط\s*الحارس/i.test(lower)) {
     return { conceptId: 'goalkeeper-save-sequence', confidence: 'high', uncertainties };
   }
-  if (/sliding\\s*tackle|slide\\s*tackle|\\btackle\\b|defender\\s*block|block\\s*the\\s*shot|تدخل\\s*زاحف|زحلقة|تدخل\\s*دفاعي|منع\\s*التسديدة|صد\\s*التسديدة/i.test(lower)) {
+  if (/sliding\s*tackle|slide\s*tackle|\btackle\b|defender\s*block|block\s*the\s*shot|تدخل\s*زاحف|زحلقة|تدخل\s*دفاعي|منع\s*التسديدة|صد\s*التسديدة/i.test(lower)) {
     return { conceptId: 'defender-tackle-sequence', confidence: 'high', uncertainties };
   }
   if (/(?:^|[\s(])2-2-2(?=$|[\s),.،])/i.test(lower)) {
@@ -1093,7 +1085,7 @@ export function analyzeFootballScriptDeterministic(params: {
   const { conceptId, confidence, uncertainties } = detectConcept(script);
   const roles = buildRolesForConcept(conceptId);
   const snippet = script.slice(0, 96).replace(/\s+/g, ' ').trim();
-  const template = buildTemplateCopy(conceptId, snippet, roles);
+  const template = buildTemplateCopy(conceptId, script, roles);
 
   const unsupportedRequests: string[] = [];
   for (const d of UNSUPPORTED_ACTION_DETECTORS) {
