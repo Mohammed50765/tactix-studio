@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "TACTIX Studio — تكتيكس ستوديو",
-  "short_name": "TACTIX",
-  "description": "محرك إنتاج ريلز تكتيكات كرة القدم 1080x1920 بسرعة 60fps مع تعليق صوتي وثائقي عربي وتصدير MP4.",
+  "name": "MAYDAN — Football Tactical Studio",
+  "short_name": "MAYDAN",
+  "description": "استوديو MAYDAN لتحليل تكتيكات كرة القدم وإنتاج مشاهد 3D وريلز بتعليق صوتي وتصدير MP4.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

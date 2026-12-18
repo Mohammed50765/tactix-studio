@@ -1447,7 +1447,7 @@ Rules:
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TACTIX Studio server running on http://localhost:${PORT}`);
+    console.log(`MAYDAN Studio server running on http://localhost:${PORT}`);
   });
 }
 

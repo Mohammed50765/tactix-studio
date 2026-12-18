@@ -1,6 +1,6 @@
 {
-  "name": "Remix Tactix Studio",
-  "description": "High-performance web engine for creating professional, cinematic tactical football analysis Reels with zero-lag vertical video rendering.",
+  "name": "MAYDAN — Football Tactical Studio",
+  "description": "استوديو تكتيكي لكرة القدم لإنشاء المشاهد ثلاثية الأبعاد بلاعبي كرة قدم بلا ملامح وجه، وإخراج سيناريوهات تكتيكية، وتعليق عربي وإنجليزي، وصوت ومؤثرات، وتصدير فيديو MP4.",
   "requestFramePermissions": [
     "microphone"
   ],
