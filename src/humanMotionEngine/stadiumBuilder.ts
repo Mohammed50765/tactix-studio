@@ -565,17 +565,113 @@ function createGoalNetTexture(scene: Scene): DynamicTexture {
   return tex;
 }
 
+
+function createFacetedMetalTexture(scene: Scene, roof = false): DynamicTexture {
+  const tex = new DynamicTexture(roof ? 'maydan_silver_faceted_roof_tex' : 'maydan_obsidian_facade_facets_tex', { width: 1024, height: 512 }, scene, true);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.anisotropicFilteringLevel = 8;
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  const w = 1024;
+  const h = 512;
+  const base = ctx.createLinearGradient(0, 0, 0, h);
+  if (roof) {
+    base.addColorStop(0, '#AEB8C7');
+    base.addColorStop(0.42, '#687486');
+    base.addColorStop(1, '#263142');
+  } else {
+    base.addColorStop(0, '#303B4B');
+    base.addColorStop(0.48, '#151D2A');
+    base.addColorStop(1, '#080D16');
+  }
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+  const cols = 32;
+  const rows = 12;
+  const cw = w / cols;
+  const ch = h / rows;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const x0 = x * cw;
+      const y0 = y * ch;
+      const seed = (x * 73 + y * 151 + x * y * 11) % 17;
+      const light = roof ? 68 + seed * 2.2 : 18 + seed * 1.25;
+      const tint = roof
+        ? 'rgb(' + (light + 28) + ',' + (light + 34) + ',' + (light + 42) + ')'
+        : 'rgb(' + (light + 8) + ',' + (light + 12) + ',' + (light + 19) + ')';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + cw, y0 + ch * 0.12);
+      ctx.lineTo(x0 + cw * (0.52 + (seed % 4) * 0.06), y0 + ch);
+      ctx.closePath();
+      ctx.fillStyle = tint;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x0 + cw, y0 + ch * 0.12);
+      ctx.lineTo(x0 + cw, y0 + ch);
+      ctx.lineTo(x0 + cw * (0.52 + (seed % 4) * 0.06), y0 + ch);
+      ctx.closePath();
+      ctx.fillStyle = roof ? 'rgba(235,242,252,0.15)' : 'rgba(95,112,137,0.12)';
+      ctx.fill();
+      ctx.strokeStyle = roof ? 'rgba(235,242,252,0.20)' : 'rgba(117,137,165,0.22)';
+      ctx.lineWidth = roof ? 1.8 : 1.25;
+      ctx.stroke();
+    }
+  }
+  if (roof) {
+    const sheen = ctx.createLinearGradient(0, 0, w, h);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.30)');
+    sheen.addColorStop(0.45, 'rgba(255,255,255,0.02)');
+    sheen.addColorStop(1, 'rgba(7,13,24,0.34)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
+  }
+  tex.update();
+  return tex;
+}
+
 function createSkyDomeTexture(scene: Scene): DynamicTexture {
   const tex = new DynamicTexture('maydan_sky_dome_tex', { width: 512, height: 512 }, scene, true);
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#04060D');
-  grad.addColorStop(0.55, '#091020');
-  grad.addColorStop(0.84, '#1B1A2A');
-  grad.addColorStop(0.95, '#4A2F17');
-  grad.addColorStop(1.0, '#120E0B');
+  grad.addColorStop(0.0, '#28364E');
+  grad.addColorStop(0.42, '#64718A');
+  grad.addColorStop(0.68, '#E8B77D');
+  grad.addColorStop(0.78, '#F6C887');
+  grad.addColorStop(1.0, '#283044');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
+  const ridge = (y: number, amplitude: number, color: string, phase: number) => {
+    ctx.beginPath();
+    ctx.moveTo(0, 512);
+    for (let x = 0; x <= 512; x += 4) {
+      const yy = y + Math.sin(x * 0.018 + phase) * amplitude + Math.sin(x * 0.047 + phase * 2) * amplitude * 0.32;
+      ctx.lineTo(x, yy);
+    }
+    ctx.lineTo(512, 512);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  ridge(318, 17, '#293349', 0.8);
+  ridge(345, 12, '#1A2435', 2.1);
+  ctx.fillStyle = 'rgba(19,24,34,0.92)';
+  for (let x = 0; x < 512; x += 5) {
+    const horizon = 368 + Math.sin(x * 0.021) * 5;
+    const height = 5 + ((x * 17) % 23);
+    ctx.fillRect(x, horizon - height, 3 + (x % 3), height);
+  }
+  for (let i = 0; i < 780; i++) {
+    const x = (i * 97) % 512;
+    const y = 370 + ((i * 43) % 92);
+    ctx.fillStyle = i % 7 === 0 ? 'rgba(255,220,145,0.95)' : 'rgba(255,177,91,0.48)';
+    ctx.fillRect(x, y, i % 5 === 0 ? 2 : 1, 1);
+  }
+  const sunsetGlow = ctx.createRadialGradient(350, 300, 3, 350, 300, 170);
+  sunsetGlow.addColorStop(0, 'rgba(255,220,159,0.40)');
+  sunsetGlow.addColorStop(1, 'rgba(255,190,120,0)');
+  ctx.fillStyle = sunsetGlow;
+  ctx.fillRect(170, 150, 340, 280);
   tex.update();
   return tex;
 }
@@ -702,10 +798,13 @@ export function buildMaydanArena(params: {
 
   // 4) Sculpted Overlapping Obsidian Exterior Shell Layers & Swept Structural Ribs
   const obsidianMat = new StandardMaterial('mat_maydan_obsidian_shell', scene);
-  obsidianMat.diffuseColor = Color3.FromHexString('#1D2432');
-  obsidianMat.emissiveColor = new Color3(0.03, 0.035, 0.05);
-  obsidianMat.specularColor = new Color3(0.32, 0.3, 0.24);
-  obsidianMat.specularPower = 40;
+  const shellFacetTex = createFacetedMetalTexture(scene, false);
+  ownedTextures.push(shellFacetTex);
+  obsidianMat.diffuseTexture = shellFacetTex;
+  obsidianMat.diffuseColor = Color3.FromHexString('#D4D9E2');
+  obsidianMat.emissiveColor = new Color3(0.018, 0.022, 0.032);
+  obsidianMat.specularColor = new Color3(0.48, 0.5, 0.56);
+  obsidianMat.specularPower = 64;
   obsidianMat.backFaceCulling = false;
   ownedMaterials.push(obsidianMat);
 
@@ -826,9 +925,12 @@ export function buildMaydanArena(params: {
   const roofTex = createRoofDiagridTexture(scene);
   ownedTextures.push(roofTex);
   const roofMat = new StandardMaterial('mat_maydan_roof_diagrid', scene);
-  roofMat.diffuseTexture = roofTex;
-  roofMat.emissiveColor = new Color3(0.14, 0.16, 0.22);
-  roofMat.specularColor = new Color3(0.38, 0.38, 0.46);
+  const roofFacetTex = createFacetedMetalTexture(scene, true);
+  ownedTextures.push(roofFacetTex);
+  roofMat.diffuseTexture = roofFacetTex;
+  roofMat.emissiveColor = new Color3(0.22, 0.24, 0.29);
+  roofMat.specularColor = new Color3(0.62, 0.66, 0.74);
+  roofMat.specularPower = 72;
   roofMat.backFaceCulling = false;
   ownedMaterials.push(roofMat);
 
