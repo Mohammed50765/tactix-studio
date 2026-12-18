@@ -96,7 +96,11 @@ import {
   canonicalizeHumanoidBoneName,
   computeCadenceSpeedRatio,
 } from './retargetingMath';
-import { reconstructScenarioAtTime, stepScenarioSubstep } from './scenarioTimeline';
+import {
+  createScenarioCoopRuntimeState,
+  reconstructScenarioAtTime,
+  stepScenarioSubstep,
+} from './scenarioTimeline';
 import {
   getStadiumDetailBudgets,
   MAYDAN_ARENA_DIMENSIONS,
@@ -1121,6 +1125,60 @@ test('Phase 2 — RuntimeFootIKSolver pause idempotency, glTF negative-scale roo
     assert.equal(diagCollector.getSnapshot().footIK.solverStatus, 'active');
     assert.ok(diagCollector.getSnapshot().groundingStatus.includes('ACTIVE'));
   } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+test('Multi-player timeline reuses per-actor cooperation, ball-proxy, and awareness snapshots across frames', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const baseScenario = TACTICAL_SCENARIOS.find((item) => item.id === 'midan-motion-showcase')!;
+  const scenario = { ...baseScenario, enableTeamCooperation: true };
+  const scenarioEngine = new TacticalScenarioEngine(scenario.id);
+  scenarioEngine.loadScenarioDefinition(scenario);
+  const actors = scenario.players.map((spec) => new CharacterActor(spec, scene));
+  const ballEngine = new BallInteractionEngine();
+  const ballNode = new TransformNode('scratch_reuse_ball', scene);
+  const coopState = createScenarioCoopRuntimeState();
+  const ctx = {
+    scenarioEngine,
+    actors,
+    ballEngine,
+    ballNode,
+    coopState,
+    normTimeMap: new Map<string, number>(),
+  };
+
+  try {
+    reconstructScenarioAtTime(ctx, 0);
+    stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+      allowLoop: false,
+      deterministicReplay: true,
+    });
+
+    assert.equal(coopState.scratchCoopActors.length, actors.length);
+    assert.equal(coopState.scratchProxies.length, actors.length);
+    assert.equal(coopState.scratchPeers.length, actors.length);
+
+    const coopRefs = [...coopState.scratchCoopActors];
+    const proxyRefs = [...coopState.scratchProxies];
+    const peerRefs = [...coopState.scratchPeers];
+
+    stepScenarioSubstep(ctx, FIXED_SCENARIO_STEP_DT_SEC, {
+      allowLoop: false,
+      deterministicReplay: true,
+    });
+
+    for (let i = 0; i < actors.length; i++) {
+      assert.strictEqual(coopState.scratchCoopActors[i], coopRefs[i]);
+      assert.strictEqual(coopState.scratchProxies[i], proxyRefs[i]);
+      assert.strictEqual(coopState.scratchPeers[i], peerRefs[i]);
+      assert.equal(coopState.scratchProxies[i]!.x, actors[i]!.getAgentState().x);
+      assert.equal(coopState.scratchPeers[i]!.z, actors[i]!.getAgentState().z);
+    }
+  } finally {
+    for (const actor of actors) actor.dispose();
     scene.dispose();
     engine.dispose();
   }

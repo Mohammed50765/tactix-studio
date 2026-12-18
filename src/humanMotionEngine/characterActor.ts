@@ -328,18 +328,28 @@ export class CharacterActor {
     return this.awarenessState;
   }
 
-  public getAwarenessPeerSnapshot(): AwarenessPeerSnapshot {
-    return {
+  public getAwarenessPeerSnapshot(out?: AwarenessPeerSnapshot): AwarenessPeerSnapshot {
+    const snapshot = out ?? {
       id: this.id,
       team: this.team,
       role: this.role,
-      x: this.agentState.x,
-      z: this.agentState.z,
-      vx: this.agentState.vx,
-      vz: this.agentState.vz,
-      speedMps: this.agentState.speedMps,
-      headingDeg: this.agentState.headingDeg,
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      headingDeg: 0,
     };
+    snapshot.id = this.id;
+    snapshot.team = this.team;
+    snapshot.role = this.role;
+    snapshot.x = this.agentState.x;
+    snapshot.z = this.agentState.z;
+    snapshot.vx = this.agentState.vx;
+    snapshot.vz = this.agentState.vz;
+    snapshot.speedMps = this.agentState.speedMps;
+    snapshot.headingDeg = this.agentState.headingDeg;
+    return snapshot;
   }
 
   /**

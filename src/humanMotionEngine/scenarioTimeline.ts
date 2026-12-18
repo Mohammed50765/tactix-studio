@@ -329,24 +329,41 @@ export function stepScenarioSubstep(
     if (scenario.enableTeamCooperation && ctx.actors.length > 2) {
       const currentBall = ctx.ballEngine.getState();
       const coopActors = coopState ? coopState.scratchCoopActors : [];
-      coopActors.length = 0;
-      for (const a of ctx.actors) {
+      if (!coopState) coopActors.length = 0;
+      for (let i = 0; i < ctx.actors.length; i++) {
+        const a = ctx.actors[i]!;
         const st = a.getAgentState();
         const lockUntil = coopState?.commandLockUntilByActor.get(a.id) ?? -1;
-        coopActors.push({
-          id: a.id,
-          team: a.team,
-          role: a.role,
-          x: st.x,
-          z: st.z,
-          vx: st.vx,
-          vz: st.vz,
-          speedMps: st.speedMps,
-          headingDeg: st.headingDeg,
-          hasBall: currentBall.ownerActorId === a.id,
-          isExplicitlyCommanded: lockUntil > simTimeSec,
-        });
+        const input = coopActors[i];
+        if (input) {
+          input.id = a.id;
+          input.team = a.team;
+          input.role = a.role;
+          input.x = st.x;
+          input.z = st.z;
+          input.vx = st.vx;
+          input.vz = st.vz;
+          input.speedMps = st.speedMps;
+          input.headingDeg = st.headingDeg;
+          input.hasBall = currentBall.ownerActorId === a.id;
+          input.isExplicitlyCommanded = lockUntil > simTimeSec;
+        } else {
+          coopActors.push({
+            id: a.id,
+            team: a.team,
+            role: a.role,
+            x: st.x,
+            z: st.z,
+            vx: st.vx,
+            vz: st.vz,
+            speedMps: st.speedMps,
+            headingDeg: st.headingDeg,
+            hasBall: currentBall.ownerActorId === a.id,
+            isExplicitlyCommanded: lockUntil > simTimeSec,
+          });
+        }
       }
+      coopActors.length = ctx.actors.length;
 
       const directives = computeTeamCooperationDirectives({
         actors: coopActors,
@@ -407,11 +424,13 @@ export function stepScenarioSubstep(
     const normTimeMap = ctx.normTimeMap ?? new Map<string, number>();
     normTimeMap.clear();
     const proxies = coopState ? coopState.scratchProxies : [];
-    proxies.length = 0;
-    for (const actor of ctx.actors) {
+    if (!coopState) proxies.length = 0;
+    for (let i = 0; i < ctx.actors.length; i++) {
+      const actor = ctx.actors[i]!;
       normTimeMap.set(actor.id, actor.animationController.getActiveNormalizedTime());
-      proxies.push(actor.getBallProxy());
+      proxies[i] = actor.getBallProxy(proxies[i]);
     }
+    proxies.length = ctx.actors.length;
     const ballAfterStep = ctx.ballEngine.step(
       dtSec,
       proxies,
@@ -427,10 +446,11 @@ export function stepScenarioSubstep(
     );
 
     const awarenessPeers = coopState ? coopState.scratchPeers : [];
-    awarenessPeers.length = 0;
-    for (const actor of ctx.actors) {
-      awarenessPeers.push(actor.getAwarenessPeerSnapshot());
+    if (!coopState) awarenessPeers.length = 0;
+    for (let i = 0; i < ctx.actors.length; i++) {
+      awarenessPeers[i] = ctx.actors[i]!.getAwarenessPeerSnapshot(awarenessPeers[i]);
     }
+    awarenessPeers.length = ctx.actors.length;
     for (const actor of ctx.actors) {
       actor.updateAwareness(awarenessPeers, ballAfterStep, dtSec);
     }
