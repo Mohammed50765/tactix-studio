@@ -37,6 +37,8 @@ export interface FootballMotionInput {
   isBallCarrier: boolean;
   ballSide: -1 | 0 | 1;
   activeAction: FootballOneShotState | null;
+  /** Always supplied for digit posing, even when the base rig has its own one-shot clip. */
+  handAction?: FootballOneShotState | null;
   goalkeeperReady: boolean;
   actionProgress: number;
   strikeFoot: 'left' | 'right';
@@ -397,16 +399,44 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     }
   }
 
-  // Small wrist/finger articulation gives the faceless athlete convincing relaxed or braced hands.
-  const handCurl = input.isShielding || input.isIntercepting ? 16 : run * 9;
+  // Hand pose is independent from the arm clip: keeper catch needs open fingers,
+  // while a punch must close into a fist even when the procedural fallback clip is active.
+  const handAction = input.handAction ?? input.activeAction;
+  const isKeeperClaim = handAction === 'goalkeeper_claim';
+  const isKeeperDive = handAction === 'goalkeeper_dive_left' || handAction === 'goalkeeper_dive_right';
+  const isKeeperPunch = handAction === 'goalkeeper_punch';
+  const isDefenderBlock = handAction === 'defender_block';
+  const isDefensiveLunge = handAction === 'defender_tackle_left' ||
+    handAction === 'defender_tackle_right' || handAction === 'defender_intercept';
+  const handCurl = isKeeperPunch ? 23 :
+    isKeeperClaim ? -3 :
+    isKeeperDive ? 1 :
+    isDefenderBlock ? 5 :
+    isDefensiveLunge || input.isShielding || input.isIntercepting ? 14 :
+    run * 9;
+  const handSpread = isKeeperClaim ? 5.2 : isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
+  const fingerLateral = [-1.35, -0.5, 0.5, 1.35] as const;
+
   for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const) {
     const segments = finger === 'Thumb' ? [1, 2] : [1, 2, 3];
+    const fingerIndex = finger === 'Thumb' ? -2 : ['Index', 'Middle', 'Ring', 'Pinky'].indexOf(finger);
+    const outward = finger === 'Thumb' ? 1 : fingerLateral[fingerIndex] ?? 0;
     for (const segment of segments) {
       const amount = handCurl * (segment === 1 ? 1 : segment === 2 ? 0.78 : 0.55);
+      const spread = handSpread * outward * (segment === 1 ? 1 : 0.42);
+      const thumbOpen = finger === 'Thumb' && (isKeeperClaim || isKeeperDive);
       const leftFingerBone = `LeftHand${finger}${segment}` as FootballPoseBone;
       const rightFingerBone = `RightHand${finger}${segment}` as FootballPoseBone;
-      offsets[leftFingerBone] = pose(amount, 0, 0);
-      offsets[rightFingerBone] = pose(amount, 0, 0);
+      offsets[leftFingerBone] = pose(
+        amount - (thumbOpen ? (segment === 1 ? 8 : 4) : 0),
+        spread + (thumbOpen ? -7 : 0),
+        finger === 'Thumb' ? -spread * 0.6 : 0
+      );
+      offsets[rightFingerBone] = pose(
+        amount - (thumbOpen ? (segment === 1 ? 8 : 4) : 0),
+        -spread + (thumbOpen ? 7 : 0),
+        finger === 'Thumb' ? spread * 0.6 : 0
+      );
     }
   }
 
