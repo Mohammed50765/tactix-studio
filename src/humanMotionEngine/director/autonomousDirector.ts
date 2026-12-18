@@ -620,15 +620,22 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     }
     if (tackle) {
       const attackerDrive = actions
-        .filter((action) => action.actorId !== tackle.actorId && action.type === 'move')
-        .sort((a, b) => a.timeSec - b.timeSec)[0];
-      if (attackerDrive) tackle.timeSec = Number((attackerDrive.timeSec + 0.22).toFixed(3));
+        .filter((action) =>
+          action.actorId !== tackle.actorId &&
+          action.type === 'move' &&
+          action.timeSec < tackle.timeSec
+        )
+        .sort((a, b) => b.timeSec - a.timeSec)[0];
+      // The challenge must remain in its narrated beat and occur after the attacker brings
+      // the ball into the duel; never pull it back to an earlier unrelated setup movement.
+      if (attackerDrive) {
+        tackle.timeSec = Number(Math.max(tackle.timeSec, attackerDrive.timeSec + 0.22).toFixed(3));
+      }
     }
     if (clearance) {
+      // Give the challenge its complete recovery tail before the clearance animation begins.
       clearance.timeSec = Number((
-        (tackle?.timeSec ?? block?.timeSec ?? clearance.timeSec) +
-        (tackle ? scriptedDefensiveContactDelay('defender_tackle') : scriptedDefensiveContactDelay('defender_block')) +
-        0.34
+        (tackle?.timeSec ?? block?.timeSec ?? clearance.timeSec) + (tackle ? 0.96 : 0.48)
       ).toFixed(3));
     }
   }
