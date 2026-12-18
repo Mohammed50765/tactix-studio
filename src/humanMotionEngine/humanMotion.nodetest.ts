@@ -2917,6 +2917,29 @@ test('Phase 1 Regression — Quaternion shortest-path blending, paused seek-resu
     );
     keeperOnlyFallback.dispose();
 
+    // Main skinned rigs without keeper/defender clips must use the same action durations
+    // and contact fractions as the 30fps procedural fallback keyframes.
+    const defensiveFallback = new AnimationController();
+    const expectedDefensiveFallbacks = [
+      ['goalkeeper_dive_left', 27 / 30, 0.58],
+      ['goalkeeper_dive_right', 27 / 30, 0.58],
+      ['goalkeeper_claim', 23 / 30, 0.52],
+      ['goalkeeper_punch', 21 / 30, 0.61],
+      ['defender_block', 21 / 30, 0.56],
+      ['defender_tackle_left', 27 / 30, 0.58],
+      ['defender_tackle_right', 27 / 30, 0.58],
+      ['defender_intercept', 21 / 30, 0.52],
+    ] as const;
+    for (const [state, durationSec, contact] of expectedDefensiveFallbacks) {
+      const fallback = defensiveFallback.triggerOneShot(state, true);
+      assert.equal(fallback.clipName, null);
+      assert.ok(Math.abs(fallback.durationSec - durationSec) < 1e-9, `${state} fallback must match its authored frame count`);
+      assert.equal(fallback.contactNormalizedTime, contact);
+      defensiveFallback.update(durationSec + 0.01, 0, { deterministicReplay: true });
+      assert.equal(defensiveFallback.getActiveOneShotState().state, null, `${state} action clock must complete cleanly`);
+    }
+    defensiveFallback.dispose();
+
     // 4. Rig-less controller (0 clips) one-shot timer clears activeOneShotState on completion
     const emptyCtrl = new AnimationController();
     emptyCtrl.triggerOneShot('pass', true);
@@ -3175,6 +3198,8 @@ test('Scripted goalkeeper contact waits for the ball to enter the physical save 
   );
   assert.equal(ballEngine.getPendingActionCount(), 0, 'The save should resolve after the ball enters reach');
   assert.ok(Math.hypot(savedBall.vx, savedBall.vz) > 1, 'A valid save contact must deflect the ball');
+  assert.ok(Math.abs(savedBall.vy - 0.6) < 1e-6, 'Parry loft must follow the scripted command');
+  assert.equal(savedBall.keeperPossession, false);
   assert.equal(savedBall.lastTouchActorId, 'keeper');
 });
 
