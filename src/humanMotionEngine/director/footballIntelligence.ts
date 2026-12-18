@@ -642,6 +642,10 @@ function buildTemplateCopy(
           captionEn: 'Invite the First Press',
           explanationAr: 'التمرير الآمن بين قلبي الدفاع يجبر المنافس على التقدم ويفتح زاوية للوسط.',
           explanationEn: 'A secure back-pair connection draws the press forward and opens a midfield passing angle.',
+          keyEvents: [
+            { actorId: 'home_lcb', action: 'dribble', pace: 'walk', summaryEn: 'Left center-back invites the first presser' },
+            { actorId: 'home_lcb', action: 'pass', targetActorId: 'home_cm_left', summaryEn: 'Release into the near central midfielder' },
+          ],
         },
         {
           titleAr: 'ثنائية لاعبي الوسط لكسر خط الضغط',
@@ -652,6 +656,11 @@ function buildTemplateCopy(
           captionEn: 'Midfield Wall Combination',
           explanationAr: 'تبادل المراكز بين لاعبي الوسط يسحب لاعب الارتكاز المنافس ويخلق مساحة أمام المهاجمين.',
           explanationEn: 'A quick midfield wall pass pulls the opposing pivot out and creates space for the front pair.',
+          keyEvents: [
+            { actorId: 'home_cm_left', action: 'pass', targetActorId: 'home_cm_right', summaryEn: 'One-touch diagonal wall pass to the second midfielder' },
+            { actorId: 'home_cm_right', action: 'receive', summaryEn: 'Receive and open the body beyond the pressing screen' },
+            { actorId: 'home_st_left', action: 'move', pace: 'jog', summaryEn: 'First striker pins the central defender' },
+          ],
         },
         {
           titleAr: 'تدوير الكرة نحو المساحة العكسية',
@@ -662,6 +671,12 @@ function buildTemplateCopy(
           captionEn: 'Turn and Switch',
           explanationAr: 'الاستلام بنصف دورة يسمح بتجاوز أول موجة ضغط بدل إعادة الكرة إلى المنطقة المزدحمة.',
           explanationEn: 'A half-turn receive escapes the first pressing wave instead of returning into congestion.',
+          keyEvents: [
+            { actorId: 'home_cm_right', action: 'move', pace: 'jog', summaryEn: 'Half-turn out of pressure into the forward lane' },
+            { actorId: 'home_st_left', action: 'move', pace: 'jog', summaryEn: 'Pin the center-back to create the second-striker lane' },
+            { actorId: 'home_st_right', action: 'move', pace: 'sprint', summaryEn: 'Second striker attacks behind the line' },
+            { actorId: 'home_cm_right', action: 'pass', targetActorId: 'home_st_right', summaryEn: 'Slip the through-ball into the second striker run' },
+          ],
         },
         {
           titleAr: 'انطلاق المهاجم الثاني خلف الدفاع',
@@ -672,6 +687,11 @@ function buildTemplateCopy(
           captionEn: 'Second Run and Finish',
           explanationAr: 'وجود مهاجمين يتيح تثبيت مدافع وتهديد العمق في التوقيت نفسه.',
           explanationEn: 'The front pair can pin one defender and threaten depth at the same time.',
+          keyEvents: [
+            { actorId: 'home_st_left', action: 'move', pace: 'jog', summaryEn: 'First striker keeps the center-back occupied' },
+            { actorId: 'home_st_right', action: 'receive', summaryEn: 'Second striker controls the through-ball beyond the line' },
+            { actorId: 'home_st_right', action: 'shoot', summaryEn: 'Finish the move with a shot on goal' },
+          ],
         },
       ];
       return {

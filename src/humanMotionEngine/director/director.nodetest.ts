@@ -101,6 +101,16 @@ test('Football Intelligence recognizes the 7v7 2-2-2 shape and generates a match
   assert.equal(plan.beats.length, 4);
   assert.match(plan.conceptLabelAr, /2-2-2/);
   assert.match(plan.beats[3]?.narrationAr ?? '', /المهاجم الثاني/);
+  const planActorIds = new Set(plan.roles.map((role) => role.id));
+  assert.ok(
+    plan.beats.every((beat) =>
+      beat.keyEvents.every((event) =>
+        planActorIds.has(event.actorId) &&
+        (!event.targetActorId || planActorIds.has(event.targetActorId))
+      )
+    ),
+    'every 2-2-2 teaching event must reference a declared tactical role'
+  );
   const graph = buildAutonomousSceneGraph(plan);
   const graphActorIds = new Set(graph.players.map((player) => player.id));
   assert.equal(graph.players.length, 8);
