@@ -114,9 +114,6 @@ function detectConcept(text: string): {
     .replace(/بلا\s+(?:أي\s+)?تدخل(?:\s+(?:دفاعي|زاحف))?/g, ' ');
   const uncertainties: string[] = [];
 
-  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
-    return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
-  }
   if (/goalkeeper|goal\s*keeper|\bgk\b|keeper|حارس|حارس\s*المرمى|تصد[يّ]\s*الحارس|ارتماء\s*الحارس|التقاط\s*الحارس/i.test(lower)) {
     return { conceptId: 'goalkeeper-save-sequence', confidence: 'high', uncertainties };
   }
@@ -151,6 +148,9 @@ function detectConcept(text: string): {
     return { conceptId: 'winger-cut-inside-finish', confidence: 'high', uncertainties };
   }
 
+  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
+    return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
+  }
   uncertainties.push(
     'Script did not name a specific named tactical pattern; constructed a structured progression-to-finish tactical sequence with standard attacking/defending defaults.'
   );
