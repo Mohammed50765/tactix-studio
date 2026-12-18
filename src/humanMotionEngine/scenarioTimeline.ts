@@ -313,7 +313,6 @@ export function executeScenarioCommandOnActors(
       contactNormalizedTime: contactInfo.contactNormalizedTime,
       fallbackDurationSec: contactInfo.durationSec,
     });
-  }
   } else if (cmd.type === 'pass' || cmd.type === 'shoot') {
     if (coopState) {
       coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 0.65);
