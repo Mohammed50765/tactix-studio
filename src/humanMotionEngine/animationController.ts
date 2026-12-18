@@ -344,6 +344,8 @@ export class AnimationController {
       defender_tackle_left: 27 / 30,
       defender_tackle_right: 27 / 30,
       defender_intercept: 21 / 30,
+      defender_clear: 25 / 30,
+      header: 24 / 30,
     };
     const fallbackContactByAction: Record<FootballOneShotState, number> = {
       kick: 0.5,
@@ -357,6 +359,8 @@ export class AnimationController {
       defender_tackle_left: 0.58,
       defender_tackle_right: 0.58,
       defender_intercept: 0.52,
+      defender_clear: 0.62,
+      header: 0.56,
     };
 
     if (!clip) {
@@ -895,7 +899,7 @@ export class AnimationController {
       state === 'goalkeeper_dive_left' || state === 'goalkeeper_dive_right' ||
       state === 'goalkeeper_claim' || state === 'goalkeeper_punch' ||
       state === 'defender_block' || state === 'defender_tackle_left' ||
-      state === 'defender_tackle_right' || state === 'defender_intercept';
+      state === 'defender_tackle_right' || state === 'defender_intercept' || state === 'defender_clear' || state === 'header';
   }
 
   public getState(): AnimationControllerState {
