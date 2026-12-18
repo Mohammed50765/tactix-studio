@@ -274,12 +274,16 @@ export function applyFootballContactImpulse(
         dirZ = parryDz / parryDistance;
       }
     }
-    const deflectedVx = -ball.vx * 0.45 + dirX * 4.5;
-    const deflectedVz = -ball.vz * 0.45 + dirZ * 4.5;
+    const deflectPower = Math.max(3.2, Math.min(14, action.powerMps || 4.5));
+    const deflectLift = action.loftMps > 0.5
+      ? Math.max(0.45, Math.min(4.2, action.loftMps))
+      : 1.0;
+    const deflectedVx = -ball.vx * 0.45 + dirX * deflectPower;
+    const deflectedVz = -ball.vz * 0.45 + dirZ * deflectPower;
     return {
       ...ball,
       vx: deflectedVx,
-      vy: 1.4,
+      vy: deflectLift,
       vz: deflectedVz,
       spinY: action.curveSpin,
       possessionState: 'in-flight',
