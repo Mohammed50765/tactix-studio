@@ -138,7 +138,7 @@ test('Arabic aerial-header script compiles into a timed executable header comman
   assert.ok(cross, 'The winger cross must compile as a pass event');
   assert.ok(header, 'The striker aerial action must compile as a header event');
   assert.equal(header.actorId, 'home_st');
-  assert.equal(header.targetActorId, undefined);
+  assert.equal(header.targetActorId, 'away_gk');
   assert.ok(header.timeSec > cross.timeSec, 'Header must follow the delivery');
 
   const scenario = compileSceneGraphToScenario(graph);
