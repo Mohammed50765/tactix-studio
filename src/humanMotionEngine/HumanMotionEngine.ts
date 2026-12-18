@@ -7,7 +7,7 @@ import { EngineDiagnosticsCollector } from './diagnostics';
 import { assertHumanPlayerModeActive } from './modeArchitecture';
 import { buildCustomMatchFormatScenario, MATCH_FORMAT_PRESETS } from './matchFormats';
 import { MovementController } from './movementController';
-import { buildPerformanceSnapshot, PERFORMANCE_PRESETS } from './performanceProfiles';
+import { buildPerformanceSnapshot, fillFootIkActorPriorityOrder, PERFORMANCE_PRESETS } from './performanceProfiles';
 import { exportHumanMotion3DVideo, Human3DExportResult } from './productionExporter';
 import {
   createScenarioCoopRuntimeState,
@@ -97,8 +97,10 @@ export class HumanMotionEngine {
   private aspectResizeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly coopState = createScenarioCoopRuntimeState();
 
-  // Scratch collections reused per frame to minimize GC pressure
+  // Scratch collections reused per frame to minimize GC pressure.
   private readonly normTimeMap = new Map<string, number>();
+  private readonly ballProxyCache = new Map<string, BallActorProxy>();
+  private readonly footIkActorOrder: CharacterActor[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     assertHumanPlayerModeActive(this.activeMode);
@@ -157,7 +159,14 @@ export class HumanMotionEngine {
     const buf = this.coopState.scratchProxies;
     buf.length = 0;
     for (const actor of this.actors) {
-      buf.push(actor.getBallProxy());
+      let proxy = this.ballProxyCache.get(actor.id);
+      if (!proxy) {
+        proxy = actor.getBallProxy();
+        this.ballProxyCache.set(actor.id, proxy);
+      } else {
+        actor.getBallProxy(proxy);
+      }
+      buf.push(proxy);
     }
     return buf;
   }
@@ -364,17 +373,18 @@ export class HumanMotionEngine {
     const ballOwner = ballState.ownerActorId;
     const ballPos = { x: ballState.x, y: ballState.y, z: ballState.z };
 
-    let enabledCount = 0;
+    fillFootIkActorPriorityOrder(
+      this.actors,
+      maxIk,
+      ballOwner,
+      this.focusActorId,
+      this.footIkActorOrder
+    );
     for (const actor of this.actors) {
-      const prioritize =
-        actor.id === ballOwner || actor.id === this.focusActorId || enabledCount < maxIk;
-      const shouldEnable = this.footIkEnabled && prioritize && enabledCount < maxIk;
+      const shouldEnable = this.footIkActorOrder.includes(actor);
       actor.setFootIkEnabled(shouldEnable);
-      if (shouldEnable) {
-        enabledCount += 1;
-        if (reSolveIfPaused && this.paused) {
-          actor.solveFootIKPostAnimation(0, ballPos);
-        }
+      if (shouldEnable && reSolveIfPaused && this.paused) {
+        actor.solveFootIKPostAnimation(0, ballPos);
       }
     }
 
@@ -415,15 +425,19 @@ export class HumanMotionEngine {
     const ballPos = { x: ballState.x, y: ballState.y, z: ballState.z };
     const ikStepDt = this.isExportingVideo ? dtSec : dtSec * this.timeScale;
 
-    // Prioritize primary/ball-carrier actors if Android mobile preset limits active IK count
-    let solved = 0;
+    // Select by importance first, not by the order players happened to be spawned.
+    fillFootIkActorPriorityOrder(
+      this.actors,
+      maxIk,
+      ballOwner,
+      this.focusActorId,
+      this.footIkActorOrder
+    );
     for (const actor of this.actors) {
-      const prioritize = actor.id === ballOwner || actor.id === this.focusActorId || solved < maxIk;
-      const shouldEnable = this.footIkEnabled && prioritize && solved < maxIk;
+      const shouldEnable = this.footIkActorOrder.includes(actor);
       actor.setFootIkEnabled(shouldEnable);
       if (shouldEnable) {
         actor.solveFootIKPostAnimation(ikStepDt, ballPos);
-        solved += 1;
       }
     }
   }
@@ -431,8 +445,10 @@ export class HumanMotionEngine {
   private disposeAllActors(): void {
     for (const actor of this.actors) {
       actor.dispose();
+      this.ballProxyCache.delete(actor.id);
     }
     this.actors = [];
+    this.footIkActorOrder.length = 0;
   }
 
   private resetActorsToCurrentScenario(): void {

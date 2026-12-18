@@ -812,14 +812,31 @@ export class AnimationController {
     return this.currentNormalizedTime;
   }
 
-  public getActiveOneShotState(): {
+  public getActiveOneShotState(
+    out?: {
+      state: 'kick' | 'pass' | 'receive' | null;
+      foot: 'left' | 'right';
+      normalizedTime: number;
+      remainingSec: number;
+    }
+  ): {
     state: 'kick' | 'pass' | 'receive' | null;
     foot: 'left' | 'right';
     normalizedTime: number;
     remainingSec: number;
   } {
+    const result = out ?? {
+      state: null,
+      foot: 'right' as const,
+      normalizedTime: 0,
+      remainingSec: 0,
+    };
     if (!this.activeOneShotState || this.oneShotRemainingSec <= 0) {
-      return { state: null, foot: 'right', normalizedTime: 0, remainingSec: 0 };
+      result.state = null;
+      result.foot = 'right';
+      result.normalizedTime = 0;
+      result.remainingSec = 0;
+      return result;
     }
     const norm =
       this.oneShotTotalDurationSec > 0.01
@@ -828,13 +845,12 @@ export class AnimationController {
             Math.min(1, 1 - this.oneShotRemainingSec / this.oneShotTotalDurationSec)
           )
         : this.currentNormalizedTime;
-    return {
-      state: this.activeOneShotState,
-      foot: this.activeOneShotFoot,
-      normalizedTime:
-        this.activeOneShotState === 'receive' ? norm : this.currentNormalizedTime,
-      remainingSec: this.oneShotRemainingSec,
-    };
+    result.state = this.activeOneShotState;
+    result.foot = this.activeOneShotFoot;
+    result.normalizedTime =
+      this.activeOneShotState === 'receive' ? norm : this.currentNormalizedTime;
+    result.remainingSec = this.oneShotRemainingSec;
+    return result;
   }
 
   public getState(): AnimationControllerState {

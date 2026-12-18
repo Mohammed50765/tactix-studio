@@ -58,6 +58,12 @@ export class CharacterActor {
   private disposed = false;
   private receiveCushionTimerSec = 0;
   private receiveCushionDurationSec = 0.36;
+  private readonly tmpOneShotState: ReturnType<AnimationController['getActiveOneShotState']> = {
+    state: null,
+    foot: 'right',
+    normalizedTime: 0,
+    remainingSec: 0,
+  };
 
   // Scratch structures to avoid per-frame allocations
   private readonly tmpHeadingQuat = new Quaternion();
@@ -347,7 +353,7 @@ export class CharacterActor {
 
   public getReceiveCushionWeight(): number {
     if (this.receiveCushionTimerSec <= 0 || this.receiveCushionDurationSec <= 0.01) {
-      const oneShot = this.animationController.getActiveOneShotState();
+      const oneShot = this.animationController.getActiveOneShotState(this.tmpOneShotState);
       if (oneShot.state === 'receive') {
         return Math.sin(oneShot.normalizedTime * Math.PI);
       }
@@ -526,25 +532,33 @@ export class CharacterActor {
     });
   }
 
-  public getBallProxy(): BallActorProxy {
-    const oneShot = this.animationController.getActiveOneShotState();
-    return {
+  public getBallProxy(out?: BallActorProxy): BallActorProxy {
+    const oneShot = this.animationController.getActiveOneShotState(this.tmpOneShotState);
+    const proxy = out ?? {
       id: this.id,
       team: this.team,
-      x: this.agentState.x,
-      z: this.agentState.z,
-      vx: this.agentState.vx,
-      vz: this.agentState.vz,
-      headingDeg: this.agentState.headingDeg,
-      turnRateDegPerSec: this.agentState.turnRateDegPerSec,
-      isShielding: this.agentState.isShielding,
-      isIntercepting: this.agentState.isIntercepting,
-      dribbleStyle: this.agentState.dribbleStyle ?? null,
-      stridePhase: this.animationController.getActiveNormalizedTime(),
-      activeAction: oneShot.state,
-      strikeFoot: oneShot.foot,
-      actionNormalizedTime: oneShot.normalizedTime,
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
+      headingDeg: 0,
     };
+    proxy.id = this.id;
+    proxy.team = this.team;
+    proxy.x = this.agentState.x;
+    proxy.z = this.agentState.z;
+    proxy.vx = this.agentState.vx;
+    proxy.vz = this.agentState.vz;
+    proxy.headingDeg = this.agentState.headingDeg;
+    proxy.turnRateDegPerSec = this.agentState.turnRateDegPerSec;
+    proxy.isShielding = this.agentState.isShielding;
+    proxy.isIntercepting = this.agentState.isIntercepting;
+    proxy.dribbleStyle = this.agentState.dribbleStyle ?? null;
+    proxy.stridePhase = this.animationController.getActiveNormalizedTime();
+    proxy.activeAction = oneShot.state;
+    proxy.strikeFoot = oneShot.foot;
+    proxy.actionNormalizedTime = oneShot.normalizedTime;
+    return proxy;
   }
 
   public getAgentState(): ActorAgentState {

@@ -80,6 +80,7 @@ import {
 } from './modeArchitecture';
 import {
   buildPerformanceSnapshot,
+  fillFootIkActorPriorityOrder,
   PERFORMANCE_PRESETS,
   resolveHardwareScalingLevel,
 } from './performanceProfiles';
@@ -104,6 +105,63 @@ import {
 import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
+
+test('Foot IK actor budget prioritizes ball carrier and camera focus before roster order', () => {
+  const actors = [
+    { id: 'p1' },
+    { id: 'p2' },
+    { id: 'p3' },
+    { id: 'p4' },
+    { id: 'p5' },
+  ];
+  const out: Array<{ id: string }> = [];
+
+  assert.strictEqual(
+    fillFootIkActorPriorityOrder(actors, 3, 'p5', 'p4', out),
+    out,
+    'selector must fill the caller-owned scratch array'
+  );
+  assert.deepEqual(out.map((actor) => actor.id), ['p5', 'p4', 'p1']);
+
+  fillFootIkActorPriorityOrder(actors, 0, 'p5', 'p4', out);
+  assert.deepEqual(out, [], 'zero IK budget must disable every actor');
+
+  fillFootIkActorPriorityOrder(actors, 20, 'missing-player', 'centroid', out);
+  assert.deepEqual(out.map((actor) => actor.id), ['p1', 'p2', 'p3', 'p4', 'p5']);
+});
+
+test('CharacterActor can refresh a reusable ball proxy without replacing the object', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const spec = TACTICAL_SCENARIOS.find((scenario) => scenario.id === 'single-player-lab')!.players[0]!;
+  const actor = new CharacterActor(spec, scene);
+  try {
+    const proxy = actor.getBallProxy();
+    const sameProxy = actor.getBallProxy(proxy);
+    assert.strictEqual(sameProxy, proxy);
+    assert.equal(proxy.id, actor.id);
+
+    actor.syncExternalLocomotion({
+      x: 3.25,
+      z: -2.5,
+      vx: 1.5,
+      vz: -0.5,
+      speedMps: Math.hypot(1.5, -0.5),
+      headingDeg: 42,
+      turnRateDegPerSec: 12,
+      locomotionState: 'jog',
+    });
+    actor.getBallProxy(proxy);
+    assert.equal(proxy.x, 3.25);
+    assert.equal(proxy.z, -2.5);
+    assert.equal(proxy.headingDeg, 42);
+    assert.equal(proxy.activeAction, null);
+  } finally {
+    actor.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});
 
 test('3-Mode compatibility: defines Tactical Disc, Human Player (active), and Hybrid (reserved)', () => {
   assert.equal(MAYDAN_PRODUCTION_MODES.length, 3);
