@@ -46,7 +46,7 @@ const CURATED_UAL_CLIPS: CuratedClipSpec[] = [
   { sourceClipName: 'Walk_Loop', targetClipName: 'UAL_Walk_Loop', mappedStateOverride: 'walk', referenceSpeedOverride: 1.5 },
   { sourceClipName: 'Jog_Fwd_Loop', targetClipName: 'UAL_Jog_Fwd_Loop', mappedStateOverride: 'jog', referenceSpeedOverride: 3.65 },
   { sourceClipName: 'Sprint_Loop', targetClipName: 'UAL_Sprint_Loop', mappedStateOverride: 'sprint', referenceSpeedOverride: 7.1 },
-  { sourceClipName: 'Crouch_Idle_Loop', targetClipName: 'UAL_Crouch_Idle_Loop', mappedStateOverride: 'brake', referenceSpeedOverride: 0 },
+  { sourceClipName: 'Crouch_Idle_Loop', targetClipName: 'UAL_Crouch_Idle_Loop', mappedStateOverride: 'jockey', referenceSpeedOverride: 0 },
   { sourceClipName: 'Crouch_Fwd_Loop', targetClipName: 'UAL_Crouch_Fwd_Loop', mappedStateOverride: 'custom', referenceSpeedOverride: 2.65 },
   { sourceClipName: 'Jump_Start', targetClipName: 'UAL_Jump_Start', mappedStateOverride: 'custom', referenceSpeedOverride: 0 },
   { sourceClipName: 'Jump_Loop', targetClipName: 'UAL_Jump_Loop', mappedStateOverride: 'custom', referenceSpeedOverride: 0 },
