@@ -1037,8 +1037,20 @@ export function createProceduralFootballerRig(
             : mappedState === 'pass'
               ? [{ id: g.name === 'Pass_Left' ? 'proc_pass_left_contact' : 'proc_pass_right_contact', type: 'pass-release' as const, normalizedTime: 0.47, foot: g.name === 'Pass_Left' ? 'left' as const : 'right' as const }]
               : mappedState === 'receive'
-              ? [{ id: 'proc_receive_contact', type: 'ball-trap' as const, normalizedTime: 0.4, foot: 'right' as const }]
-              : [],
+                ? [{ id: 'proc_receive_contact', type: 'ball-trap' as const, normalizedTime: 0.4, foot: 'right' as const }]
+                : mappedState === 'goalkeeper_dive_left' || mappedState === 'goalkeeper_dive_right'
+                  ? [{ id: g.name.toLowerCase() + '_contact', type: 'goalkeeper-save-contact' as const, normalizedTime: 0.58, foot: 'both' as const }]
+                  : mappedState === 'goalkeeper_claim'
+                    ? [{ id: 'proc_goalkeeper_claim_contact', type: 'goalkeeper-claim-contact' as const, normalizedTime: 0.52, foot: 'both' as const }]
+                    : mappedState === 'goalkeeper_punch'
+                      ? [{ id: 'proc_goalkeeper_punch_contact', type: 'goalkeeper-punch-contact' as const, normalizedTime: 0.61, foot: 'both' as const }]
+                      : mappedState === 'defender_block'
+                        ? [{ id: 'proc_defender_block_contact', type: 'defender-block-contact' as const, normalizedTime: 0.56, foot: 'both' as const }]
+                        : mappedState === 'defender_tackle_left' || mappedState === 'defender_tackle_right'
+                          ? [{ id: g.name.toLowerCase() + '_contact', type: 'defender-tackle-contact' as const, normalizedTime: 0.58, foot: mappedState === 'defender_tackle_left' ? 'left' as const : 'right' as const }]
+                          : mappedState === 'defender_intercept'
+                            ? [{ id: 'proc_defender_intercept_contact', type: 'defender-intercept-contact' as const, normalizedTime: 0.52, foot: 'both' as const }]
+                            : [],
       };
     }),
   };
