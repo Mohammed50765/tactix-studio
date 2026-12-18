@@ -1,7 +1,7 @@
 import { DribbleStyle, HumanLocomotionState, PlayerRole, FootballOneShotState } from './types';
 
 export type FootballPoseBone =
-  | 'Hips' | 'Spine' | 'Spine1' | 'Spine2'
+  | 'Hips' | 'Spine' | 'Spine1' | 'Spine2' | 'Neck' | 'Head'
   | 'LeftShoulder' | 'RightShoulder'
   | 'LeftArm' | 'RightArm' | 'LeftForeArm' | 'RightForeArm'
   | 'LeftHand' | 'RightHand'
