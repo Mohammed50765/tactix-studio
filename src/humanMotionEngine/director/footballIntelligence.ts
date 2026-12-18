@@ -84,7 +84,6 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
     labelEn: 'Acrobatic overhead kick (unsupported; adapted to standard instep strike)',
     labelAr: 'ركلة مقصية (غير مدعومة؛ تم تكييفها لتسديدة مباشرة بالقدم)',
   },
-  {
 ];
 
 function detectFormation(text: string): { home: string; away: string } {
