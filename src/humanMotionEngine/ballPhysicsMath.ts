@@ -232,6 +232,17 @@ export function applyFootballContactImpulse(
   }
 
   if (action.actionType === 'deflect') {
+    // Scripted keeper parries/defender blocks may nominate a safe outlet, otherwise
+    // preserve the natural goalkeeper-facing deflection direction.
+    if (hasExplicitTarget) {
+      const parryDx = action.targetX! - ball.x;
+      const parryDz = action.targetZ! - ball.z;
+      const parryDistance = Math.hypot(parryDx, parryDz);
+      if (parryDistance > 0.05) {
+        dirX = parryDx / parryDistance;
+        dirZ = parryDz / parryDistance;
+      }
+    }
     const deflectedVx = -ball.vx * 0.45 + dirX * 4.5;
     const deflectedVz = -ball.vz * 0.45 + dirZ * 4.5;
     return {
