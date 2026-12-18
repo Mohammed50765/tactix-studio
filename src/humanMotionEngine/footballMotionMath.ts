@@ -269,7 +269,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + passScale * 2.2 * actionEnvelope, counter * 4.2, -counter * 2.2);
     if (input.strikeFoot === 'left') {
       offsets.RightUpLeg = pose(-3.5 * preparation, 0, 0);
-      offsets.RightFoot = pose(2.5 * followThrough, 0, 0);
+      offsets.RightFoot = pose(2.5 * passScale * followThrough, 0, 0);
       offsets.LeftToeBase = pose(4 * passScale * followThrough, 0, 0);
     } else {
       offsets.LeftUpLeg = pose(-3.5 * preparation, 0, 0);
