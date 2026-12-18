@@ -222,6 +222,47 @@ function buildChoreographyForConcept(
         ],
       };
 
+    case 'press-escape-222':
+      return {
+        ballStartOwnerId: 'home_lcb',
+        ballStartX: -4.2,
+        ballStartZ: -9.5,
+        players: [
+          playerFromRole('home_lcb', -4.2, -10.2, 8, true),
+          playerFromRole('home_rcb', 4.2, -10.2, -8),
+          playerFromRole('home_cm_left', -5.2, -2.8, 165),
+          playerFromRole('home_cm_right', 4.4, -1.8, 150),
+          playerFromRole('home_st_left', -3.2, 7.0, 175),
+          playerFromRole('home_st_right', 3.2, 7.4, 165),
+          playerFromRole('away_st', -2.2, -4.2, 190),
+          playerFromRole('away_cm', 1.2, 1.4, 185),
+        ],
+        actions: [
+          // Beat 1: the left center-back invites the first presser and releases into midfield.
+          { id: 'pe22_lcb_bait', normTime: 0.03, beatIdx: 0, actorId: 'home_lcb', type: 'move', targetX: -3.8, targetZ: -7.6, pace: 'walk' },
+          { id: 'pe22_press_1', normTime: 0.05, beatIdx: 0, actorId: 'away_st', type: 'press', targetX: -3.8, targetZ: -5.6, pace: 'sprint' },
+          { id: 'pe22_cm_left_check', normTime: 0.09, beatIdx: 0, actorId: 'home_cm_left', type: 'move', targetX: -4.4, targetZ: -4.6, pace: 'jog', facingDeg: -145 },
+          { id: 'pe22_rcb_hold', normTime: 0.11, beatIdx: 0, actorId: 'home_rcb', type: 'move', targetX: 4.4, targetZ: -9.0, pace: 'walk', facingDeg: -20 },
+          { id: 'pe22_pass_mid', normTime: 0.20, beatIdx: 0, actorId: 'home_lcb', type: 'pass', targetX: -4.4, targetZ: -4.6, targetActorId: 'home_cm_left', powerMps: 12.4, loftMps: 0.12 },
+
+          // Beat 2: two central midfielders combine to move the pressing screen.
+          { id: 'pe22_cm_right_open', normTime: 0.27, beatIdx: 1, actorId: 'home_cm_right', type: 'move', targetX: 3.2, targetZ: -1.0, pace: 'jog', facingDeg: -120 },
+          { id: 'pe22_press_screen', normTime: 0.31, beatIdx: 1, actorId: 'away_cm', type: 'press', targetX: 1.6, targetZ: -1.0, pace: 'sprint' },
+          { id: 'pe22_wall_pass', normTime: 0.39, beatIdx: 1, actorId: 'home_cm_left', type: 'pass', targetX: 3.2, targetZ: -1.0, targetActorId: 'home_cm_right', powerMps: 12.8, loftMps: 0.12 },
+          { id: 'pe22_cm_turn', normTime: 0.48, beatIdx: 1, actorId: 'home_cm_right', type: 'move', targetX: 3.8, targetZ: 2.4, pace: 'jog', facingDeg: 35 },
+
+          // Beat 3: the front pair split the line while the midfielder turns into the free lane.
+          { id: 'pe22_st_left_pin', normTime: 0.54, beatIdx: 2, actorId: 'home_st_left', type: 'move', targetX: -0.6, targetZ: 8.2, pace: 'jog', facingDeg: 180 },
+          { id: 'pe22_st_right_run', normTime: 0.58, beatIdx: 2, actorId: 'home_st_right', type: 'move', targetX: 3.6, targetZ: 13.4, pace: 'sprint' },
+          { id: 'pe22_cm_cover', normTime: 0.60, beatIdx: 2, actorId: 'home_cm_left', type: 'move', targetX: -2.0, targetZ: 1.0, pace: 'jog', facingDeg: 35 },
+          { id: 'pe22_cm_through', normTime: 0.69, beatIdx: 2, actorId: 'home_cm_right', type: 'pass', targetX: 3.6, targetZ: 13.4, targetActorId: 'home_st_right', powerMps: 15.0, loftMps: 0.28 },
+          
+          // Beat 4: the second striker receives beyond the line and finishes.
+          { id: 'pe22_second_touch', normTime: 0.76, beatIdx: 3, actorId: 'home_st_right', type: 'move', targetX: 2.8, targetZ: 16.2, pace: 'jog' },
+          { id: 'pe22_finish', normTime: 0.88, beatIdx: 3, actorId: 'home_st_right', type: 'shoot', targetX: 0.8, targetZ: 28.5, powerMps: 23.2, loftMps: 3.1, curveSpin: 1.5 },
+        ],
+      };
+
     case 'press-escape-231':
       return {
         ballStartOwnerId: 'home_lcb',

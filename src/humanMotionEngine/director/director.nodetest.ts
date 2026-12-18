@@ -101,6 +101,21 @@ test('Football Intelligence recognizes the 7v7 2-2-2 shape and generates a match
   assert.equal(plan.beats.length, 4);
   assert.match(plan.conceptLabelAr, /2-2-2/);
   assert.match(plan.beats[3]?.narrationAr ?? '', /المهاجم الثاني/);
+  const graph = buildAutonomousSceneGraph(plan);
+  const graphActorIds = new Set(graph.players.map((player) => player.id));
+  assert.equal(graph.players.length, 8);
+  assert.equal(graph.players.filter((player) => player.team === 'home').length, 6);
+  assert.equal(graph.players.filter((player) => player.role === 'CM').length, 2);
+  assert.equal(graph.players.filter((player) => player.team === 'home' && player.role === 'ST').length, 2);
+  assert.ok(graph.actions.length >= 12);
+  assert.ok(graph.actions.every((action) => graphActorIds.has(action.actorId)));
+  assert.ok(
+    graph.actions.every((action) => !action.targetActorId || graphActorIds.has(action.targetActorId)),
+    'every pass receiver and action actor must exist in the generated scene'
+  );
+  assert.ok(graph.actions.some((action) => action.id === 'pe22_wall_pass'));
+  assert.ok(graph.actions.some((action) => action.id === 'pe22_cm_through'));
+  assert.ok(graph.actions.some((action) => action.id === 'pe22_finish' && action.type === 'shoot'));
 });
 
 test('Phase 8: Football Intelligence extracts concepts/formations cleanly and flags unsupported mocap moves without fabricating clips', () => {
