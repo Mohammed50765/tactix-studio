@@ -34,6 +34,7 @@ export interface SceneManagerCallbacks {
   onPitchGroundClick: (x: number, z: number) => void;
   onContextLostChange: (lost: boolean) => void;
   onBeforeFrame: (dtSec: number) => void;
+  onBeforeAnimationFrame?: () => void;
   onPostAnimationFrame?: (dtSec: number) => void;
 }
 
@@ -100,6 +101,7 @@ export class SceneManager {
     );
     this.lastDtSec = dtSec;
     this.callbacks.onBeforeFrame(dtSec);
+    this.callbacks.onBeforeAnimationFrame?.();
     this.scene.render();
   };
 
@@ -289,6 +291,7 @@ export class SceneManager {
   public renderExportFrame(dtSec: number): void {
     if (this.disposed) return;
     this.lastDtSec = sanitizeSimulationDeltaSeconds(dtSec);
+    this.callbacks.onBeforeAnimationFrame?.();
     this.scene.render();
   }
 
@@ -297,6 +300,7 @@ export class SceneManager {
     const safeDtSec = sanitizeSimulationDeltaSeconds(dtSec);
     this.lastDtSec = safeDtSec;
     this.callbacks.onBeforeFrame(safeDtSec);
+    this.callbacks.onBeforeAnimationFrame?.();
     this.scene.render();
   }
 
