@@ -185,6 +185,7 @@ test('English scene rundown uses English beat boundaries instead of Arabic scene
   assert.equal(kit.scenes[0]!.endSec, 2.5);
   assert.equal(kit.scenes[1]!.startSec, 2.5);
   assert.equal(kit.scenes[1]!.endSec, 5);
+  assert.equal(kit.durationSec, 5);
   assert.equal(kit.audit.checks.find((check) => check.id === 'timeline')?.ready, true);
 });
 

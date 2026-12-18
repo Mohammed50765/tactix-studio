@@ -141,7 +141,7 @@ export function buildPublishingKit(
     const startSec = language === 'en'
       ? index === 0
         ? 0
-        : isFiniteTime(previousScene?.endSecEn)
+        : previousScene && isFiniteTime(previousScene.endSecEn)
           ? previousScene.endSecEn
           : previousScene?.endSec ?? 0
       : scene.startSec;
@@ -160,17 +160,22 @@ export function buildPublishingKit(
     };
   });
 
-  const hasContinuousTimeline = scenes.length > 0 && scenes.every((scene, index) =>
-    isFiniteTime(scene.startSec) &&
-    isFiniteTime(scene.endSec) &&
-    scene.startSec >= -0.05 &&
-    scene.endSec > scene.startSec &&
-    (index === 0 || Math.abs(scene.startSec - scenes[index - 1]!.endSec) <= 0.15)
-  );
+  const hasContinuousTimeline = scenes.length > 0 &&
+    Math.abs(scenes[0]!.startSec) <= 0.15 &&
+    scenes.every((scene, index) =>
+      isFiniteTime(scene.startSec) &&
+      isFiniteTime(scene.endSec) &&
+      scene.startSec >= -0.05 &&
+      scene.endSec > scene.startSec &&
+      (index === 0 || Math.abs(scene.startSec - scenes[index - 1]!.endSec) <= 0.15)
+    );
   const everySceneHas = (value: (scene: PublishingScene) => string) =>
     scenes.length > 0 && scenes.every((scene) => Boolean(clean(value(scene))));
 
-  const durationSec = production?.totalDurationSec ?? null;
+  const englishTimelineEnd = scenes.length > 0 ? scenes[scenes.length - 1]!.endSec : undefined;
+  const durationSec = language === 'en' && isFiniteTime(englishTimelineEnd)
+    ? englishTimelineEnd
+    : production?.totalDurationSec ?? null;
   const coverTitle = clean(
     language === 'en' ? english?.thumbnailConcept?.headline : production?.thumbnailConcept?.headline,
     title
