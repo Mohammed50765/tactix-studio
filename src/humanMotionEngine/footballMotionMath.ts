@@ -97,7 +97,11 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   // Role-aware football body language: every position keeps a distinct athletic intention.
   if (input.role === 'GK') {
     // Goalkeeper set is a deliberate command/idle reaction, not a permanent crouch while sprinting.
-    const ready = input.goalkeeperReady || speed < 0.25 ? 1 : 0.18;
+    const keeperActionActive = input.activeAction === 'goalkeeper_dive_left' ||
+      input.activeAction === 'goalkeeper_dive_right' ||
+      input.activeAction === 'goalkeeper_claim' ||
+      input.activeAction === 'goalkeeper_punch';
+    const ready = input.goalkeeperReady ? 1 : speed < 0.25 && !keeperActionActive ? 0.72 : 0.08;
     offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4.5 * ready, 0, 0);
     offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5 * ready, 0, 0);
     offsets.LeftUpLeg = pose(5 * ready, 0, -8 * ready);
