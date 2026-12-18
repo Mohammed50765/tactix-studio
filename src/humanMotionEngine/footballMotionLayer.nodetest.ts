@@ -181,6 +181,23 @@ test('goalkeeper catch opens and spreads fingers while punch closes both hands i
     'Diving goalkeeper hands must remain open and spread for reach');
   assert.notDeepEqual(blockPose.LeftHandIndex1, punchPose.LeftHandIndex1,
     'Defender block hand posture must not be a punch fist');
+
+  const earlyCatch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: null, handAction: 'goalkeeper_claim', actionProgress: 0.2,
+  });
+  const lateCatch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: null, handAction: 'goalkeeper_claim', actionProgress: 0.9,
+  });
+  const earlyPunch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: null, handAction: 'goalkeeper_punch', actionProgress: 0.2,
+  });
+  const contactPunch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: null, handAction: 'goalkeeper_punch', actionProgress: 0.61,
+  });
+  assert.ok((earlyCatch.LeftHandIndex1?.pitchDeg ?? 0) < (lateCatch.LeftHandIndex1?.pitchDeg ?? 0),
+    'Keeper fingers must close progressively after securing the ball');
+  assert.ok((earlyPunch.LeftHandIndex1?.pitchDeg ?? 0) < (contactPunch.LeftHandIndex1?.pitchDeg ?? 0),
+    'Punch fists must form before the ball-contact marker');
 });
 
 test('FootballMotionLayer maps real articulated hand bones and restores dive root displacement', () => {
