@@ -26,6 +26,7 @@ import {
   stepBallPhysics,
 } from './ballPhysicsMath';
 import { computeNormalizedBlendWeights } from './blendMath';
+import { solveBallisticPass } from './passingMath';
 import '@babylonjs/loaders/glTF';
 import { bvhEulerChannelsToBabylonQuat, parseBvhText } from './bvhParser';
 import {
@@ -3234,4 +3235,72 @@ test('Ball interaction ignores invalid simulation deltas without firing queued c
   const released = ballEngine.step(0.016, [actor], new Map([['player_clock', 0.9]]), null, false);
   assert.equal(released.possessionState, 'in-flight');
   assert.equal(ballEngine.getPendingActionCount(), 0);
+});
+
+
+test('Ballistic pass solver preserves valid passes and sanitizes invalid external inputs', () => {
+  const standard = solveBallisticPass({
+    fromX: -4,
+    fromZ: -8,
+    targetX: 6,
+    targetZ: 12,
+    passLoftType: 'ground-medium',
+  });
+  assert.equal(standard.targetX, 6);
+  assert.equal(standard.targetZ, 12);
+  assert.ok(standard.powerMps >= 12 && standard.powerMps <= 24.5);
+  assert.ok(standard.flightDurationSec > 0);
+
+  const malformed = solveBallisticPass({
+    fromX: Number.NaN,
+    fromZ: Number.POSITIVE_INFINITY,
+    targetX: Number.NaN,
+    targetZ: Number.NEGATIVE_INFINITY,
+    receiver: {
+      x: 8,
+      z: 10,
+      vx: Number.NaN,
+      vz: Number.POSITIVE_INFINITY,
+    },
+    passLoftType: 'loft-high',
+    desiredApexM: Number.NaN,
+    explicitPowerMps: Number.POSITIVE_INFINITY,
+    explicitLoftMps: Number.NaN,
+    explicitCurveSpin: Number.NaN,
+    bounds: { halfWidthM: Number.NaN, halfLengthM: -5 },
+  });
+  for (const value of [
+    malformed.targetX,
+    malformed.targetZ,
+    malformed.powerMps,
+    malformed.loftMps,
+    malformed.curveSpin,
+    malformed.flightDurationSec,
+    malformed.estimatedApexM,
+  ]) {
+    assert.ok(Number.isFinite(value), `Expected finite pass output, received ${value}`);
+  }
+  assert.ok(Math.abs(malformed.targetX) <= 19.2);
+  assert.ok(Math.abs(malformed.targetZ) <= 29.2);
+  assert.ok(malformed.powerMps <= 30);
+  assert.ok(malformed.loftMps <= 12);
+
+  const extreme = solveBallisticPass({
+    fromX: 0,
+    fromZ: 0,
+    targetX: 1_000_000,
+    targetZ: -1_000_000,
+    passLoftType: 'loft-chip',
+    explicitPowerMps: 1_000_000,
+    explicitLoftMps: 1_000_000,
+    explicitCurveSpin: -1_000_000,
+    desiredApexM: 1_000_000,
+    bounds: { halfWidthM: 500, halfLengthM: 700 },
+  });
+  assert.equal(extreme.targetX, 60);
+  assert.equal(extreme.targetZ, -90);
+  assert.equal(extreme.powerMps, 30);
+  assert.equal(extreme.loftMps, 12);
+  assert.equal(extreme.curveSpin, -8);
+  assert.ok(extreme.flightDurationSec <= 3);
 });
