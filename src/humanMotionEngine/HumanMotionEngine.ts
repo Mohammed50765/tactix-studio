@@ -130,6 +130,9 @@ export class HumanMotionEngine {
             this.tickFrame(dtSec);
           }
         },
+        onBeforeAnimationFrame: () => {
+          for (const actor of this.actors) actor.restoreFootballMotionPose();
+        },
         onPostAnimationFrame: (dtSec) => this.tickPostAnimationIK(dtSec),
       });
 
@@ -428,9 +431,12 @@ export class HumanMotionEngine {
    */
   private tickPostAnimationIK(dtSec: number): void {
     if (this.disposed || this.actors.length === 0) return;
-    if (this.paused && !this.isExportingVideo) return;
-    const maxIk = this.footIkEnabled ? PERFORMANCE_PRESETS[this.performancePreset].maxIkActors : 0;
     const ballState = this.ballEngine.getState();
+    if (this.paused && !this.isExportingVideo) {
+      for (const actor of this.actors) actor.applyFootballMotionPose(ballState);
+      return;
+    }
+    const maxIk = this.footIkEnabled ? PERFORMANCE_PRESETS[this.performancePreset].maxIkActors : 0;
     const ballOwner = ballState.ownerActorId;
     const ballPos = this.footIkBallPosition;
     ballPos.x = ballState.x;
@@ -449,6 +455,7 @@ export class HumanMotionEngine {
     this.footIkActorSet.clear();
     for (const actor of this.footIkActorOrder) this.footIkActorSet.add(actor);
     for (const actor of this.actors) {
+      actor.applyFootballMotionPose(ballState);
       const shouldEnable = this.footIkActorSet.has(actor);
       if (actor.footIkSolver.isEnabled() !== shouldEnable) actor.setFootIkEnabled(shouldEnable);
       if (shouldEnable) {
