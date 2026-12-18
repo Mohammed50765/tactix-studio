@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { NextFunction, Request, Response } from 'express';
+import {
+  createInMemoryRateLimiter,
+  isAllowedPlayerImageUrl,
+  readResponseBytesLimited,
+} from './httpSecurity';
+
+function runLimiter(
+  limiter: ReturnType<typeof createInMemoryRateLimiter>,
+  ip: string
+): { nextCalls: number; statusCode: number | null; payload: unknown } {
+  let nextCalls = 0;
+  let statusCode: number | null = null;
+  let payload: unknown = null;
+  const response = {
+    setHeader: () => response,
+    status: (code: number) => {
+      statusCode = code;
+      return response;
+    },
+    json: (value: unknown) => {
+      payload = value;
+      return response;
+    },
+  } as unknown as Response;
+  limiter(
+    { ip, socket: { remoteAddress: ip } } as unknown as Request,
+    response,
+    (() => {
+      nextCalls += 1;
+    }) as NextFunction
+  );
+  return { nextCalls, statusCode, payload };
+}
+
+test('rate limiter enforces per-IP and global ceilings and resets by window', () => {
+  let clock = 10_000;
+  const limiter = createInMemoryRateLimiter({
+    windowMs: 1_000,
+    maxRequests: 2,
+    globalMaxRequests: 4,
+    now: () => clock,
+  });
+
+  assert.equal(runLimiter(limiter, '192.0.2.1').nextCalls, 1);
+  assert.equal(runLimiter(limiter, '192.0.2.1').nextCalls, 1);
+  const blocked = runLimiter(limiter, '192.0.2.1');
+  assert.equal(blocked.statusCode, 429);
+  assert.equal((blocked.payload as { code: string }).code, 'HTTP/RATE_LIMITED');
+
+  assert.equal(runLimiter(limiter, '192.0.2.2').nextCalls, 1);
+  const globalBlocked = runLimiter(limiter, '192.0.2.3');
+  assert.equal(globalBlocked.statusCode, 429);
+
+  clock += 1_001;
+  assert.equal(runLimiter(limiter, '192.0.2.1').nextCalls, 1);
+});
+
+test('image proxy URL validation rejects redirects to unlisted hosts and unsafe URL forms', () => {
+  const allowed = new Set(['upload.wikimedia.org', 'www.thesportsdb.com']);
+  assert.equal(
+    isAllowedPlayerImageUrl(new URL('https://upload.wikimedia.org/wikipedia/commons/a.jpg'), allowed),
+    true
+  );
+  assert.equal(isAllowedPlayerImageUrl(new URL('http://upload.wikimedia.org/a.jpg'), allowed), false);
+  assert.equal(isAllowedPlayerImageUrl(new URL('https://evil.example/a.jpg'), allowed), false);
+  assert.equal(
+    isAllowedPlayerImageUrl(new URL('https://user:pass@upload.wikimedia.org/a.jpg'), allowed),
+    false
+  );
+  assert.equal(isAllowedPlayerImageUrl(new URL('https://upload.wikimedia.org:8443/a.jpg'), allowed), false);
+});
+
+test('response reader accepts content within limit and rejects oversized streams', async () => {
+  const accepted = await readResponseBytesLimited(new Response('image-bytes'), 11);
+  assert.equal(new TextDecoder().decode(accepted), 'image-bytes');
+
+  await assert.rejects(
+    readResponseBytesLimited(new Response('too-large-body'), 4),
+    /exceeds the 4-byte limit/
+  );
+  await assert.rejects(
+    readResponseBytesLimited(new Response('too-large-body', { headers: { 'content-length': '14' } }), 4),
+    /exceeds the 4-byte limit/
+  );
+});

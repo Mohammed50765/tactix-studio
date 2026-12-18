@@ -5,6 +5,11 @@ import path from 'path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { resolveGeminiTtsVoice } from './src/audio/geminiVoices.ts';
 import { naturalizeArabicTacticalText } from './src/factory/tacticalTextRules.ts';
+import {
+  createInMemoryRateLimiter,
+  isAllowedPlayerImageUrl,
+  readResponseBytesLimited,
+} from './src/server/httpSecurity.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -227,7 +232,47 @@ function extractRawPcmFromBuffer(
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '12mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+    next();
+  });
+  app.use(
+    '/api',
+    createInMemoryRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 120,
+      message: 'تم تجاوز عدد الطلبات المسموح به. حاول مجدداً بعد قليل.',
+    })
+  );
+  app.use(
+    [
+      '/api/maydan/tts',
+      '/api/tts/gemini',
+      '/api/ai/generate-json',
+      '/api/producer/generate-episode',
+      '/api/hq/agent-stage',
+      '/api/factory/script-to-board',
+      '/api/human-motion/analyze-script',
+    ],
+    createInMemoryRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 12,
+      globalMaxRequests: 60,
+      message: 'تم الوصول إلى حد توليد الذكاء الاصطناعي مؤقتاً. أعد المحاولة بعد قليل.',
+    })
+  );
+  app.use(
+    '/api/maydan/player-image-proxy',
+    createInMemoryRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 45,
+      message: 'عدد طلبات الصور مرتفع. حاول مجدداً بعد قليل.',
+    })
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -258,7 +303,7 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Invalid URL.' });
         return;
       }
-      if (parsed.protocol !== 'https:' || !ALLOWED_PLAYER_IMAGE_HOSTS.has(parsed.hostname)) {
+      if (!isAllowedPlayerImageUrl(parsed, ALLOWED_PLAYER_IMAGE_HOSTS)) {
         res.status(403).json({ error: 'Image host is not on the allowed sports media list.' });
         return;
       }
@@ -272,24 +317,33 @@ async function startServer(): Promise<void> {
             Accept: 'image/png,image/webp,image/jpeg,image/*;q=0.8',
           },
           signal: controller.signal,
+          redirect: 'manual',
         });
+        if (upstream.status >= 300 && upstream.status < 400) {
+          res.status(502).json({ error: 'Image redirects are not permitted by the proxy.' });
+          return;
+        }
         if (!upstream.ok) {
           res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
           return;
         }
-        const contentType = upstream.headers.get('content-type') || 'image/png';
-        if (!contentType.toLowerCase().startsWith('image/')) {
-          res.status(415).json({ error: 'Upstream response is not an image.' });
+        const contentType = (upstream.headers.get('content-type') || '').split(';', 1)[0]!.trim().toLowerCase();
+        const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+        if (!allowedImageTypes.has(contentType)) {
+          res.status(415).json({ error: 'Upstream response is not a supported raster image.' });
           return;
         }
-        const arrayBuf = await upstream.arrayBuffer();
-        if (arrayBuf.byteLength > 6 * 1024 * 1024) {
+        let imageBytes: Uint8Array;
+        try {
+          imageBytes = await readResponseBytesLimited(upstream, 6 * 1024 * 1024);
+        } catch {
           res.status(413).json({ error: 'Image exceeds 6MB limit.' });
           return;
         }
         res.setHeader('Content-Type', contentType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'public, max-age=86400');
-        res.send(Buffer.from(arrayBuf));
+        res.send(Buffer.from(imageBytes));
       } finally {
         clearTimeout(timeout);
       }
