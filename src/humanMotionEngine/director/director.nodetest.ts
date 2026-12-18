@@ -33,7 +33,7 @@ function projectedShotPathDistance(
   const t = lengthSq > 1e-6
     ? Math.max(0, Math.min(1, ((actorX - startX) * dx + (actorZ - startZ) * dz) / lengthSq))
     : 0;
-  return Math.hypot(startX + dx * t - actorX, startZ + dz * t - actorZ);
+  return Math.hypot(dx, dz) * t;
 }
 
 import {
