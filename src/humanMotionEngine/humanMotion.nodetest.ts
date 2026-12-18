@@ -3178,6 +3178,54 @@ test('Scripted goalkeeper contact waits for the ball to enter the physical save 
   assert.equal(savedBall.lastTouchActorId, 'keeper');
 });
 
+test('Goalkeeper claim secures the ball at chest height and keeps it attached while repositioning', () => {
+  const ballEngine = new BallInteractionEngine();
+  ballEngine.reset(0, 0.8, null);
+
+  ballEngine.queueContactAction({
+    actorId: 'keeper',
+    actionType: 'receive',
+    animationState: 'goalkeeper_claim',
+    contactNormalizedTime: 0.52,
+    fallbackDurationSec: 23 / 30,
+  });
+
+  const keeper = {
+    id: 'keeper',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    headingDeg: 0,
+    activeAction: 'goalkeeper_claim' as const,
+  };
+  const claimed = ballEngine.step(
+    1 / 60,
+    [keeper],
+    new Map([['keeper', 0.6]]),
+    null,
+    false
+  );
+  assert.equal(claimed.ownerActorId, 'keeper');
+  assert.equal(claimed.keeperPossession, true);
+  assert.ok(claimed.y > 1.2, 'A secure catch must be held at the torso/chest, not at the feet');
+  assert.equal(ballEngine.getPendingActionCount(), 0);
+
+  const movingKeeper = { ...keeper, x: 1.1, z: 0.7, vx: 0.45, vz: 0.2 };
+  const carried = ballEngine.step(
+    1 / 60,
+    [movingKeeper],
+    new Map([['keeper', 0.72]]),
+    null,
+    false
+  );
+  assert.equal(carried.keeperPossession, true);
+  assert.ok(Math.abs(carried.x - (movingKeeper.x + 0.22)) < 1e-6);
+  assert.ok(Math.abs(carried.z - (movingKeeper.z + 0.22)) < 1e-6);
+  assert.ok(Math.abs(carried.y - 1.42) < 1e-6);
+});
+
 test('Phase 1 Regression — Ball contact rejects unrelated locomotion normTime, prevents double execution, and spins in world space', () => {
   const engine = new NullEngine();
   const scene = new Scene(engine);
