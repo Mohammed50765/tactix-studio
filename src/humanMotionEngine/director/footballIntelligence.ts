@@ -129,7 +129,7 @@ function detectConcept(text: string): {
   if (/third[\s-]*man|اللاعب الثالث|جدارية.*عمق|up[\s-]*back[\s-]*through|بين الخطوط/i.test(lower)) {
     return { conceptId: 'third-man-penetration', confidence: 'high', uncertainties };
   }
-  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
+  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower) && !/press|pressing|ضغط|مصيدة|فخ|كسر الضغط|الخروج من الضغط/i.test(lower)) {
     return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
   }
   if (/overlap|over[\s-]*lap|تداخل|الظهير.*خلف|ظهير متداخل|عرضية|cross|cutback/i.test(lower)) {
