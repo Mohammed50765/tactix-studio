@@ -3036,6 +3036,18 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     assert.equal(rig1.metadata.retargeting?.targetRigName, 'MaydanProcedural54');
     assert.equal(rig1.metadata.retargeting?.sourceBoneCount, 54);
     assert.equal(rig1.metadata.retargeting?.targetBoneCount, 54);
+    for (const clipName of [
+      'Turn_Left', 'Turn_Right', 'Kick', 'Kick_Left', 'Pass', 'Pass_Left',
+      'Goalkeeper_Dive_Left', 'Goalkeeper_Claim', 'Goalkeeper_Punch',
+      'Defender_Block', 'Defender_Tackle_Left', 'Defender_Intercept',
+    ]) {
+      const group = rig1.animationGroups.find((entry) => entry.name === clipName);
+      assert.ok(group, `${clipName} must exist on the 54-bone fallback rig`);
+      const animatedNodes = new Set(group.targetedAnimations.map((track) => track.target.name));
+      assert.ok(animatedNodes.has('joint_Spine1'), `${clipName} must articulate the independent Spine1 bone`);
+      assert.ok(animatedNodes.has('joint_Neck'), `${clipName} must animate neck counterbalance`);
+      assert.ok(animatedNodes.has('joint_Head'), `${clipName} must preserve head/ball tracking posture`);
+    }
     assert.ok(rig1.metadata.animationClipNames.includes('Kick'), 'Procedural fallback must include a dedicated right-foot shooting animation');
     assert.ok(rig1.metadata.animationClipNames.includes('Kick_Left'), 'Procedural fallback must include a mirrored left-foot shooting animation');
     const rightKick = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Kick');
