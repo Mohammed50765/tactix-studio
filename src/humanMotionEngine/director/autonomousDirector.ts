@@ -515,6 +515,8 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
         pace: event.pace,
         facingDeg,
         direction: event.direction,
+        passLoftType: event.action === 'pass' && /lofted cross|cross into|عرضية/i.test(event.summaryEn) ? 'loft-cross' : undefined,
+        loftMps: event.action === 'pass' && /lofted cross|cross into|عرضية/i.test(event.summaryEn) ? 4.2 : undefined,
         executionSource: metadata.executionSource,
         clipOrMethodLabel: metadata.clipOrMethodLabel,
         noteEn: event.summaryEn,
