@@ -249,7 +249,7 @@ export class HumanMotionEngine {
       // Step authoritative shared Ball Interaction Engine synchronized with active clip contact markers
       this.normTimeMap.clear();
       for (const actor of this.actors) {
-        this.normTimeMap.set(actor.id, actor.animationController.getActiveNormalizedTime());
+        this.normTimeMap.set(actor.id, actor.getBallContactNormalizedTime());
       }
       const ballAfterStep = this.ballEngine.step(
         simDtSec,
@@ -1117,7 +1117,7 @@ export class HumanMotionEngine {
         }
         this.normTimeMap.clear();
         for (const actor of this.actors) {
-          this.normTimeMap.set(actor.id, actor.animationController.getActiveNormalizedTime());
+          this.normTimeMap.set(actor.id, actor.getBallContactNormalizedTime());
         }
         const ballAfterStep = this.ballEngine.step(
           stepDt,
