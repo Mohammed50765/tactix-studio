@@ -13,6 +13,7 @@ import { BallActorProxy } from './ballPhysicsMath';
 import { loadDefaultSkinnedHumanoid } from './characterAssetLoader';
 import { createPlayerTacticalBadge } from './characterRegistry';
 import { RuntimeFootIKSolver } from './footIkSolver';
+import { FootballMotionLayer } from './footballMotionLayer';
 import { ActorAgentState, stepActorAgentLocomotion } from './locomotionMath';
 import { createProceduralFootballerRig, LoadedCharacterRig } from './proceduralFootballRig';
 import { sanitizeSimulationDeltaSeconds } from './simulationTime';
@@ -50,6 +51,7 @@ export class CharacterActor {
   public readonly anchorNode: TransformNode;
   public readonly animationController = new AnimationController();
   public readonly footIkSolver = new RuntimeFootIKSolver();
+  private readonly footballMotionLayer = new FootballMotionLayer();
 
   private rig: LoadedCharacterRig | null = null;
   private badge: { dispose: () => void } | null = null;
@@ -169,6 +171,7 @@ export class CharacterActor {
       return;
     }
     this.badge?.dispose();
+    this.footballMotionLayer.bindSkeleton(null);
     this.rig?.dispose();
 
     this.rig = rig;
@@ -188,6 +191,7 @@ export class CharacterActor {
     this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
     this.animationController.syncAnimationGroupsToState();
     this.footIkSolver.bindSkeleton(rig.skeletons[0] ?? null);
+    this.footballMotionLayer.bindSkeleton(rig.skeletons[0] ?? null);
 
     this.badge = createPlayerTacticalBadge({
       scene: this.scene,
@@ -287,6 +291,7 @@ export class CharacterActor {
     };
     this.awarenessState = createInitialAthleteAwarenessState();
     this.receiveCushionTimerSec = 0;
+    this.footballMotionLayer.restore();
     this.syncAnchorTransform();
     this.footIkSolver.resetState(this.rig?.skeletons[0] ?? null);
     this.animationController.resetForTimeline();
@@ -502,6 +507,42 @@ export class CharacterActor {
     this.footIkSolver.restorePreIKPose(null, true);
   }
 
+  /** Restores last frame's additive football pose before Babylon evaluates source animation tracks. */
+  public restoreFootballMotionPose(): void {
+    this.footballMotionLayer.restore();
+  }
+
+  /** Applies contextual football body language after the base animation and before runtime Foot IK. */
+  public applyFootballMotionPose(ball: BallStateSnapshot): void {
+    const oneShot = this.animationController.getActiveOneShotState(this.tmpOneShotState);
+    const headingRad = (this.agentState.headingDeg * Math.PI) / 180;
+    const rightX = Math.cos(headingRad);
+    const rightZ = -Math.sin(headingRad);
+    const ballSideValue =
+      (ball.x - this.agentState.x) * rightX + (ball.z - this.agentState.z) * rightZ;
+    const ballSide: -1 | 0 | 1 =
+      ballSideValue > 0.08 ? 1 : ballSideValue < -0.08 ? -1 : 0;
+    const isBallCarrier = ball.ownerActorId === this.id;
+
+    this.footballMotionLayer.apply({
+      phase: oneShot.state ? oneShot.normalizedTime : this.animationController.getActiveNormalizedTime(),
+      speedMps: this.agentState.speedMps,
+      turnRateDegPerSec: this.agentState.turnRateDegPerSec,
+      locomotionState: this.agentState.locomotionState,
+      role: this.role,
+      dribbleStyle: isBallCarrier
+        ? this.agentState.dribbleStyle ?? ball.activeDribbleStyle ?? null
+        : null,
+      isShielding: this.agentState.isShielding,
+      isIntercepting: this.agentState.isIntercepting,
+      isBallCarrier,
+      ballSide,
+      activeAction: oneShot.state,
+      actionProgress: oneShot.normalizedTime,
+      strikeFoot: oneShot.foot,
+    });
+  }
+
   public setFootIkEnabled(enabled: boolean): void {
     this.footIkSolver.setEnabled(enabled, this.rig?.skeletons[0] ?? null);
   }
@@ -610,6 +651,7 @@ export class CharacterActor {
     this.disposed = true;
     this.unsubContact?.();
     this.unsubContact = null;
+    this.footballMotionLayer.bindSkeleton(null);
     this.footIkSolver.bindSkeleton(null);
     this.animationController.dispose();
     this.badge?.dispose();
