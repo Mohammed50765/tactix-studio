@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response as ExpressResponse } from 'express';
 import {
   createInMemoryRateLimiter,
   isAllowedPlayerImageUrl,
   readResponseBytesLimited,
+  normalizeGeminiApiKeys,
+  hasOversizedTextFields,
 } from './httpSecurity';
 
 function runLimiter(
@@ -24,7 +26,7 @@ function runLimiter(
       payload = value;
       return response;
     },
-  } as unknown as Response;
+  } as unknown as ExpressResponse;
   limiter(
     { ip, socket: { remoteAddress: ip } } as unknown as Request,
     response,
@@ -85,4 +87,20 @@ test('response reader accepts content within limit and rejects oversized streams
     readResponseBytesLimited(new Response('too-large-body', { headers: { 'content-length': '14' } }), 4),
     /exceeds the 4-byte limit/
   );
+});
+
+
+test('API key normalization deduplicates values, bounds attempts, and falls back safely', () => {
+  assert.deepEqual(
+    normalizeGeminiApiKeys(['key-one,key-two', 'key-one', 'key-three', 'key-four', 'key-five', 'key-six'], 'fallback'),
+    ['key-one', 'key-two', 'key-three', 'key-four', 'key-five']
+  );
+  assert.deepEqual(normalizeGeminiApiKeys(['x'.repeat(300)], 'server-key'), ['server-key']);
+  assert.deepEqual(normalizeGeminiApiKeys([], ''), []);
+});
+
+test('large text fields are rejected while audio base64 remains governed by the JSON body limit', () => {
+  assert.equal(hasOversizedTextFields({ prompt: 'x'.repeat(11) }, 10), true);
+  assert.equal(hasOversizedTextFields({ audioBase64: 'x'.repeat(100), prompt: 'ok' }, 10), false);
+  assert.equal(hasOversizedTextFields({ nested: [{ script: 'x'.repeat(11) }] }, 10), true);
 });

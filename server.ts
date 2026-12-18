@@ -9,6 +9,8 @@ import {
   createInMemoryRateLimiter,
   isAllowedPlayerImageUrl,
   readResponseBytesLimited,
+  normalizeGeminiApiKeys,
+  hasOversizedTextFields,
 } from './src/server/httpSecurity.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -52,37 +54,7 @@ export function resolveKeysToTry(
   userApiKeys?: unknown,
   fallbackEnvKey = getDefaultServerApiKey()
 ): string[] {
-  const userKeys: string[] = [];
-  const seen = new Set<string>();
-
-  if (Array.isArray(userApiKeys)) {
-    for (const item of userApiKeys) {
-      if (typeof item === 'string') {
-        for (const part of item.split(/[\r\n,;]+/)) {
-          const trimmed = part.trim();
-          if (trimmed.length > 0 && !seen.has(trimmed)) {
-            seen.add(trimmed);
-            userKeys.push(trimmed);
-          }
-        }
-      }
-    }
-  } else if (typeof userApiKeys === 'string') {
-    for (const part of userApiKeys.split(/[\r\n,;]+/)) {
-      const trimmed = part.trim();
-      if (trimmed.length > 0 && !seen.has(trimmed)) {
-        seen.add(trimmed);
-        userKeys.push(trimmed);
-      }
-    }
-  }
-
-  // Use optional user-supplied keys first when provided; otherwise use server process.env.GEMINI_API_KEY
-  if (userKeys.length > 0) {
-    return userKeys;
-  }
-
-  return fallbackEnvKey ? [fallbackEnvKey] : [];
+  return normalizeGeminiApiKeys(userApiKeys, fallbackEnvKey, 5, 256);
 }
 
 function getServerStandardClient(apiKey: string): GoogleGenAI {
@@ -233,7 +205,18 @@ function extractRawPcmFromBuffer(
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
   app.use(express.json({ limit: '12mb' }));
+  app.use('/api', (req, res, next) => {
+    if (hasOversizedTextFields(req.body, 50_000)) {
+      res.status(413).json({
+        code: 'HTTP/INPUT_TOO_LARGE',
+        error: 'أحد حقول النص يتجاوز الحد المسموح به (50 ألف حرف).',
+      });
+      return;
+    }
+    next();
+  });
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');

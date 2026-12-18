@@ -1,4 +1,4 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response as ExpressResponse } from 'express';
 
 interface RateLimitBucket {
   startedAtMs: number;
@@ -36,7 +36,7 @@ export function createInMemoryRateLimiter(options: InMemoryRateLimitOptions) {
     return bucket;
   };
 
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return (req: Request, res: ExpressResponse, next: NextFunction): void => {
     const timeMs = now();
     const address = (req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 96);
     let bucket = currentBucket(buckets.get(address) ?? null, timeMs);
@@ -106,8 +106,13 @@ export function isAllowedPlayerImageUrl(url: URL, allowedHosts: ReadonlySet<stri
 }
 
 /** Reads a streamed response without ever buffering more than maxBytes. */
+interface FetchResponseStream {
+  headers: { get(name: string): string | null };
+  body: ReadableStream<Uint8Array> | null;
+}
+
 export async function readResponseBytesLimited(
-  response: Response,
+  response: FetchResponseStream,
   maxBytes: number
 ): Promise<Uint8Array> {
   const limit = Math.max(0, Math.floor(maxBytes));
@@ -145,4 +150,65 @@ export async function readResponseBytesLimited(
     offset += chunk.byteLength;
   }
   return output;
+}
+
+
+/** Normalize caller-provided keys, bound retries, and safely fall back to the server key. */
+export function normalizeGeminiApiKeys(
+  userApiKeys: unknown,
+  fallbackEnvKey = '',
+  maxKeys = 5,
+  maxKeyLength = 256
+): string[] {
+  const limit = Math.max(1, Math.floor(maxKeys));
+  const keyLengthLimit = Math.max(1, Math.floor(maxKeyLength));
+  const candidates: string[] = [];
+  if (Array.isArray(userApiKeys)) {
+    for (const item of userApiKeys) {
+      if (typeof item === 'string') candidates.push(...item.split(/[\r\n,;]+/));
+    }
+  } else if (typeof userApiKeys === 'string') {
+    candidates.push(...userApiKeys.split(/[\r\n,;]+/));
+  }
+
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const key = candidate.trim();
+    if (!key || key.length > keyLengthLimit || seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(key);
+    if (normalized.length >= limit) break;
+  }
+  if (normalized.length > 0) return normalized;
+
+  const fallback = fallbackEnvKey.trim();
+  return fallback && fallback.length <= keyLengthLimit ? [fallback] : [];
+}
+
+/** Reject unexpectedly large text fields while allowing bounded JSON audio payloads. */
+export function hasOversizedTextFields(payload: unknown, maxChars = 50_000): boolean {
+  const limit = Math.max(1, Math.floor(maxChars));
+  const pending: Array<{ value: unknown; key: string }> = [{ value: payload, key: '' }];
+  const visited = new Set<object>();
+
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (typeof current.value === 'string') {
+      if (current.key.toLowerCase() !== 'audiobase64' && current.value.length > limit) return true;
+      continue;
+    }
+    if (!current.value || typeof current.value !== 'object') continue;
+    if (visited.has(current.value)) continue;
+    visited.add(current.value);
+
+    if (Array.isArray(current.value)) {
+      for (const value of current.value) pending.push({ value, key: current.key });
+    } else {
+      for (const [key, value] of Object.entries(current.value)) {
+        if (key.toLowerCase() !== 'audiobase64') pending.push({ value, key });
+      }
+    }
+  }
+  return false;
 }
