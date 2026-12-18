@@ -1210,10 +1210,17 @@ export async function analyzeFootballScriptWithAi(params: {
       'goalkeeper-save-sequence',
       'defender-tackle-sequence',
     ];
+    // Explicit goalkeeper/defender actions are safety-critical choreography intents:
+    // do not let a generic Gemini concept override a deterministic action-bearing script.
+    const requiresDefensiveActionConcept =
+      baseline.conceptId === 'goalkeeper-save-sequence' ||
+      baseline.conceptId === 'defender-tackle-sequence';
     const resolvedConcept =
-      a.conceptId && validConceptIds.includes(a.conceptId)
-        ? a.conceptId
-        : baseline.conceptId;
+      requiresDefensiveActionConcept
+        ? baseline.conceptId
+        : a.conceptId && validConceptIds.includes(a.conceptId)
+          ? a.conceptId
+          : baseline.conceptId;
 
     const mergedBaseline =
       resolvedConcept === baseline.conceptId
