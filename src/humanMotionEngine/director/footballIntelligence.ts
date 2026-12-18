@@ -112,15 +112,16 @@ function detectConcept(text: string): {
   const actionableLower = lower
     .replace(/without\s+(?:a\s+)?(?:sliding\s+)?tackle/gi, ' ')
     .replace(/without\s+(?:a\s+)?slide\s+tackle/gi, ' ')
-    .replace(/بدون\s+(?:أي\s+)?(?:تدخل\s*)?زاحف(?:اً|ا)?/g, ' ')
-    .replace(/بلا\s+(?:أي\s+)?(?:تدخل\s*)?زاحف(?:اً|ا)?/g, ' ')
-    .replace(/بدون\s+تدخل\s+دفاعي/g, ' ');
+    .replace(/no\s+(?:sliding\s+)?tackle/gi, ' ')
+    .replace(/بدون\s+(?:أي\s+)?تدخل(?:\s+(?:دفاعي|زاحف))?/g, ' ')
+    .replace(/دون\s+(?:أي\s+)?تدخل(?:\s+(?:دفاعي|زاحف))?/g, ' ')
+    .replace(/بلا\s+(?:أي\s+)?تدخل(?:\s+(?:دفاعي|زاحف))?/g, ' ');
   const uncertainties: string[] = [];
 
   if (/goalkeeper|goal\s*keeper|\bgk\b|keeper|حارس|حارس\s*المرمى|تصد[يّ]\s*الحارس|ارتماء\s*الحارس|التقاط\s*الحارس/i.test(lower)) {
     return { conceptId: 'goalkeeper-save-sequence', confidence: 'high', uncertainties };
   }
-  if (/sliding\s*tackle|slide\s*tackle|\btackle\b|defender\s*block|block\s*the\s*shot|زحلقة|زاحف|زحف|افتكاك|صد\s*التسديدة/i.test(actionableLower)) {
+  if (/sliding\s*tackle|slide\s*tackle|\btackle\b|defender\s*block|block\s*the\s*shot|زحلقة|زاحف|زحف|تدخل|يتدخل|افتكاك|يفتك|قطع\s*الكرة|استخلاص\s*الكرة|استخلص|صد\s*التسديدة/i.test(actionableLower)) {
     return { conceptId: 'defender-tackle-sequence', confidence: 'high', uncertainties };
   }
   if (/(?:^|[\s(])2-2-2(?=$|[\s),.،])/i.test(lower)) {
