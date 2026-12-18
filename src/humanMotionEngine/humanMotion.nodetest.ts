@@ -3039,6 +3039,25 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
       assert.equal(clip?.mappedState, mappedState, `${clipName} must map to ${mappedState}`);
       assert.equal(clip?.loop, false, `${clipName} must be a one-shot action`);
       assert.equal(clip?.category, 'football-defense');
+      const expectedContact = {
+        Goalkeeper_Dive_Left: 'goalkeeper-save-contact',
+        Goalkeeper_Dive_Right: 'goalkeeper-save-contact',
+        Goalkeeper_Claim: 'goalkeeper-claim-contact',
+        Goalkeeper_Punch: 'goalkeeper-punch-contact',
+        Defender_Block: 'defender-block-contact',
+        Defender_Tackle_Left: 'defender-tackle-contact',
+        Defender_Tackle_Right: 'defender-tackle-contact',
+        Defender_Intercept: 'defender-intercept-contact',
+      } as const;
+      assert.equal(
+        clip?.contactEvents?.[0]?.type,
+        expectedContact[clipName],
+        `${clipName} must publish its animation-synchronized ball contact marker`
+      );
+      assert.ok(
+        (clip?.contactEvents?.[0]?.normalizedTime ?? 0) > 0.35,
+        `${clipName} contact marker must occur after the action launch`
+      );
     }
     const rightPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass');
     const leftPass = rig1.metadata.clipProvenance?.find((clip) => clip.clipName === 'Pass_Left');
@@ -3107,6 +3126,56 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     scene.dispose();
     engine.dispose();
   }
+});
+
+test('Scripted goalkeeper contact waits for the ball to enter the physical save radius', () => {
+  const ballEngine = new BallInteractionEngine();
+  ballEngine.reset(0, 8, null);
+
+  ballEngine.queueContactAction({
+    actorId: 'keeper',
+    actionType: 'deflect',
+    animationState: 'goalkeeper_dive_right',
+    targetX: 4,
+    targetZ: 8,
+    powerMps: 7,
+    loftMps: 0.6,
+    contactNormalizedTime: 0.58,
+    fallbackDurationSec: 0.92,
+  });
+
+  const farKeeper = {
+    id: 'keeper',
+    team: 'home' as const,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    headingDeg: 0,
+    activeAction: 'goalkeeper_dive_right' as const,
+  };
+  const farBall = ballEngine.step(
+    1 / 60,
+    [farKeeper],
+    new Map([['keeper', 0.72]]),
+    null,
+    false
+  );
+  assert.equal(ballEngine.getPendingActionCount(), 1, 'A distant keeper must not teleport the ball');
+  assert.equal(farBall.vx, 0);
+  assert.equal(farBall.vz, 0);
+
+  const nearKeeper = { ...farKeeper, z: 6.5 };
+  const savedBall = ballEngine.step(
+    1 / 60,
+    [nearKeeper],
+    new Map([['keeper', 0.72]]),
+    null,
+    false
+  );
+  assert.equal(ballEngine.getPendingActionCount(), 0, 'The save should resolve after the ball enters reach');
+  assert.ok(Math.hypot(savedBall.vx, savedBall.vz) > 1, 'A valid save contact must deflect the ball');
+  assert.equal(savedBall.lastTouchActorId, 'keeper');
 });
 
 test('Phase 1 Regression — Ball contact rejects unrelated locomotion normTime, prevents double execution, and spins in world space', () => {
