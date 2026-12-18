@@ -408,13 +408,16 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const isDefenderBlock = handAction === 'defender_block';
   const isDefensiveLunge = handAction === 'defender_tackle_left' ||
     handAction === 'defender_tackle_right' || handAction === 'defender_intercept';
-  const handCurl = isKeeperPunch ? 23 :
-    isKeeperClaim ? -3 :
+  const claimClosure = smoothstep(0.46, 0.9, actionProgress);
+  const punchClosure = smoothstep(0.2, 0.58, actionProgress);
+  const handCurl = isKeeperPunch ? 8 + 15 * punchClosure :
+    isKeeperClaim ? -7 + 16 * claimClosure :
     isKeeperDive ? 1 :
     isDefenderBlock ? 5 :
     isDefensiveLunge || input.isShielding || input.isIntercepting ? 14 :
     run * 9;
-  const handSpread = isKeeperClaim ? 5.2 : isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
+  const handSpread = isKeeperClaim ? 5.2 * (1 - 0.45 * claimClosure) :
+    isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
   const fingerLateral = [-1.35, -0.5, 0.5, 1.35] as const;
 
   for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const) {
@@ -424,7 +427,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     for (const segment of segments) {
       const amount = handCurl * (segment === 1 ? 1 : segment === 2 ? 0.78 : 0.55);
       const spread = handSpread * outward * (segment === 1 ? 1 : 0.42);
-      const thumbOpen = finger === 'Thumb' && (isKeeperClaim || isKeeperDive);
+      const thumbOpen = finger === 'Thumb' && ((isKeeperClaim && actionProgress < 0.7) || isKeeperDive);
       const leftFingerBone = `LeftHand${finger}${segment}` as FootballPoseBone;
       const rightFingerBone = `RightHand${finger}${segment}` as FootballPoseBone;
       offsets[leftFingerBone] = pose(
