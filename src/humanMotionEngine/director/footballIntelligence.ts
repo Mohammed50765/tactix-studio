@@ -80,7 +80,6 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
     labelAr: 'ضربة رأسية (لا يوجد مقطع التقط حركي مجاني؛ تم تكييف اللقطة لتمريرة/إنهاء أرضي)',
   },
   {
-  {
     pattern: /bicycle|overhead\s+kick|مقصية|دبل\s+كيك|scorpion/i,
     labelEn: 'Acrobatic overhead kick (unsupported; adapted to standard instep strike)',
     labelAr: 'ركلة مقصية (غير مدعومة؛ تم تكييفها لتسديدة مباشرة بالقدم)',
