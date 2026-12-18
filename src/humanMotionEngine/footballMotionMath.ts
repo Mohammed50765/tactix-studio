@@ -270,11 +270,11 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     if (input.strikeFoot === 'left') {
       offsets.RightUpLeg = pose(-3.5 * preparation, 0, 0);
       offsets.RightFoot = pose(2.5 * followThrough, 0, 0);
-      offsets.LeftToeBase = pose(4 * followThrough, 0, 0);
+      offsets.LeftToeBase = pose(4 * passScale * followThrough, 0, 0);
     } else {
       offsets.LeftUpLeg = pose(-3.5 * preparation, 0, 0);
-      offsets.LeftFoot = pose(2.5 * followThrough, 0, 0);
-      offsets.RightToeBase = pose(4 * followThrough, 0, 0);
+      offsets.LeftFoot = pose(2.5 * passScale * followThrough, 0, 0);
+      offsets.RightToeBase = pose(4 * passScale * followThrough, 0, 0);
     }
   } else if (input.activeAction === 'receive') {
     const cushion = actionEnvelope;
