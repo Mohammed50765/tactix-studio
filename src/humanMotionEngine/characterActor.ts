@@ -61,6 +61,7 @@ export class CharacterActor {
   private disposed = false;
   private receiveCushionTimerSec = 0;
   private receiveCushionDurationSec = 0.36;
+  private goalkeeperReady = false;
   private readonly tmpOneShotState: ReturnType<AnimationController['getActiveOneShotState']> = {
     state: null,
     foot: 'right',
@@ -191,7 +192,7 @@ export class CharacterActor {
     this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
     this.animationController.syncAnimationGroupsToState();
     this.footIkSolver.bindSkeleton(rig.skeletons[0] ?? null);
-    this.footballMotionLayer.bindSkeleton(rig.skeletons[0] ?? null);
+    this.footballMotionLayer.bindSkeleton(rig.skeletons[0] ?? null, rig.rootNode);
 
     this.badge = createPlayerTacticalBadge({
       scene: this.scene,
@@ -291,6 +292,7 @@ export class CharacterActor {
     };
     this.awarenessState = createInitialAthleteAwarenessState();
     this.receiveCushionTimerSec = 0;
+    this.goalkeeperReady = false;
     this.footballMotionLayer.restore();
     this.syncAnchorTransform();
     this.footIkSolver.resetState(this.rig?.skeletons[0] ?? null);
@@ -507,6 +509,10 @@ export class CharacterActor {
     this.footIkSolver.restorePreIKPose(null, true);
   }
 
+  public setGoalkeeperReady(ready: boolean): void {
+    this.goalkeeperReady = this.role === 'GK' && ready;
+  }
+
   /** Restores last frame's additive football pose before Babylon evaluates source animation tracks. */
   public restoreFootballMotionPose(): void {
     this.footballMotionLayer.restore();
@@ -537,7 +543,10 @@ export class CharacterActor {
       isIntercepting: this.agentState.isIntercepting,
       isBallCarrier,
       ballSide,
-      activeAction: oneShot.state,
+      activeAction: oneShot.state && !this.animationController.hasClipForState(oneShot.state)
+        ? oneShot.state
+        : null,
+      goalkeeperReady: this.goalkeeperReady,
       actionProgress: oneShot.normalizedTime,
       strikeFoot: oneShot.foot,
     });
@@ -570,7 +579,10 @@ export class CharacterActor {
     this.tmpAwarenessPayload.torsoTwistOffsetRad = this.awarenessState.torsoTwistOffsetRad;
     this.tmpAwarenessPayload.anticipationCrouchM = this.awarenessState.anticipationCrouchM;
 
-    this.tmpActionContext.activeAction = oneShot.state;
+    this.tmpActionContext.activeAction =
+      oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
+        ? oneShot.state
+        : null;
     this.tmpActionContext.strikeFoot = oneShot.foot;
     this.tmpActionContext.actionNormalizedTime = oneShot.normalizedTime;
     this.tmpActionContext.ballPos = ballPos ?? null;
