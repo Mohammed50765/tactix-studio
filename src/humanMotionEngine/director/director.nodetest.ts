@@ -112,6 +112,29 @@ test('Defender tackle script produces a lateral tackle and high clearance as exe
   assert.ok(scenario.events.some((event) => event.type === 'defender_clear' && event.direction === 'high'));
 });
 
+test('Defender block script always includes a shot event before the timed block contact', () => {
+  const plan = analyzeFootballScriptDeterministic({
+    script: 'يحمل المهاجم الكرة باتجاه المرمى، ويغلق قلب الدفاع مسار التسديدة ثم يصد التسديدة بجسمه ويحمي منطقة الجزاء.',
+    targetDurationSec: 10,
+    language: 'ar',
+    aspect: '9:16',
+  });
+
+  assert.equal(plan.conceptId, 'defender-tackle-sequence');
+  assert.ok(plan.beats.some((beat) => beat.keyEvents.some((event) => event.action === 'block')));
+
+  const graph = buildAutonomousSceneGraph(plan);
+  const block = graph.actions.find((action) => action.type === 'defender_block');
+  const shot = graph.actions.find((action) => action.type === 'shoot');
+  assert.ok(block, 'The script must compile to a defender block command');
+  assert.ok(shot, 'A block requires an actual ball strike in the scene');
+  assert.ok(shot.timeSec < block.timeSec, 'The shot must arrive before the defender block');
+  
+  const scenario = compileSceneGraphToScenario(graph);
+  assert.ok(scenario.events.some((event) => event.type === 'shoot'));
+  assert.ok(scenario.events.some((event) => event.type === 'defender_block'));
+});
+
 test('Phase 7: TacticalSceneGraph serialization, scenario lift/compile round-trip, and deterministic camera/overlay evaluation', () => {
   const baseScenario = getTacticalScenarioById('transition-counter-recovery');
   const lifted = liftScenarioToSceneGraph(baseScenario, {
