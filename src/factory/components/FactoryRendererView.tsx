@@ -1362,7 +1362,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#34C759]">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Ready to Publish' : 'جاهز للنشر 100%'}</span>
+                    <span>{isEn ? 'Hook gate passed' : 'اجتاز فحص الافتتاحية'}</span>
                   </span>
                 )}
               </div>

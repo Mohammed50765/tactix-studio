@@ -146,3 +146,30 @@ test('an empty scene list fails with a direct timeline instruction', () => {
   assert.match(timeline?.detailAr ?? '', /أضف مشهداً/);
   assert.match(timeline?.detailEn ?? '', /Add at least one scene/);
 });
+
+
+test('missing scene labels block readiness in the active language', () => {
+  const arabicInput = completeInput();
+  arabicInput.scenes = arabicInput.scenes.map((scene, index) =>
+    index === 1 ? { ...scene, phaseLabel: '' } : scene
+  );
+  const arabicReport = analyzeProductionReadiness(arabicInput);
+  const arabicCheck = arabicReport.checks.find((check) => check.id === 'sceneLabels');
+  assert.equal(arabicCheck?.passed, false);
+  assert.equal(arabicReport.ready, false);
+  assert.match(arabicCheck?.detailAr ?? '', /عنواناً واضحاً/);
+  assert.match(arabicCheck?.detailAr ?? '', /1/);
+
+  const englishInput = completeInput();
+  englishInput.language = 'en';
+  englishInput.scenes = englishInput.scenes.map((scene, index) => ({
+    ...scene,
+    phaseLabelEn: index === 1 ? '' : 'Draw the defender',
+  }));
+  const englishReport = analyzeProductionReadiness(englishInput);
+  const englishCheck = englishReport.checks.find((check) => check.id === 'sceneLabels');
+  assert.equal(englishCheck?.passed, false);
+  assert.equal(englishReport.ready, false);
+  assert.match(englishCheck?.detailEn ?? '', /clear label/);
+  assert.match(englishCheck?.detailEn ?? '', /1/);
+});

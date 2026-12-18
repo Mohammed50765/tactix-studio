@@ -113,6 +113,9 @@ export function analyzeProductionReadiness(
   const missingVoiceScenes = scenes.filter((scene) => !hasText(scene.voiceLine)).length;
   const missingCaptionScenes = scenes.filter((scene) => !hasText(scene.onScreenText)).length;
   const missingTacticalScenes = scenes.filter((scene) => !hasText(scene.moveId)).length;
+  const missingPhaseScenes = scenes.filter((scene) =>
+    !hasText(isEnglish ? scene.phaseLabelEn : scene.phaseLabel)
+  ).length;
   const missingCinematographyScenes = scenes.filter((scene) =>
     !hasText(scene.visualDirection) || !hasText(scene.cameraNote) || !hasText(scene.ballAndSpaceNotes)
   ).length;
@@ -177,6 +180,18 @@ export function analyzeProductionReadiness(
       required: true,
       detailAr: timelineDetailAr,
       detailEn: timelineDetailEn,
+    },
+    {
+      id: 'sceneLabels',
+      labelAr: 'عنوان واضح لكل مشهد',
+      labelEn: 'Clear label for every scene',
+      passed: everySceneHas((scene) => isEnglish ? scene.phaseLabelEn : scene.phaseLabel),
+      required: true,
+      ...missingSceneDetails(
+        missingPhaseScenes,
+        'أضف عنواناً واضحاً يصف كل مشهد.',
+        'Add a clear label describing every scene.'
+      ),
     },
     {
       id: 'voice',
