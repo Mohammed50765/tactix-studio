@@ -406,7 +406,7 @@ export class HumanMotionEngine {
     this.diagnostics.setFootIKState({
       footIK,
       actors: this.actors.map((a) => a.getSummary(ballOwner)),
-      performance: buildPerformanceSnapshot(this.performancePreset, dpr, enabledCount),
+      performance: buildPerformanceSnapshot(this.performancePreset, dpr, this.footIkActorOrder.length),
     });
   }
 

@@ -204,10 +204,17 @@ export async function loadDefaultSkinnedHumanoid(
   const instanceTag = options?.instanceTag ?? `p_${nextAssetInstanceSeq++}`;
   const includeCmuMocap = options?.includeCmuMocap ?? true;
 
-  const [xbotContainer, ualContainer] = await Promise.all([
+  const ualLoadPromise = getCachedUalContainer(scene)
+    .then((container) => ({ container, error: null as Error | null }))
+    .catch((cause: unknown) => ({
+      container: null as AssetContainer | null,
+      error: cause instanceof Error ? cause : new Error(String(cause)),
+    }));
+  const [xbotContainer, ualLoad] = await Promise.all([
     getCachedXbotContainer(scene),
-    getCachedUalContainer(scene),
+    ualLoadPromise,
   ]);
+  const ualContainer = ualLoad.container;
 
   // Instantiate cleanly with unique node/skeleton names so multiple actors never collide
   const instantiated = xbotContainer.instantiateModelsToScene(
@@ -218,6 +225,9 @@ export async function loadDefaultSkinnedHumanoid(
 
   const wrapperRoot = new TransformNode(`maydan_skinned_root_${instanceTag}`, scene);
   const warnings: string[] = [];
+  if (ualLoad.error) {
+    warnings.push(`Optional Quaternius UAL animation library could not load; keeping the primary skinned athlete and other available clips. ${ualLoad.error.message}`);
+  }
 
   const collectedMeshes: AbstractMesh[] = [];
   const collectedTransformNodes: TransformNode[] = [];
@@ -339,45 +349,57 @@ export async function loadDefaultSkinnedHumanoid(
       }
     }
 
-    for (const ag of ualContainer.animationGroups) {
-      ag.stop();
+    if (ualContainer) {
+      try {
+        for (const ag of ualContainer.animationGroups) {
+          ag.stop();
+        }
+        const retargetRes = retargetAnimationLibraryToAvatar({
+          targetRootNode: wrapperRoot,
+          targetSkeleton: primarySkeleton,
+          targetRigName: 'Xbot_Mixamorig_67',
+          targetWorldScale: norm.scaleFactor,
+          sourceAnimationGroups: ualContainer.animationGroups,
+          sourceTransformNodes: ualContainer.transformNodes,
+          sourceRigName: 'Quaternius_UAL_DEF_53',
+          sourceLabel: 'Quaternius Universal Animation Library',
+          licenseLabel: 'CC0 1.0 Public Domain',
+          curatedClips: CURATED_UAL_CLIPS,
+        });
+
+        retargetedGroups = retargetRes.retargetedGroups;
+        retargetedProvenance = retargetRes.clipProvenance;
+        retargetingReport = retargetRes.report;
+        warnings.push(...retargetingReport.warnings);
+      } catch (cause) {
+        const error = cause instanceof Error ? cause : new Error(String(cause));
+        warnings.push(`Optional UAL retargeting failed; keeping the skinned athlete and native clips. ${error.message}`);
+      }
     }
-    const retargetRes = retargetAnimationLibraryToAvatar({
-      targetRootNode: wrapperRoot,
-      targetSkeleton: primarySkeleton,
-      targetRigName: 'Xbot_Mixamorig_67',
-      targetWorldScale: norm.scaleFactor,
-      sourceAnimationGroups: ualContainer.animationGroups,
-      sourceTransformNodes: ualContainer.transformNodes,
-      sourceRigName: 'Quaternius_UAL_DEF_53',
-      sourceLabel: 'Quaternius Universal Animation Library',
-      licenseLabel: 'CC0 1.0 Public Domain',
-      curatedClips: CURATED_UAL_CLIPS,
-    });
 
-    retargetedGroups = retargetRes.retargetedGroups;
-    retargetedProvenance = retargetRes.clipProvenance;
-    retargetingReport = retargetRes.report;
-    warnings.push(...retargetingReport.warnings);
-
-    // Load and retarget genuine CMU Optical Motion Capture BVH clips!
+    // CMU motion capture is independent of UAL; keep it even if UAL cannot be loaded or retargeted.
     if (includeCmuMocap) {
-      const cmuRes = await loadAndRetargetCmuMocapClips({
-        specs: VERIFIED_CMU_MOCAP_CLIPS,
-        targetSkeleton: primarySkeleton,
-        targetRigName: 'Xbot_Mixamorig_67',
-        scene,
-      });
-      cmuGroups.push(...cmuRes.groups);
-      cmuProvenance.push(...cmuRes.provenance);
-      warnings.push(...cmuRes.warnings);
-      retargetingReport = {
-        ...retargetingReport,
-        retargetedClipCount: retargetingReport.retargetedClipCount + cmuRes.groups.length,
-        rootMotionHandledCount:
-          retargetingReport.rootMotionHandledCount +
-          cmuRes.provenance.filter((p) => p.rootMotionMode === 'root-motion-stripped').length,
-      };
+      try {
+        const cmuRes = await loadAndRetargetCmuMocapClips({
+          specs: VERIFIED_CMU_MOCAP_CLIPS,
+          targetSkeleton: primarySkeleton,
+          targetRigName: 'Xbot_Mixamorig_67',
+          scene,
+        });
+        cmuGroups.push(...cmuRes.groups);
+        cmuProvenance.push(...cmuRes.provenance);
+        warnings.push(...cmuRes.warnings);
+        retargetingReport = {
+          ...retargetingReport,
+          retargetedClipCount: retargetingReport.retargetedClipCount + cmuRes.groups.length,
+          rootMotionHandledCount:
+            retargetingReport.rootMotionHandledCount +
+            cmuRes.provenance.filter((p) => p.rootMotionMode === 'root-motion-stripped').length,
+        };
+      } catch (cause) {
+        const error = cause instanceof Error ? cause : new Error(String(cause));
+        warnings.push(`Optional CMU motion clips could not be loaded; keeping the skinned athlete and other animation sources. ${error.message}`);
+      }
     }
   }
 
@@ -396,13 +418,27 @@ export async function loadDefaultSkinnedHumanoid(
     }
   }
 
+  const sourceLabels = [
+    '67-Bone Skinned',
+    ...(retargetedGroups.length > 0 ? ['UAL CC0'] : []),
+    ...(cmuGroups.length > 0 ? ['CMU Mocap'] : []),
+  ];
+  const fileSources = [
+    'midan-player.glb',
+    ...(retargetedGroups.length > 0 ? ['UAL (CC0)'] : []),
+    ...(cmuGroups.length > 0 ? ['CMU Optical Mocap BVH'] : []),
+  ];
+  const licenseSources = [
+    'Character: MIDAN Mesh + Xbot MIT 67-Bone Skeleton',
+    ...(retargetedGroups.length > 0 ? ['Locomotion: CC0 1.0 (Quaternius UAL)'] : []),
+    ...(cmuGroups.length > 0 ? ['Football/Turns/Brake: CMU Optical Mocap (Unrestricted)'] : []),
+  ];
   const metadata: CharacterAssetMetadata = {
     id: `maydan_skinned_${instanceTag}`,
-    name: 'MIDAN Faceless Pro Athlete (67-Bone Skinned + UAL CC0 + CMU Mocap)',
+    name: `MIDAN Faceless Pro Athlete (${sourceLabels.join(' + ')})`,
     sourceType: 'skinned-humanoid',
-    fileName: 'midan-player.glb + UAL (CC0) + CMU Optical Mocap BVH',
-    licenseSummary:
-      'Character: MIDAN Mesh + Xbot MIT 67-Bone Skeleton · Locomotion: CC0 1.0 (Quaternius UAL) · Football/Turns/Brake: CMU Optical Mocap (Unrestricted)',
+    fileName: fileSources.join(' + '),
+    licenseSummary: licenseSources.join(' · '),
     meshCount: collectedMeshes.filter((m) => m.getTotalVertices() > 0).length,
     skeletonCount: instantiated.skeletons.length,
     boneCount: boneNames.length,

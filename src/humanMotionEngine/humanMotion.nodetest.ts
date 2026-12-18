@@ -106,6 +106,27 @@ import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
 
+test('AnimationController can update a caller-owned one-shot snapshot without replacing it', () => {
+  const controller = new AnimationController();
+  const out = {
+    state: 'kick' as 'kick' | 'pass' | 'receive' | null,
+    foot: 'left' as 'left' | 'right',
+    normalizedTime: 0.75,
+    remainingSec: 0.8,
+  };
+  try {
+    assert.strictEqual(controller.getActiveOneShotState(out), out);
+    assert.deepEqual(out, {
+      state: null,
+      foot: 'right',
+      normalizedTime: 0,
+      remainingSec: 0,
+    });
+  } finally {
+    controller.dispose();
+  }
+});
+
 test('Foot IK actor budget prioritizes ball carrier and camera focus before roster order', () => {
   const actors = [
     { id: 'p1' },
@@ -124,7 +145,7 @@ test('Foot IK actor budget prioritizes ball carrier and camera focus before rost
   assert.deepEqual(out.map((actor) => actor.id), ['p5', 'p4', 'p1']);
 
   fillFootIkActorPriorityOrder(actors, 0, 'p5', 'p4', out);
-  assert.deepEqual(out, [], 'zero IK budget must disable every actor');
+  assert.equal(out.length, 0, 'zero IK budget must disable every actor');
 
   fillFootIkActorPriorityOrder(actors, 20, 'missing-player', 'centroid', out);
   assert.deepEqual(out.map((actor) => actor.id), ['p1', 'p2', 'p3', 'p4', 'p5']);
