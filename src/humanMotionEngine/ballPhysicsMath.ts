@@ -307,7 +307,10 @@ export function stepBallPhysics(
   dtSec: number,
   bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS
 ): BallStateSnapshot {
-  const dt = Math.max(0.001, Math.min(0.05, dtSec));
+  // Invalid or zero elapsed time must never advance the authoritative ball state.
+  // Math.max(0.001, NaN) also produces NaN and contaminates downstream physics values.
+  if (!Number.isFinite(dtSec) || dtSec <= 0) return prev;
+  const dt = Math.min(0.05, dtSec);
 
   // Owned/controlled ball physics
   if (prev.ownerActorId) {

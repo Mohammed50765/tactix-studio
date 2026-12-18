@@ -663,6 +663,29 @@ test('Analytical Two-Bone Leg IK solves anatomical knee flexion, stance-foot loc
   assert.equal(computePelvisDropOffset(0.12, 0.08, 0.12, 0.08), 0);
 });
 
+test('Ball physics is a no-op for zero, negative, or non-finite time deltas', () => {
+  const movingBall = {
+    ...createInitialBallState(1.2, 3.4, null),
+    vx: 4.25,
+    vy: 1.1,
+    vz: -2.75,
+    spinY: 0.8,
+    possessionState: 'in-flight' as const,
+  };
+
+  for (const invalidDt of [0, -0.016, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.strictEqual(
+      stepBallPhysics(movingBall, [], invalidDt),
+      movingBall,
+      `Invalid dt ${String(invalidDt)} must preserve the exact prior ball snapshot`
+    );
+  }
+
+  const advanced = stepBallPhysics(movingBall, [], 1 / 60);
+  assert.notStrictEqual(advanced, movingBall, 'A positive frame must still advance the ball');
+  assert.notEqual(advanced.z, movingBall.z, 'A positive frame must integrate forward velocity');
+});
+
 test('Ball Interaction Engine syncs impulse to animation contact marker (never frame 0) and models dribble, shielding, curve, and interception', () => {
   const pendingPass = {
     id: 'pass-1',
