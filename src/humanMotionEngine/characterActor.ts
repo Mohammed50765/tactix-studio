@@ -513,6 +513,15 @@ export class CharacterActor {
     this.goalkeeperReady = this.role === 'GK' && ready;
   }
 
+  /** Uses the action's own clock when a full skinned rig needs the procedural goalkeeper/defender pose overlay. */
+  public getBallContactNormalizedTime(): number {
+    const oneShot = this.animationController.getActiveOneShotState(this.tmpOneShotState);
+    if (oneShot.state && !this.animationController.hasClipForState(oneShot.state)) {
+      return oneShot.normalizedTime;
+    }
+    return this.animationController.getActiveNormalizedTime();
+  }
+
   /** Restores last frame's additive football pose before Babylon evaluates source animation tracks. */
   public restoreFootballMotionPose(): void {
     this.footballMotionLayer.restore();
