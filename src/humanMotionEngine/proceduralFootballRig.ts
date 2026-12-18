@@ -380,7 +380,7 @@ export function createProceduralFootballerRig(
   buildLeg(thighL.node, shinL.node, footL.node, toeL.node, joints['ToeTip_L']!.node, 'L');
   buildLeg(thighR.node, shinR.node, footR.node, toeR.node, joints['ToeTip_R']!.node, 'R');
 
-  // --- 8 Authentic Football Skeletal AnimationGroups ---
+  // --- 10 Authentic Football Skeletal AnimationGroups ---
   const fps = 30;
   const animationGroups: AnimationGroup[] = [];
 
@@ -692,7 +692,7 @@ export function createProceduralFootballerRig(
   ]);
   animationGroups.push(kickLeftGroup);
 
-  // 8. Pass (0.7s controlled inside-foot push, with mirrored left/right contact variants).
+  // 7. Pass (0.7s controlled inside-foot push, with mirrored left/right contact variants).
   const buildPassGroup = (foot: 'left' | 'right'): AnimationGroup => {
     const isRight = foot === 'right';
     const name = isRight ? 'Pass' : 'Pass_Left';
