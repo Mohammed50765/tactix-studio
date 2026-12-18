@@ -13,7 +13,8 @@ export type TacticalConceptId =
   | 'press-escape-231'
   | 'press-escape-222'
   | 'goalkeeper-save-sequence'
-  | 'defender-tackle-sequence';
+  | 'defender-tackle-sequence'
+  | 'aerial-header-finish';
 
 export interface AnalyzedRoleSpec {
   id: string;
@@ -40,7 +41,7 @@ export interface AnalyzedMovementBeat {
   keyEvents: Array<{
     actorId: string;
     action: 'dribble' | 'move' | 'pass' | 'receive' | 'shoot' | 'press' | 'intercept' | 'cover' | 'recover'
-      | 'set' | 'save' | 'claim' | 'punch' | 'tackle' | 'block' | 'clear';
+      | 'set' | 'save' | 'claim' | 'punch' | 'tackle' | 'block' | 'clear' | 'header';
     targetActorId?: string;
     pace?: 'walk' | 'jog' | 'sprint' | 'jockey' | 'backward';
     direction?: 'left' | 'right' | 'center' | 'high' | 'low';
@@ -74,11 +75,6 @@ const UNSUPPORTED_ACTION_DETECTORS: Array<{
   labelEn: string;
   labelAr: string;
 }> = [
-  {
-    pattern: /header|head\s+the\s+ball|رأسية|بالرأس|ضربة\s+رأس/i,
-    labelEn: 'Aerial heading mocap clip (not available in free CMU/CC0 pack; adapted to ground/low finish)',
-    labelAr: 'ضربة رأسية (لا يوجد مقطع التقط حركي مجاني؛ تم تكييف اللقطة لتمريرة/إنهاء أرضي)',
-  },
   {
     pattern: /sliding\s*tackle|slide\s*tackle|\btackle\b|زحلقة|زاحف|زحف/i,
     labelEn: 'Sliding tackle uses MAYDAN procedural approximation (not an authored optical mocap clip)',
@@ -118,6 +114,9 @@ function detectConcept(text: string): {
     .replace(/بلا\s+(?:أي\s+)?تدخل(?:\s+(?:دفاعي|زاحف))?/g, ' ');
   const uncertainties: string[] = [];
 
+  if (/header|head the ball|aerial finish|رأسية|بالرأس|ضربة رأس|يرتقي.*يضرب/i.test(lower)) {
+    return { conceptId: 'aerial-header-finish', confidence: 'high', uncertainties };
+  }
   if (/goalkeeper|goal\s*keeper|\bgk\b|keeper|حارس|حارس\s*المرمى|تصد[يّ]\s*الحارس|ارتماء\s*الحارس|التقاط\s*الحارس/i.test(lower)) {
     return { conceptId: 'goalkeeper-save-sequence', confidence: 'high', uncertainties };
   }
@@ -169,6 +168,13 @@ function buildRolesForConcept(conceptId: TacticalConceptId): AnalyzedRoleSpec[] 
         { id: 'home_gk', label: 'GK #1', jerseyNumber: 1, team: 'home', role: 'GK', tacticalDutyAr: 'يتمركز ويقرأ اتجاه التسديدة ثم يتصدى أو يمسك الكرة', tacticalDutyEn: 'Sets position, reads the shot and makes the selected save' },
         { id: 'away_st', label: 'ST #9', jerseyNumber: 9, team: 'away', role: 'ST', tacticalDutyAr: 'يسدد نحو المرمى لاختبار الحارس', tacticalDutyEn: 'Shoots on target to test the goalkeeper' },
         { id: 'home_cb', label: 'CB #4', jerseyNumber: 4, team: 'home', role: 'CB', tacticalDutyAr: 'يغطي المهاجم ويتابع الكرة المرتدة', tacticalDutyEn: 'Screens the striker and reacts to the rebound' },
+      ];
+    case 'aerial-header-finish':
+      return [
+        { id: 'home_rw', label: 'RW #11', jerseyNumber: 11, team: 'home', role: 'RW', tacticalDutyAr: 'يرفع كرة عرضية نحو المهاجم', tacticalDutyEn: 'Wide player delivering the aerial service' },
+        { id: 'home_st', label: 'ST #9', jerseyNumber: 9, team: 'home', role: 'ST', tacticalDutyAr: 'يهاجم المساحة ويرتقي لضرب الكرة بالرأس', tacticalDutyEn: 'Striker attacks the aerial zone and heads at goal' },
+        { id: 'away_cb', label: 'CB #4', jerseyNumber: 4, team: 'away', role: 'CB', tacticalDutyAr: 'يراقب المهاجم ويضغط على مسار العرضية', tacticalDutyEn: 'Center-back contests the aerial duel' },
+        { id: 'away_gk', label: 'GK #1', jerseyNumber: 1, team: 'away', role: 'GK', tacticalDutyAr: 'يستعد للتصدي للرأسية', tacticalDutyEn: 'Goalkeeper sets for the header attempt' },
       ];
     case 'defender-tackle-sequence':
       return [
@@ -343,6 +349,60 @@ function buildTemplateCopy(
             keyEvents: [
               { actorId: 'home_cb', action: 'move', pace: 'jog', summaryEn: 'Defender tracks the rebound and protects the box' },
               { actorId: 'home_gk', action: 'move', pace: 'walk', summaryEn: 'Regain balanced goalkeeper stance' },
+            ],
+          },
+        ],
+      };
+    }
+    case 'aerial-header-finish': {
+      return {
+        conceptId,
+        conceptLabelAr: 'عرضية وارتقاء وضربة رأسية',
+        conceptLabelEn: 'Cross, Jump & Aerial Header',
+        teachingObjectiveAr: 'إظهار توقيت التحرك داخل المنطقة، والارتقاء المتزن، وضرب الكرة بالرأس باتجاه المرمى.',
+        teachingObjectiveEn: 'Demonstrate the striker timing the box run, jumping with balance and directing a header toward goal.',
+        beats: [
+          {
+            beatOrder: 1, phaseKey: 'setup',
+            titleAr: 'التحرك نحو منطقة العرضية', titleEn: 'Attack the Crossing Zone',
+            narrationAr: 'يتحرك الجناح إلى مساحة العرضية بينما يراقب المهاجم موقع المدافع ويبدأ انطلاقته.',
+            narrationEn: 'The wide player prepares the delivery while the striker reads the defender and times the run.',
+            captionAr: 'توقيت الانطلاق', captionEn: 'Time the Run',
+            explanationAr: 'يبدأ المهاجم التحرك قبل وصول الكرة مع الحفاظ على مسافة تسمح بالارتقاء.',
+            explanationEn: 'The striker moves before the delivery arrives and preserves room to jump.',
+            durationShare: 0.3,
+            keyEvents: [
+              { actorId: 'home_rw', action: 'move', pace: 'jog', summaryEn: 'Prepare the crossing position' },
+              { actorId: 'home_st', action: 'move', pace: 'sprint', summaryEn: 'Attack the near-post aerial lane' },
+              { actorId: 'away_cb', action: 'move', pace: 'jockey', summaryEn: 'Track the striker run' },
+            ],
+          },
+          {
+            beatOrder: 2, phaseKey: 'progression',
+            titleAr: 'إرسال الكرة إلى منطقة الارتقاء', titleEn: 'Deliver into the Aerial Zone',
+            narrationAr: 'يرسل الجناح الكرة عالياً نحو المساحة أمام المهاجم، ويواصل المهاجم ضبط خطواته قبل القفز.',
+            narrationEn: 'The wide player delivers a lofted ball into the striker path as the forward adjusts the final steps.',
+            captionAr: 'عرضية موجهة', captionEn: 'Targeted Cross',
+            explanationAr: 'يجب أن تصل الكرة إلى مساحة الارتقاء لا إلى مكان المدافع.',
+            explanationEn: 'The delivery should meet the striker space rather than the defender position.',
+            durationShare: 0.34,
+            keyEvents: [
+              { actorId: 'home_rw', action: 'pass', targetActorId: 'home_st', summaryEn: 'Send a lofted cross toward the striker' },
+              { actorId: 'home_st', action: 'move', pace: 'jog', summaryEn: 'Adjust stride and prepare to jump' },
+            ],
+          },
+          {
+            beatOrder: 3, phaseKey: 'finish',
+            titleAr: 'الارتقاء وضرب الكرة بالرأس', titleEn: 'Jump & Head Toward Goal',
+            narrationAr: 'يرتقي المهاجم بتوقيت وصول الكرة، يثبت جذعه ويوجه الرأس نحو المرمى ثم يهبط بتوازن.',
+            narrationEn: 'The striker jumps into the ball path, drives the head through contact and lands under control.',
+            captionAr: 'ضربة رأسية', captionEn: 'Aerial Header',
+            explanationAr: 'قوة الرأسية تأتي من التوقيت وثبات الجذع وتوجيه الرأس عند التلامس.',
+            explanationEn: 'A clean header depends on timing, trunk stability and directing the head through contact.',
+            durationShare: 0.36,
+            keyEvents: [
+              { actorId: 'home_st', action: 'header', targetActorId: 'away_gk', direction: 'high', summaryEn: 'Jump and head the ball toward goal' },
+              { actorId: 'away_gk', action: 'set', summaryEn: 'Set position and react to the aerial attempt' },
             ],
           },
         ],
