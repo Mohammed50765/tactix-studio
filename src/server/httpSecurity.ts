@@ -67,20 +67,24 @@ export function createInMemoryRateLimiter(options: InMemoryRateLimitOptions) {
         ? Math.max(0, globalMaxRequests - globalBucket.count)
         : Number.POSITIVE_INFINITY;
     const remaining = Math.min(ipRemaining, globalRemaining);
-    const resetAt = Math.ceil((bucket.startedAtMs + windowMs) / 1_000);
-
-    res.setHeader('RateLimit-Limit', String(maxRequests));
-    res.setHeader('RateLimit-Remaining', String(remaining));
-    res.setHeader('RateLimit-Reset', String(resetAt));
-
     const ipLimited = bucket.count > maxRequests;
     const globalLimited =
       globalBucket !== null &&
       globalMaxRequests !== null &&
       globalBucket.count > globalMaxRequests;
+    const ipResetAt = bucket.startedAtMs + windowMs;
+    const globalResetAt = globalLimited && globalBucket ? globalBucket.startedAtMs + windowMs : 0;
+    const resetAfterSec = Math.max(
+      0,
+      Math.ceil((Math.max(ipResetAt, globalResetAt) - timeMs) / 1_000)
+    );
+
+    res.setHeader('RateLimit-Limit', String(maxRequests));
+    res.setHeader('RateLimit-Remaining', String(remaining));
+    res.setHeader('RateLimit-Reset', String(resetAfterSec));
 
     if (ipLimited || globalLimited) {
-      const retryAfterSec = Math.max(1, Math.ceil((windowMs - (timeMs - bucket.startedAtMs)) / 1_000));
+      const retryAfterSec = Math.max(1, resetAfterSec);
       res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({
         code: 'HTTP/RATE_LIMITED',
@@ -162,24 +166,40 @@ export function normalizeGeminiApiKeys(
 ): string[] {
   const limit = Math.max(1, Math.floor(maxKeys));
   const keyLengthLimit = Math.max(1, Math.floor(maxKeyLength));
-  const candidates: string[] = [];
-  if (Array.isArray(userApiKeys)) {
-    for (const item of userApiKeys) {
-      if (typeof item === 'string') candidates.push(...item.split(/[\r\n,;]+/));
-    }
-  } else if (typeof userApiKeys === 'string') {
-    candidates.push(...userApiKeys.split(/[\r\n,;]+/));
-  }
-
   const normalized: string[] = [];
   const seen = new Set<string>();
-  for (const candidate of candidates) {
-    const key = candidate.trim();
-    if (!key || key.length > keyLengthLimit || seen.has(key)) continue;
-    seen.add(key);
-    normalized.push(key);
-    if (normalized.length >= limit) break;
+
+  // Scan separators directly rather than String.split(), which can allocate millions
+  // of entries from a single untrusted request body before applying maxKeys.
+  const consume = (source: string): void => {
+    let segmentStart = 0;
+    for (let index = 0; index <= source.length && normalized.length < limit; index += 1) {
+      const char = source[index];
+      const isSeparator =
+        index === source.length || char === '\r' || char === '\n' || char === ',' || char === ';';
+      if (!isSeparator) continue;
+
+      const rawLength = index - segmentStart;
+      if (rawLength > 0 && rawLength <= keyLengthLimit + 64) {
+        const key = source.slice(segmentStart, index).trim();
+        if (key && key.length <= keyLengthLimit && !seen.has(key)) {
+          seen.add(key);
+          normalized.push(key);
+        }
+      }
+      segmentStart = index + 1;
+    }
+  };
+
+  if (Array.isArray(userApiKeys)) {
+    for (const item of userApiKeys) {
+      if (normalized.length >= limit) break;
+      if (typeof item === 'string') consume(item);
+    }
+  } else if (typeof userApiKeys === 'string') {
+    consume(userApiKeys);
   }
+
   if (normalized.length > 0) return normalized;
 
   const fallback = fallbackEnvKey.trim();
@@ -195,7 +215,7 @@ export function hasOversizedTextFields(payload: unknown, maxChars = 50_000): boo
   while (pending.length > 0) {
     const current = pending.pop()!;
     if (typeof current.value === 'string') {
-      if (current.key.toLowerCase() !== 'audiobase64' && current.value.length > limit) return true;
+      if (current.key !== 'audioBase64' && current.value.length > limit) return true;
       continue;
     }
     if (!current.value || typeof current.value !== 'object') continue;
@@ -206,7 +226,7 @@ export function hasOversizedTextFields(payload: unknown, maxChars = 50_000): boo
       for (const value of current.value) pending.push({ value, key: current.key });
     } else {
       for (const [key, value] of Object.entries(current.value)) {
-        if (key.toLowerCase() !== 'audiobase64') pending.push({ value, key });
+        if (key !== 'audioBase64') pending.push({ value, key });
       }
     }
   }

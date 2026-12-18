@@ -98,11 +98,16 @@ test('API key normalization deduplicates values, bounds attempts, and falls back
   );
   assert.deepEqual(normalizeGeminiApiKeys(['x'.repeat(300)], 'server-key'), ['server-key']);
   assert.deepEqual(normalizeGeminiApiKeys([], ''), []);
+  assert.deepEqual(
+    normalizeGeminiApiKeys(Array.from({ length: 20_000 }, (_, index) => `key-${index}`).join(','), ''),
+    ['key-0', 'key-1', 'key-2', 'key-3', 'key-4']
+  );
 });
 
 test('large text fields are rejected while audio base64 remains governed by the JSON body limit', () => {
   assert.equal(hasOversizedTextFields({ prompt: 'x'.repeat(11) }, 10), true);
   assert.equal(hasOversizedTextFields({ audioBase64: 'x'.repeat(100), prompt: 'ok' }, 10), false);
+  assert.equal(hasOversizedTextFields({ AUDIOBASE64: 'x'.repeat(11) }, 10), true);
   assert.equal(hasOversizedTextFields({ nested: [{ script: 'x'.repeat(11) }] }, 10), true);
 });
 
