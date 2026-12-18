@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction } from './ballPhysicsMath';
-import { computeFootballMotionPose, FootballMotionInput } from './footballMotionMath';
+import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
 
 const base: FootballMotionInput = {
@@ -30,6 +30,8 @@ test('aerial header has a timed jump, trunk drive, neck snap and head contact po
   assert.ok(Math.abs(contact.Neck?.pitchDeg ?? 0) > 5);
   assert.ok(Math.abs(contact.Spine?.pitchDeg ?? 0) > Math.abs(preLoad.Spine?.pitchDeg ?? 0));
   assert.notDeepEqual(landing.LeftLeg, contact.LeftLeg);
+  assert.ok(computeFootballRootOffset({ ...base, activeAction: 'header', actionProgress: 0.56 }).y > 0.25);
+  assert.ok(computeFootballRootOffset({ ...base, activeAction: 'header', actionProgress: 0.98 }).y < 0.05);
   for (const pose of [preLoad, contact, landing]) {
     for (const angles of Object.values(pose)) {
       for (const value of Object.values(angles ?? {})) {
