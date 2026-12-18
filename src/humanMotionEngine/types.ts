@@ -309,6 +309,8 @@ export interface BallStateSnapshot {
   lastTouchActorId: string | null;
   lastEventLabel: string;
   lastContactNormalizedTime: number | null;
+  /** Ball is securely held at goalkeeper chest height until the next explicit strike/deflection. */
+  keeperPossession?: boolean;
   firstTouchCushionSec?: number;
   dribbleTouchCooldownSec?: number;
   heavyTouchRecoverySec?: number;
