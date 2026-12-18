@@ -159,7 +159,13 @@ export class CharacterActor {
         ev.type === 'shot-release' ||
         ev.type === 'pass-release' ||
         ev.type === 'ball-trap' ||
-        ev.type === 'foot-strike'
+        ev.type === 'foot-strike' ||
+        ev.type === 'goalkeeper-save-contact' ||
+        ev.type === 'goalkeeper-claim-contact' ||
+        ev.type === 'goalkeeper-punch-contact' ||
+        ev.type === 'defender-block-contact' ||
+        ev.type === 'defender-tackle-contact' ||
+        ev.type === 'defender-intercept-contact'
       ) {
         this.callbacks?.onAnimationContact?.(this.id);
       }
