@@ -632,7 +632,7 @@ function buildTemplateCopy(
 
     case 'press-escape-222': {
       const base = buildTemplateCopy('press-escape-231', scriptSnippet, roles);
-      const beatCopy = [
+      const beatCopy: Array<Partial<AnalyzedMovementBeat>> = [
         {
           titleAr: 'استدراج الضغط بالتمرير القصير من الخلف',
           titleEn: 'Invite the First Press from the Back Pair',

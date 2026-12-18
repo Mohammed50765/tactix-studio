@@ -115,7 +115,7 @@ test('Football Intelligence recognizes the 7v7 2-2-2 shape and generates a match
   const graphActorIds = new Set(graph.players.map((player) => player.id));
   assert.equal(graph.players.length, 8);
   assert.equal(graph.players.filter((player) => player.team === 'home').length, 6);
-  assert.equal(graph.players.filter((player) => player.role === 'CM').length, 2);
+  assert.equal(graph.players.filter((player) => player.team === 'home' && player.role === 'CM').length, 2);
   assert.equal(graph.players.filter((player) => player.team === 'home' && player.role === 'ST').length, 2);
   assert.ok(graph.actions.length >= 12);
   assert.ok(graph.actions.every((action) => graphActorIds.has(action.actorId)));
