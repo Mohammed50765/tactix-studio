@@ -493,6 +493,40 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     });
   }
 
+  // A narrated defensive block must have an actual shot to block.
+  const scriptedBlock = plan.beats.flatMap((beat) =>
+    beat.keyEvents.map((event) => ({ beat, event }))
+  ).find(({ event }) => event.action === 'block');
+  if (scriptedBlock && !actions.some((action) => action.type === 'shoot' && action.beatId === beats[scriptedBlock.beat.beatOrder - 1]?.id)) {
+    const defender = choreography.players.find((player) => player.id === scriptedBlock.event.actorId);
+    const shooter = choreography.players.find((player) =>
+      player.team !== defender?.team && (player.role === 'ST' || player.startsWithBall)
+    );
+    const goalkeeper = choreography.players.find((player) => player.role === 'GK');
+    const sceneBeat = beats[scriptedBlock.beat.beatOrder - 1];
+    if (defender && shooter && sceneBeat) {
+      const attacksNegativeZ = Math.cos((shooter.startHeadingDeg * Math.PI) / 180) < 0;
+      const targetX = goalkeeper?.startX ?? 0;
+      const targetZ = attacksNegativeZ ? -28.5 : 28.5;
+      const metadata = inferActionExecutionMetadata({ type: 'shoot', pace: 'jog' });
+      actions.push({
+        id: `scripted_block_shot_${scriptedBlock.beat.beatOrder}`,
+        beatId: sceneBeat.id,
+        timeSec: Number((sceneBeat.startSec + (sceneBeat.endSec - sceneBeat.startSec) * 0.25).toFixed(2)),
+        actorId: shooter.id,
+        type: 'shoot',
+        targetX,
+        targetZ,
+        facingDeg: headingBetween(shooter.startX, shooter.startZ, targetX, targetZ),
+        powerMps: 20.5,
+        loftMps: 1.0,
+        executionSource: metadata.executionSource,
+        clipOrMethodLabel: metadata.clipOrMethodLabel,
+        noteEn: 'Release the shot toward the defended goal before the defender blocks it',
+      });
+    }
+  }
+
   return {
     id: `scene_${plan.id}`,
     version: 1,
