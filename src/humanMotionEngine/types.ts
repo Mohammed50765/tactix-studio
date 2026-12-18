@@ -68,7 +68,13 @@ export type ContactEventType =
   | 'shot-release'
   | 'ball-trap'
   | 'left-foot-plant'
-  | 'right-foot-plant';
+  | 'right-foot-plant'
+  | 'goalkeeper-save-contact'
+  | 'goalkeeper-claim-contact'
+  | 'goalkeeper-punch-contact'
+  | 'defender-block-contact'
+  | 'defender-tackle-contact'
+  | 'defender-intercept-contact';
 
 export interface AnimationContactEvent {
   id: string;
@@ -390,6 +396,7 @@ export interface ScenarioEventCommand {
   curveSpin?: number;
   foot?: 'left' | 'right';
   direction?: 'left' | 'right' | 'center' | 'high' | 'low';
+  ready?: boolean;
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
   desiredApexM?: number;
