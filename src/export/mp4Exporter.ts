@@ -457,6 +457,14 @@ async function encodeAudioBufferAac(
     }
 
     await encoder.flush();
+    if (signal?.aborted) {
+      throw new ExportError(
+        'EXPORT/CANCELLED',
+        'تم إلغاء التصدير بناءً على طلبك.',
+        'AbortSignal triggered while AAC encoder was flushing.',
+        true
+      );
+    }
     if (encodeError) throw encodeError;
   } finally {
     if (encoder.state !== 'closed') {
@@ -793,6 +801,14 @@ export async function exportReelToMp4(
         `${chosenVideoConfig.codec} ${chosenVideoConfig.width}x${chosenVideoConfig.height}@${fps}fps: ${formatTechnicalError(err)}`
       );
     }
+    if (signal?.aborted) {
+      throw new ExportError(
+        'EXPORT/CANCELLED',
+        'تم إلغاء التصدير بناءً على طلبك.',
+        'AbortSignal triggered while the video encoder was flushing.',
+        true
+      );
+    }
     if (videoEncodeError) throw videoEncodeError;
 
     onProgress?.({
@@ -810,8 +826,24 @@ export async function exportReelToMp4(
     });
 
     const audioIncluded = Boolean(resolvedAudioConfig && masterAudio);
+    if (signal?.aborted) {
+      throw new ExportError(
+        'EXPORT/CANCELLED',
+        'تم إلغاء التصدير بناءً على طلبك.',
+        'AbortSignal triggered before MP4 mux finalization.',
+        true
+      );
+    }
     if (resolvedAudioConfig && masterAudio) {
       await encodeAudioBufferAac(masterAudio, resolvedAudioConfig, muxer, signal);
+    }
+    if (signal?.aborted) {
+      throw new ExportError(
+        'EXPORT/CANCELLED',
+        'تم إلغاء التصدير بناءً على طلبك.',
+        'AbortSignal triggered after audio encoding and before MP4 mux finalization.',
+        true
+      );
     }
 
     muxer.finalize();

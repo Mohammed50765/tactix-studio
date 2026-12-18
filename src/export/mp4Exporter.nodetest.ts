@@ -9,6 +9,7 @@ import {
   MAX_ENCODE_QUEUE_SIZE,
   buildVideoEncoderCandidates,
   waitForEncoderBackpressure,
+  ExportError,
 } from './mp4Exporter';
 
 test('buildVideoEncoderCandidates prioritizes Level 4.2 H.264 codecs at 1080p60 then falls back to 720p60', () => {
@@ -49,4 +50,28 @@ test('audio constants and backpressure threshold match Android/Tablet Chrome 60f
 
   await waitForEncoderBackpressure(encoder, MAX_ENCODE_QUEUE_SIZE, () => null, undefined, 5);
   assert.equal(q, 3);
+});
+
+
+test('encoder backpressure waiting aborts with an explicit cancellation error', async () => {
+  const controller = new AbortController();
+  const encoder = {
+    encodeQueueSize: 8,
+    state: 'configured',
+  };
+  const pending = waitForEncoderBackpressure(
+    encoder,
+    MAX_ENCODE_QUEUE_SIZE,
+    () => null,
+    controller.signal,
+    5
+  );
+  controller.abort();
+
+  await assert.rejects(pending, (error: unknown) => {
+    assert.ok(error instanceof ExportError);
+    assert.equal(error.code, 'EXPORT/CANCELLED');
+    assert.equal(error.isCancelled, true);
+    return true;
+  });
 });
