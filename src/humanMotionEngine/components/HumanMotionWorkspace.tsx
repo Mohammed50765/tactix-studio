@@ -70,7 +70,13 @@ async function fetchDirectorBeatNarrations(
   voiceName: AiVoiceName
 ): Promise<Array<{ startSec: number; endSec: number; buffer: AudioBuffer }>> {
   if (typeof OfflineAudioContext === 'undefined' && typeof AudioContext === 'undefined') {
-    return [];
+    throw new Error('هذا المتصفح لا يدعم معالجة الصوت اللازمة لدمج التعليق. استخدم Chrome محدّثاً أو ارفع الصوت من جهاز مدعوم.');
+  }
+  const hasNarrationText = graph.beats.some((beat) =>
+    (graph.language === 'ar' ? beat.narrationAr : beat.narrationEn).trim().length > 0
+  );
+  if (!hasNarrationText) {
+    throw new Error('لا يوجد نص تعليق صوتي داخل مشاهد الحلقة. أضف نصاً لكل مشهد ثم أعد التصدير.');
   }
   const geminiApiKey = (loadStoredByokKeys().gemini ?? '').trim();
   const results = await Promise.all(
@@ -418,6 +424,13 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           narrationBuffer: resolvedAudio.narrationBuffer,
           beatNarrationTracks,
         });
+        if (narrationIncluded && !audioBuffer) {
+          throw new Error(
+            isEn
+              ? 'Narration could not be mixed into the export. Check browser audio support and try again.'
+              : 'تعذر دمج التعليق الصوتي مع الفيديو. تحقق من دعم الصوت في المتصفح ثم أعد المحاولة.'
+          );
+        }
       } else if (resolvedAudio.narrationBuffer) {
         audioBuffer = resolvedAudio.narrationBuffer;
         narrationIncluded = true;
