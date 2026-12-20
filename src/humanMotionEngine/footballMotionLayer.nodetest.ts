@@ -637,6 +637,7 @@ test('shot techniques have distinct strike and cross-body follow-through silhoue
     'dipping_shot',
     'penalty_shot',
     'free_kick_shot',
+    'half_volley_shot',
   ] as const;
   const poses = variants.map((activeAction) => computeFootballMotionPose({
     ...baseInput,
