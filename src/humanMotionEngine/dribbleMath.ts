@@ -41,6 +41,8 @@ const SUPPORTED_DRIBBLE_STYLES = new Set<DribbleStyle>([
   'shield-carry',
   'turn-with-ball',
   'beat-defender',
+  'double-touch',
+  'ball-roll',
   'heavy-touch-recover',
 ]);
 
@@ -263,6 +265,36 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
         label: 'Beat defender 1v1',
       };
     }
+
+    case 'double-touch':
+      return {
+        desiredAheadM: 0.48,
+        touchTriggerAheadM: 0.49,
+        cooldownSec: 0.13,
+        pushMultiplier: 1.08,
+        pushAdditiveMps: 0.36,
+        sideBiasM: Math.sin(stridePhase * Math.PI * 4) * 0.17,
+        curveSpin: 0,
+        maxLeashM: 0.62,
+        isHeavyKnock: false,
+        heavyTouchRecoverySec: 0,
+        label: 'Double-touch left-right escape',
+      };
+
+    case 'ball-roll':
+      return {
+        desiredAheadM: 0.44,
+        touchTriggerAheadM: 0.46,
+        cooldownSec: 0.11,
+        pushMultiplier: 1.04,
+        pushAdditiveMps: 0.24,
+        sideBiasM: Math.sin(stridePhase * Math.PI * 2) * 0.19,
+        curveSpin: 0,
+        maxLeashM: 0.60,
+        isHeavyKnock: false,
+        heavyTouchRecoverySec: 0,
+        label: 'Sole ball-roll across body',
+      };
 
     case 'heavy-touch-recover':
       return {
