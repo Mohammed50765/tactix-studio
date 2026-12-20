@@ -42,6 +42,7 @@ const SHOT_TECHNIQUE_TIMING: Readonly<Record<ShotTechniqueOneShotState, {
   dipping_shot: { durationSec: 0.82, contactNormalizedTime: 0.32 },
   penalty_shot: { durationSec: 0.88, contactNormalizedTime: 0.28 },
   free_kick_shot: { durationSec: 0.90, contactNormalizedTime: 0.32 },
+  half_volley_shot: { durationSec: 0.79, contactNormalizedTime: 0.31 },
 };
 
 interface ManagedClip {
@@ -439,6 +440,7 @@ export class AnimationController {
       dipping_shot: SHOT_TECHNIQUE_TIMING.dipping_shot.durationSec,
       penalty_shot: SHOT_TECHNIQUE_TIMING.penalty_shot.durationSec,
       free_kick_shot: SHOT_TECHNIQUE_TIMING.free_kick_shot.durationSec,
+      half_volley_shot: SHOT_TECHNIQUE_TIMING.half_volley_shot.durationSec,
     };
     const fallbackContactByAction: Record<FootballOneShotState, number> = {
       kick: 0.5,
@@ -470,6 +472,7 @@ export class AnimationController {
       dipping_shot: SHOT_TECHNIQUE_TIMING.dipping_shot.contactNormalizedTime,
       penalty_shot: SHOT_TECHNIQUE_TIMING.penalty_shot.contactNormalizedTime,
       free_kick_shot: SHOT_TECHNIQUE_TIMING.free_kick_shot.contactNormalizedTime,
+      half_volley_shot: SHOT_TECHNIQUE_TIMING.half_volley_shot.contactNormalizedTime,
     };
 
     if (!clip) {
