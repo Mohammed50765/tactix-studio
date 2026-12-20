@@ -353,6 +353,21 @@ export class CharacterActor {
     return this.awarenessState;
   }
 
+  /** Triggers a bounded deterministic balance loss from a physical shoulder duel or missed contact. */
+  public triggerPhysicalStumble(direction: -1 | 1, durationSec: number): boolean {
+    if (this.awarenessState.stumbleCooldownSec > 0.01) return false;
+    const safeDuration = Number.isFinite(durationSec)
+      ? Math.max(0.4, Math.min(0.7, durationSec))
+      : 0.45;
+    this.awarenessState = {
+      ...this.awarenessState,
+      stumbleTimerSec: Math.max(this.awarenessState.stumbleTimerSec, safeDuration),
+      stumbleCooldownSec: Math.max(this.awarenessState.stumbleCooldownSec, safeDuration + 0.35),
+      stumbleDirection: direction === -1 ? -1 : 1,
+    };
+    return true;
+  }
+
   public getAwarenessPeerSnapshot(out?: AwarenessPeerSnapshot): AwarenessPeerSnapshot {
     const snapshot = out ?? {
       id: this.id,
