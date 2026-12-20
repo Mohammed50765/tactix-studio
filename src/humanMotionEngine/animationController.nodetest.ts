@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AnimationController } from './animationController';
+import { isShotTechniqueOneShotState } from './types';
 
 test('shot technique one-shots expose deterministic wind-up, strike and extended follow-through timings', () => {
   const controller = new AnimationController();
@@ -77,4 +78,23 @@ test('goal celebration one-shot has a deterministic 1.35s action window', () => 
   assert.equal(controller.getActiveOneShotName(), 'celebration_goal');
   controller.update(0.36, 0, { deterministicReplay: true });
   assert.equal(controller.getActiveOneShotName(), null);
+});
+
+test('shot-technique state guard safely accepts the wider locomotion union', () => {
+  for (const state of ['idle', 'walk', 'backward', 'brake', 'sprint', 'shield'] as const) {
+    assert.equal(isShotTechniqueOneShotState(state), false, state);
+  }
+
+  for (const state of [
+    'power_shot',
+    'finesse_shot',
+    'volley_shot',
+    'chip_shot',
+    'dipping_shot',
+    'penalty_shot',
+    'free_kick_shot',
+    'half_volley_shot',
+  ] as const) {
+    assert.equal(isShotTechniqueOneShotState(state), true, state);
+  }
 });
