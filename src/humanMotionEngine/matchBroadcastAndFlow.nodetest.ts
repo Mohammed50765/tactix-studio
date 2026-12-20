@@ -15,11 +15,32 @@ import {
 import {
   createScenarioCoopRuntimeState,
   resetScenarioActorsAndBall,
+  resolveScenarioStrikeOneShotState,
   stepScenarioSubstep,
 } from './scenarioTimeline';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { computeTeamCooperationDirectives } from './teamCooperationMath';
-import { MAYDAN_3D_PITCH_BOUNDS, TacticalScenarioDefinition } from './types';
+import { MAYDAN_3D_PITCH_BOUNDS, ScenarioEventCommand, TacticalScenarioDefinition } from './types';
+
+test('scenario timeline selects half-volley only inside the valid bouncing-ball strike window', () => {
+  const command: ScenarioEventCommand = {
+    id: 'half-volley-test',
+    timeSec: 1.0,
+    actorId: 'home_st',
+    type: 'shoot',
+    shotType: 'half-volley',
+  };
+
+  assert.equal(resolveScenarioStrikeOneShotState(command, 0.16), 'half_volley_shot');
+  assert.equal(resolveScenarioStrikeOneShotState(command, 0.42), 'half_volley_shot');
+  assert.equal(resolveScenarioStrikeOneShotState(command, 0.82), 'half_volley_shot');
+  assert.equal(resolveScenarioStrikeOneShotState(command, BALL_RADIUS_M), 'kick');
+  assert.equal(resolveScenarioStrikeOneShotState(command, 0.9), 'kick');
+
+  const volley: ScenarioEventCommand = { ...command, shotType: 'volley' };
+  assert.equal(resolveScenarioStrikeOneShotState(volley, 0.2), 'kick');
+  assert.equal(resolveScenarioStrikeOneShotState(volley, 0.6), 'volley_shot');
+});
 
 function makePassScenario(): TacticalScenarioDefinition {
   return {
