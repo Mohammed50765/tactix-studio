@@ -184,6 +184,7 @@ interface MatchFlowTelemetry {
   shotCrossY: number | null;
   shotInGoalNet: boolean;
   goalScoredTeam: string | null;
+  goalCelebrationTriggered: boolean;
   minPlayerToPlayerDistance: number;
   defenderGoalSideRatio: number;
   presserFacingAlignment: number;
@@ -376,6 +377,7 @@ function runMatchFlowVerification(format: '6v6' | '7v7'): MatchFlowTelemetry {
     }
 
     const finalBall = ballEngine.getState();
+    const goalCelebrationTriggered = coopState.goalCelebrationTriggered;
 
     // Determinism check: reconstruct at t = 6.0s twice and compare byte-for-byte
     reconstructScenarioAtTime(ctx, 6.0, FIXED_SCENARIO_STEP_DT_SEC);
@@ -399,6 +401,7 @@ function runMatchFlowVerification(format: '6v6' | '7v7'): MatchFlowTelemetry {
       shotCrossY: shotCrossY !== null ? Number(shotCrossY.toFixed(3)) : null,
       shotInGoalNet: Boolean(finalBall.inGoalNet),
       goalScoredTeam: finalBall.goalScoredTeam ?? null,
+      goalCelebrationTriggered,
       minPlayerToPlayerDistance: Number(minPlayerToPlayerDistance.toFixed(4)),
       defenderGoalSideRatio: Number(
         (defGoalSideTotal > 0 ? defGoalSideSamples / defGoalSideTotal : 1).toFixed(4)
@@ -443,6 +446,7 @@ for (const format of ['6v6', '7v7'] as const) {
     assert.equal(telemetry.shotCrossedGoalLine, true, 'Shot must cross valid goal plane within width & height');
     assert.equal(telemetry.shotInGoalNet, true, 'Shot must settle inside goal net');
     assert.equal(telemetry.goalScoredTeam, 'home', 'Goal must be awarded to home team');
+    assert.equal(telemetry.goalCelebrationTriggered, true, 'Goal must trigger exactly one integrated celebration');
 
     // 4. Physical player separation
     assert.ok(
