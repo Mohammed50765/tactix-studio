@@ -510,6 +510,8 @@ export interface TacticalScenarioDefinition {
   enableTeamCooperation?: boolean;
   /** Enables AI first-time outlets and automatic one-two returns; defaults on only for event-free simulations. */
   enableAutomaticPassing?: boolean;
+  /** Enables 1v1 / through-ball keeper rushes; defaults on only for event-free simulations. */
+  enableGoalkeeperRushOut?: boolean;
   /** When true, pass/shoot animation wind-up starts 0.22s before scheduled event time so ball releases at exact event time. */
   enableLeadTimeWindup?: boolean;
   ballStart: { x: number; y: number; z: number; ownerActorId?: string | null };
