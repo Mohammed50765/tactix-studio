@@ -953,9 +953,18 @@ export function stepBallPhysics(
       const touchSurgeM = 0.21 * strideWave;
       const targetAheadM = Math.min(0.62, basePocketM + touchSurgeM);
       // Alternate laterally in lockstep with right/left foot contact phases
-      const footLateralWave = Math.cos(stridePhase * Math.PI * 2) * 0.072;
-      const latSwayM = footLateralWave + tuning.sideBiasM * 0.42;
-      const clampedLatM = Math.max(-0.14, Math.min(0.14, latSwayM));
+      const footLateralWave =
+        activeStyle === 'double-touch'
+          ? Math.sin(stridePhase * Math.PI * 4) * 0.13
+          : activeStyle === 'ball-roll'
+            ? Math.sin(stridePhase * Math.PI * 2) * 0.16
+            : Math.cos(stridePhase * Math.PI * 2) * 0.072;
+      const sideBiasScale =
+        activeStyle === 'double-touch' || activeStyle === 'ball-roll' ? 0.42 : 0.42;
+      const latSwayM = footLateralWave + tuning.sideBiasM * sideBiasScale;
+      const lateralLimitM =
+        activeStyle === 'double-touch' || activeStyle === 'ball-roll' ? 0.18 : 0.14;
+      const clampedLatM = Math.max(-lateralLimitM, Math.min(lateralLimitM, latSwayM));
 
       const targetX = owner.x + leadX * targetAheadM + rightX * clampedLatM;
       const targetZ = owner.z + leadZ * targetAheadM + rightZ * clampedLatM;
