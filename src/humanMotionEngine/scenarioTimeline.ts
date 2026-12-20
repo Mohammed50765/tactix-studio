@@ -1,7 +1,7 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { BallInteractionEngine } from './ballInteractionEngine';
-import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, selectPreferredStrikeFoot } from './ballPhysicsMath';
+import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, resolveGoalkeeperSaveOneShotState, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
 import { resolveSafeClearanceTarget, resolveShoulderDuelImpact } from './defensiveMath';
@@ -327,11 +327,9 @@ export function executeScenarioCommandOnActors(
       ? keeperDecision.side
       : sideFromBall();
     const state = cmd.type === 'goalkeeper_save'
-      ? keeperDecision?.action === 'catch'
-        ? 'goalkeeper_claim'
-        : keeperDecision?.action === 'punch'
-          ? 'goalkeeper_punch'
-          : (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
+      ? keeperDecision
+        ? resolveGoalkeeperSaveOneShotState(keeperDecision)
+        : (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
       : cmd.type === 'goalkeeper_claim'
         ? 'goalkeeper_claim'
         : cmd.type === 'goalkeeper_punch'
