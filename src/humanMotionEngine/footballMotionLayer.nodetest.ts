@@ -579,3 +579,53 @@ test('GK kit palette differentiates from outfield kits and 7v7 2-2-2 formation i
   assert.equal(slots222.length, 7, '7v7 2-2-2 formation must define 7 slots');
   assert.equal(slots222.filter((s) => s.role === 'GK').length, 1, '7v7 2-2-2 must have exactly 1 GK');
 });
+
+
+test('shot techniques have distinct strike and cross-body follow-through silhouettes', () => {
+  const variants = [
+    'power_shot',
+    'finesse_shot',
+    'volley_shot',
+    'chip_shot',
+    'dipping_shot',
+    'penalty_shot',
+    'free_kick_shot',
+  ] as const;
+  const poses = variants.map((activeAction) => computeFootballMotionPose({
+    ...baseInput,
+    activeAction,
+    actionProgress: 0.88,
+    strikeFoot: 'right',
+    speedMps: 0,
+    locomotionState: 'idle',
+  }));
+
+  for (let i = 0; i < poses.length; i++) {
+    for (const [bone, angles] of Object.entries(poses[i])) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${variants[i]} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 32.001, `${variants[i]} ${bone}.${axis} exceeded safe joint limits`);
+      }
+    }
+  }
+
+  assert.notDeepEqual(poses[0].Spine, poses[1].Spine, 'Power and finesse must rotate the trunk differently');
+  assert.notDeepEqual(poses[0].RightFoot, poses[3].RightFoot, 'Power and chip must use different foot release angles');
+  assert.notDeepEqual(poses[2].Hips, poses[4].Hips, 'Volley balance and dipping follow-through must differ');
+  assert.notDeepEqual(poses[5].LeftArm, poses[6].LeftArm, 'Penalty and free-kick balance shapes must differ');
+});
+
+test('shot strike anticipation preserves a planted support leg and readable late follow-through', () => {
+  const beforeContact = computeFootballMotionPose({
+    ...baseInput, activeAction: 'power_shot', actionProgress: 0.18, strikeFoot: 'right',
+  });
+  const lateFollowThrough = computeFootballMotionPose({
+    ...baseInput, activeAction: 'power_shot', actionProgress: 0.90, strikeFoot: 'right',
+  });
+  assert.notDeepEqual(beforeContact.LeftLeg, lateFollowThrough.LeftLeg,
+    'The support leg must transition from loaded plant into the follow-through recovery');
+  assert.notDeepEqual(beforeContact.Spine, lateFollowThrough.Spine,
+    'The trunk must continue to rotate after ball contact');
+  assert.notDeepEqual(beforeContact.RightFoot, lateFollowThrough.RightFoot,
+    'The striking foot must not be cut off at the contact frame');
+});

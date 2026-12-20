@@ -25,6 +25,7 @@ import {
   FootIKDiagnostics,
   MAYDAN_3D_PITCH_BOUNDS,
   PitchZoneBounds,
+  isShotTechniqueOneShotState,
   PlayerRole,
   ScenarioPlayerSpec,
   TeamSide,
@@ -649,7 +650,7 @@ export class CharacterActor {
       isIntercepting: this.agentState.isIntercepting,
       isBallCarrier,
       ballSide,
-      activeAction: oneShot.state && !this.animationController.hasClipForState(oneShot.state)
+      activeAction: oneShot.state && (isShotTechniqueOneShotState(oneShot.state) || !this.animationController.hasClipForState(oneShot.state))
         ? oneShot.state
         : null,
       handAction: oneShot.state,
@@ -693,9 +694,11 @@ export class CharacterActor {
     this.tmpActionContext.activeAction =
       oneShot.state === 'header'
         ? 'header'
-        : oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
-          ? oneShot.state
-          : null;
+        : isShotTechniqueOneShotState(oneShot.state)
+          ? 'kick'
+          : oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
+            ? oneShot.state
+            : null;
     this.tmpActionContext.strikeFoot = oneShot.foot;
     this.tmpActionContext.actionNormalizedTime = oneShot.normalizedTime;
     this.tmpActionContext.ballPos = ballPos ?? null;

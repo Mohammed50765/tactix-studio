@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AnimationController } from './animationController';
+
+test('shot technique one-shots expose deterministic wind-up, strike and extended follow-through timings', () => {
+  const controller = new AnimationController();
+  const states = [
+    'power_shot',
+    'finesse_shot',
+    'volley_shot',
+    'chip_shot',
+    'dipping_shot',
+    'penalty_shot',
+    'free_kick_shot',
+  ] as const;
+
+  for (const state of states) {
+    const shot = controller.triggerOneShot(state, true, 'right');
+    const duration = controller.getEffectiveOneShotDurationSec(state, 'right');
+    const lead = controller.getLeadTimeForState(state, 'right');
+    assert.ok(duration >= 0.70 && duration <= 0.92, `${state} follow-through duration must remain readable`);
+    assert.ok(shot.contactNormalizedTime >= 0.27 && shot.contactNormalizedTime <= 0.34);
+    assert.ok(lead >= 0.20 && lead <= 0.30, `${state} wind-up should be approximately 0.2–0.3s`);
+    assert.ok(Math.abs(shot.durationSec - duration) < 1e-6);
+    controller.resetForTimeline();
+  }
+});
+
+test('power-shot contact marker is reached by the deterministic pre-shot wind-up clock', () => {
+  const controller = new AnimationController();
+  const shot = controller.triggerOneShot('power_shot', true, 'left');
+  const lead = controller.getLeadTimeForState('power_shot', 'left');
+  const step = 0.01;
+  const count = Math.ceil(lead / step);
+  for (let i = 0; i < count; i++) {
+    controller.update(step, 0, { deterministicReplay: true });
+  }
+  const active = controller.getActiveOneShotState();
+  assert.equal(active.state, 'power_shot');
+  assert.ok(active.normalizedTime >= shot.contactNormalizedTime);
+  assert.ok(active.normalizedTime <= shot.contactNormalizedTime + 0.03);
+  assert.equal(active.foot, 'left');
+});

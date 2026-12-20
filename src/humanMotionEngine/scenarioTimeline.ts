@@ -27,10 +27,26 @@ import {
   PitchZoneBounds,
   ScenarioCameraCue,
   ScenarioEventCommand,
+  FootballOneShotState,
+  getShotTechniqueOneShotState,
+  isShotTechniqueOneShotState,
 } from './types';
 
 import { AwarenessPeerSnapshot } from './athleteReactionMath';
 import { BallActorProxy } from './ballPhysicsMath';
+
+function resolveScenarioStrikeOneShotState(
+  command: ScenarioEventCommand,
+  ballHeightM: number
+): FootballOneShotState {
+  if (command.type !== 'shoot' || !command.shotType) {
+    return command.type === 'shoot' ? 'kick' : 'pass';
+  }
+  if (command.shotType === 'volley' && ballHeightM < 0.32) {
+    return 'kick';
+  }
+  return getShotTechniqueOneShotState(command.shotType);
+}
 
 export interface ScenarioCooperationRuntimeState {
   commandLockUntilByActor: Map<string, number>;
@@ -605,15 +621,20 @@ export function executeScenarioCommandOnActors(
         ballState.x,
         ballState.z
       );
-    const oneShotState = cmd.type === 'shoot' ? 'kick' : 'pass';
+    const oneShotState = resolveScenarioStrikeOneShotState(cmd, ballState.y);
     const windupAlreadyStarted = Boolean(coopState?.startedWindupEventIds.has(cmd.id));
     if (windupAlreadyStarted) {
       coopState?.startedWindupEventIds.delete(cmd.id);
     }
+    const techniqueShot = isShotTechniqueOneShotState(oneShotState);
     const triggerInfo = windupAlreadyStarted && actor.animationController.getActiveOneShotName() === oneShotState
       ? {
-          durationSec: 0.42,
-          contactNormalizedTime: 0, // Wind-up already reached contact frame at scheduled kickTime
+          durationSec: techniqueShot
+            ? actor.animationController.getEffectiveOneShotDurationSec(oneShotState, preferredFoot)
+            : 0.42,
+          contactNormalizedTime: techniqueShot
+            ? actor.animationController.getShotContactNormalizedTimeForState(oneShotState, preferredFoot)
+            : 0,
           foot: preferredFoot,
         }
       : actor.animationController.triggerOneShot(
@@ -624,6 +645,7 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: cmd.type,
+      animationState: oneShotState,
       targetX: solvedTargetX,
       targetZ: solvedTargetZ,
       targetActorId: cmd.type === 'pass' ? solvedTargetActorId : null,
@@ -758,7 +780,7 @@ export function stepScenarioSubstep(
             ballBeforeWindup.x,
             ballBeforeWindup.z
           );
-        const oneShotState = ev.type === 'shoot' ? 'kick' : 'pass';
+        const oneShotState = resolveScenarioStrikeOneShotState(ev, ballBeforeWindup.y);
         const dynamicLeadSec = kicker.animationController.getLeadTimeForState(
           oneShotState,
           preferredFoot

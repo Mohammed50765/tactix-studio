@@ -1,4 +1,4 @@
-import { DribbleStyle, HumanLocomotionState, PlayerRole, FootballOneShotState } from './types';
+import { DribbleStyle, HumanLocomotionState, PlayerRole, FootballOneShotState, isShotTechniqueOneShotState } from './types';
 
 export type FootballPoseBone =
   | 'Hips' | 'Spine' | 'Spine1' | 'Spine2' | 'Neck' | 'Head'
@@ -865,9 +865,9 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   }
 
   // One-shot actions complement the source mocap with hip-drop anticipation and opposite-arm counterbalance.
-  if (input.activeAction === 'kick' || input.activeAction === 'pass') {
+  if (input.activeAction === 'kick' || input.activeAction === 'pass' || isShotTechniqueOneShotState(input.activeAction)) {
     const preparation = 1 - smoothstep(0.16, 0.5, actionProgress);
-    const followThrough = smoothstep(0.58, 0.94, actionProgress);
+    const followThrough = smoothstep(0.52, 0.92, actionProgress);
     const counter = strikeSign * actionEnvelope;
     const passScale = input.activeAction === 'pass' ? 0.72 : 1;
     // Plant-side opposite arm extends outward for crisp biomechanical counterbalance during driven strikes
@@ -901,6 +901,81 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.LeftUpLeg = pose(-3.5 * preparation, 0, 0);
       offsets.LeftFoot = pose(2.5 * passScale * followThrough, 0, 0);
       offsets.RightToeBase = pose(4.5 * passScale * followThrough, 0, 0);
+    }
+
+    if (isShotTechniqueOneShotState(input.activeAction)) {
+      const technique = input.activeAction;
+      const strikeBeat = Math.exp(-Math.pow((actionProgress - 0.34) / 0.13, 2));
+      const lateSwing = smoothstep(0.36, 0.72, actionProgress);
+      const crossBody = technique === 'power_shot' || technique === 'free_kick_shot';
+      const finesse = technique === 'finesse_shot';
+      const chip = technique === 'chip_shot';
+      const volley = technique === 'volley_shot';
+      const penalty = technique === 'penalty_shot';
+      const dipping = technique === 'dipping_shot';
+      const techniqueLean = chip ? -7 : volley ? -8 * strikeBeat : dipping ? 3 : 0;
+      const torsoYaw = crossBody
+        ? strikeSign * 8 * followThrough
+        : finesse ? -strikeSign * 4 * strikeBeat : strikeSign * 2.5 * followThrough;
+      const torsoRoll = crossBody
+        ? -strikeSign * 5 * followThrough
+        : finesse ? strikeSign * 5 * strikeBeat : 0;
+      const footPitch = chip
+        ? 12 * strikeBeat + 7 * followThrough
+        : volley ? 6 * strikeBeat + 8 * followThrough
+        : dipping ? 7 * strikeBeat + 10 * followThrough
+        : 3 * strikeBeat + 9 * followThrough;
+      const insideFootYaw = finesse ? -strikeSign * 13 * strikeBeat : 0;
+      const supportBrace = volley ? 12 : penalty ? 7 : 4;
+
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + (penalty ? 3.5 : 1.5) * preparation + 2.5 * lateSwing,
+        (offsets.Hips?.yawDeg ?? 0) + torsoYaw * 0.65,
+        (offsets.Hips?.rollDeg ?? 0) + torsoRoll * 0.55
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + techniqueLean * strikeBeat + (chip ? -2.5 : 0),
+        (offsets.Spine?.yawDeg ?? 0) + torsoYaw,
+        (offsets.Spine?.rollDeg ?? 0) + torsoRoll
+      );
+      offsets.Spine1 = pose(
+        (offsets.Spine1?.pitchDeg ?? 0) + (chip ? -3.5 : 0) + (volley ? -2.5 * strikeBeat : 0),
+        (offsets.Spine1?.yawDeg ?? 0) + torsoYaw * 0.45,
+        (offsets.Spine1?.rollDeg ?? 0) + torsoRoll * 0.5
+      );
+
+      const kickingUpLeg = -5 * preparation + 8 * strikeBeat + 10 * followThrough;
+      const kickingKnee = 10 * preparation + 19 * strikeBeat + 13 * followThrough;
+      const plantKnee = supportBrace * (0.35 + 0.65 * strikeBeat);
+      if (input.strikeFoot === 'left') {
+        offsets.LeftUpLeg = pose(kickingUpLeg, 0, -strikeSign * 5 * lateSwing);
+        offsets.LeftLeg = pose(kickingKnee, 0, 0);
+        offsets.LeftFoot = pose(footPitch, insideFootYaw, finesse ? -4 * strikeBeat : 0);
+        offsets.LeftToeBase = pose(6 * followThrough, insideFootYaw * 0.45, 0);
+        offsets.RightUpLeg = pose(-3 * preparation + (volley ? 4 * strikeBeat : 0), 0, 0);
+        offsets.RightLeg = pose(plantKnee, 0, 0);
+        offsets.RightFoot = pose(-2 * strikeBeat + 2 * followThrough, 0, 0);
+      } else {
+        offsets.RightUpLeg = pose(kickingUpLeg, 0, strikeSign * 5 * lateSwing);
+        offsets.RightLeg = pose(kickingKnee, 0, 0);
+        offsets.RightFoot = pose(footPitch, insideFootYaw, finesse ? 4 * strikeBeat : 0);
+        offsets.RightToeBase = pose(6 * followThrough, insideFootYaw * 0.45, 0);
+        offsets.LeftUpLeg = pose(-3 * preparation + (volley ? 4 * strikeBeat : 0), 0, 0);
+        offsets.LeftLeg = pose(plantKnee, 0, 0);
+        offsets.LeftFoot = pose(-2 * strikeBeat + 2 * followThrough, 0, 0);
+      }
+
+      const balanceArmRoll = crossBody ? 22 : chip ? 18 : 13;
+      offsets.LeftArm = pose(
+        (offsets.LeftArm?.pitchDeg ?? 0) + (chip ? -4 : 2) * followThrough,
+        (offsets.LeftArm?.yawDeg ?? 0) - torsoYaw * 0.25,
+        (offsets.LeftArm?.rollDeg ?? 0) - balanceArmRoll * followThrough
+      );
+      offsets.RightArm = pose(
+        (offsets.RightArm?.pitchDeg ?? 0) + (volley ? -4 : 2) * followThrough,
+        (offsets.RightArm?.yawDeg ?? 0) + torsoYaw * 0.25,
+        (offsets.RightArm?.rollDeg ?? 0) + balanceArmRoll * followThrough
+      );
     }
   } else if (input.activeAction === 'receive') {
     const cushion = actionEnvelope;

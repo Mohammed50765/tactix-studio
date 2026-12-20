@@ -52,7 +52,14 @@ export type FootballOneShotState =
   | 'defender_tackle_right'
   | 'defender_intercept'
   | 'defender_clear'
-  | 'header';
+  | 'header'
+  | 'power_shot'
+  | 'finesse_shot'
+  | 'volley_shot'
+  | 'chip_shot'
+  | 'dipping_shot'
+  | 'penalty_shot'
+  | 'free_kick_shot';
 
 export type AnimationCategory =
   | 'locomotion'
@@ -544,4 +551,40 @@ export interface EngineDiagnosticsSnapshot {
   locomotion: LocomotionSnapshot;
   asset: CharacterAssetMetadata | null;
   events: DiagnosticLogEntry[];
+}
+
+
+export type ShotTechniqueOneShotState =
+  | 'power_shot'
+  | 'finesse_shot'
+  | 'volley_shot'
+  | 'chip_shot'
+  | 'dipping_shot'
+  | 'penalty_shot'
+  | 'free_kick_shot';
+
+export function isShotTechniqueOneShotState(
+  state: FootballOneShotState | null | undefined
+): state is ShotTechniqueOneShotState {
+  return state === 'power_shot' ||
+    state === 'finesse_shot' ||
+    state === 'volley_shot' ||
+    state === 'chip_shot' ||
+    state === 'dipping_shot' ||
+    state === 'penalty_shot' ||
+    state === 'free_kick_shot';
+}
+
+export function getShotTechniqueOneShotState(
+  technique: ShotTechnique
+): ShotTechniqueOneShotState {
+  switch (technique) {
+    case 'power': return 'power_shot';
+    case 'finesse': return 'finesse_shot';
+    case 'volley': return 'volley_shot';
+    case 'chip': return 'chip_shot';
+    case 'dipping': return 'dipping_shot';
+    case 'penalty': return 'penalty_shot';
+    case 'free-kick': return 'free_kick_shot';
+  }
 }
