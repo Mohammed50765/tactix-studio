@@ -28,6 +28,12 @@ export type FootballPoseOffsets = Partial<Record<FootballPoseBone, FootballPoseE
 export interface FootballMotionInput {
   phase: number;
   speedMps: number;
+  /** Signed velocity projected onto the player's facing axis (negative while backpedalling). */
+  forwardSpeedMps?: number;
+  /** Signed velocity projected onto the player's right axis (negative while moving left). */
+  lateralSpeedMps?: number;
+  /** Signed change in scalar speed; positive accelerates, negative brakes. */
+  accelMps2?: number;
   turnRateDegPerSec: number;
   locomotionState: HumanLocomotionState;
   role: PlayerRole;
@@ -81,6 +87,26 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const stride = Math.sin(phaseRad);
   const counterStride = Math.sin(phaseRad + Math.PI);
   const speed = clamp(input.speedMps, 0, 9);
+  const isLateralState =
+    input.locomotionState === 'strafe_left' ||
+    input.locomotionState === 'strafe_right' ||
+    input.locomotionState === 'jockey';
+  const fallbackForwardSpeed =
+    input.locomotionState === 'backward' ? -speed : isLateralState ? 0 : speed;
+  const fallbackLateralSpeed =
+    input.locomotionState === 'strafe_left' ? -speed :
+    input.locomotionState === 'strafe_right' ? speed : 0;
+  const forwardSpeed = clamp(input.forwardSpeedMps ?? fallbackForwardSpeed, -9, 9);
+  const lateralSpeed = clamp(input.lateralSpeedMps ?? fallbackLateralSpeed, -9, 9);
+  const velocityDenominator = Math.max(0.65, speed);
+  const forwardRatio = clamp(forwardSpeed / velocityDenominator, -1, 1);
+  const lateralRatio = clamp(lateralSpeed / velocityDenominator, -1, 1);
+  const acceleration = clamp(input.accelMps2 ?? 0, -12, 12);
+  const accelerationLoad = smoothstep(0.8, 6.8, Math.max(0, acceleration));
+  const brakingLoad = Math.max(
+    smoothstep(1.0, 7.2, Math.max(0, -acceleration)),
+    input.locomotionState === 'brake' ? 0.68 : 0
+  );
   const run = smoothstep(0.35, 5.4, speed);
   const turn = clamp(input.turnRateDegPerSec / 240, -1, 1);
   const defending =
@@ -189,6 +215,194 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.Spine1 = pose(offsets.Spine1?.pitchDeg ?? 0, turn * 2.8, turn * 1.6);
     offsets.LeftFoot = pose(0, 0, turn > 0 ? -turn * 3.8 : -turn * 1.6);
     offsets.RightFoot = pose(0, 0, turn < 0 ? -turn * 3.8 : -turn * 1.6);
+  }
+
+  // Velocity-aware footwork layer. Unlike a generic run-cycle offset, this reacts to
+  // signed travel direction and acceleration so backpedals, lateral shuffles, explosive
+  // first steps, hard stops and planted turns each have a recognizably different silhouette.
+  if (!input.activeAction) {
+    if (accelerationLoad > 0.01) {
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + 1.8 * accelerationLoad,
+        offsets.Hips?.yawDeg ?? 0,
+        offsets.Hips?.rollDeg ?? 0
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + 5.2 * accelerationLoad,
+        offsets.Spine?.yawDeg ?? 0,
+        offsets.Spine?.rollDeg ?? 0
+      );
+      offsets.LeftArm = pose(
+        (offsets.LeftArm?.pitchDeg ?? 0) - 3.5 * accelerationLoad,
+        offsets.LeftArm?.yawDeg ?? 0,
+        (offsets.LeftArm?.rollDeg ?? 0) - 2.5 * accelerationLoad
+      );
+      offsets.RightArm = pose(
+        (offsets.RightArm?.pitchDeg ?? 0) - 3.5 * accelerationLoad,
+        offsets.RightArm?.yawDeg ?? 0,
+        (offsets.RightArm?.rollDeg ?? 0) + 2.5 * accelerationLoad
+      );
+    }
+
+    if (brakingLoad > 0.01) {
+      const brakePhase = (Math.sin(phaseRad) + 1) * 0.5;
+      const lead = smoothstep(0.18, 0.82, brakePhase);
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) - 1.8 * brakingLoad,
+        offsets.Hips?.yawDeg ?? 0,
+        offsets.Hips?.rollDeg ?? 0
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) - 5.0 * brakingLoad,
+        offsets.Spine?.yawDeg ?? 0,
+        offsets.Spine?.rollDeg ?? 0
+      );
+      offsets.LeftUpLeg = pose(
+        (offsets.LeftUpLeg?.pitchDeg ?? 0) + (7 + 4 * lead) * brakingLoad,
+        offsets.LeftUpLeg?.yawDeg ?? 0,
+        offsets.LeftUpLeg?.rollDeg ?? 0
+      );
+      offsets.RightUpLeg = pose(
+        (offsets.RightUpLeg?.pitchDeg ?? 0) + (11 - 4 * lead) * brakingLoad,
+        offsets.RightUpLeg?.yawDeg ?? 0,
+        offsets.RightUpLeg?.rollDeg ?? 0
+      );
+      offsets.LeftLeg = pose((offsets.LeftLeg?.pitchDeg ?? 0) + 13 * brakingLoad, 0, 0);
+      offsets.RightLeg = pose((offsets.RightLeg?.pitchDeg ?? 0) + 13 * brakingLoad, 0, 0);
+      offsets.LeftFoot = pose((offsets.LeftFoot?.pitchDeg ?? 0) - 5 * brakingLoad, 0, 0);
+      offsets.RightFoot = pose((offsets.RightFoot?.pitchDeg ?? 0) - 5 * brakingLoad, 0, 0);
+      offsets.LeftArm = pose(
+        (offsets.LeftArm?.pitchDeg ?? 0) - 5 * brakingLoad,
+        0,
+        (offsets.LeftArm?.rollDeg ?? 0) - 4 * brakingLoad
+      );
+      offsets.RightArm = pose(
+        (offsets.RightArm?.pitchDeg ?? 0) - 5 * brakingLoad,
+        0,
+        (offsets.RightArm?.rollDeg ?? 0) + 4 * brakingLoad
+      );
+    }
+
+    const backpedalLoad =
+      smoothstep(0.2, 0.72, Math.max(0, -forwardRatio)) *
+      smoothstep(0.25, 1.0, speed);
+    if (backpedalLoad > 0.01) {
+      const step = Math.sin(phaseRad);
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) - 2.2 * backpedalLoad,
+        (offsets.Hips?.yawDeg ?? 0) - turn * 2.5 * backpedalLoad,
+        (offsets.Hips?.rollDeg ?? 0)
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) - 3.8 * backpedalLoad,
+        (offsets.Spine?.yawDeg ?? 0) + turn * 3 * backpedalLoad,
+        (offsets.Spine?.rollDeg ?? 0)
+      );
+      offsets.LeftUpLeg = pose(
+        (offsets.LeftUpLeg?.pitchDeg ?? 0) + 8 * backpedalLoad + Math.max(0, step) * 5 * backpedalLoad,
+        0,
+        (offsets.LeftUpLeg?.rollDeg ?? 0) - 3 * backpedalLoad
+      );
+      offsets.RightUpLeg = pose(
+        (offsets.RightUpLeg?.pitchDeg ?? 0) + 8 * backpedalLoad + Math.max(0, -step) * 5 * backpedalLoad,
+        0,
+        (offsets.RightUpLeg?.rollDeg ?? 0) + 3 * backpedalLoad
+      );
+      offsets.LeftLeg = pose((offsets.LeftLeg?.pitchDeg ?? 0) + 12 * backpedalLoad, 0, 0);
+      offsets.RightLeg = pose((offsets.RightLeg?.pitchDeg ?? 0) + 12 * backpedalLoad, 0, 0);
+      offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 5 * backpedalLoad, 0, -8 * backpedalLoad);
+      offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 5 * backpedalLoad, 0, 8 * backpedalLoad);
+      offsets.LeftFoot = pose((offsets.LeftFoot?.pitchDeg ?? 0) + 4 * backpedalLoad, 0, 0);
+      offsets.RightFoot = pose((offsets.RightFoot?.pitchDeg ?? 0) + 4 * backpedalLoad, 0, 0);
+    }
+
+    const lateralLoad =
+      smoothstep(0.16, 0.55, Math.abs(lateralRatio)) *
+      smoothstep(0.25, 1.0, speed);
+    if (lateralLoad > 0.01) {
+      const lateralSign = Math.sign(lateralRatio);
+      const shuffle = Math.sin(phaseRad);
+      const leftLead = (shuffle + 1) * 0.5;
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + 1.2 * lateralLoad,
+        (offsets.Hips?.yawDeg ?? 0) + lateralSign * 2.8 * lateralLoad,
+        (offsets.Hips?.rollDeg ?? 0) - lateralSign * 5.2 * lateralLoad
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + 2.0 * lateralLoad,
+        (offsets.Spine?.yawDeg ?? 0) - lateralSign * 2.0 * lateralLoad,
+        (offsets.Spine?.rollDeg ?? 0) + lateralSign * 3.6 * lateralLoad
+      );
+      offsets.LeftUpLeg = pose(
+        (offsets.LeftUpLeg?.pitchDeg ?? 0) + (5 + 6 * (1 - leftLead)) * lateralLoad,
+        0,
+        (offsets.LeftUpLeg?.rollDeg ?? 0) - lateralSign * 7 * lateralLoad
+      );
+      offsets.RightUpLeg = pose(
+        (offsets.RightUpLeg?.pitchDeg ?? 0) + (5 + 6 * leftLead) * lateralLoad,
+        0,
+        (offsets.RightUpLeg?.rollDeg ?? 0) + lateralSign * 7 * lateralLoad
+      );
+      offsets.LeftLeg = pose((offsets.LeftLeg?.pitchDeg ?? 0) + 8 * lateralLoad, 0, 0);
+      offsets.RightLeg = pose((offsets.RightLeg?.pitchDeg ?? 0) + 8 * lateralLoad, 0, 0);
+      offsets.LeftFoot = pose(
+        (offsets.LeftFoot?.pitchDeg ?? 0) + 2 * lateralLoad,
+        -lateralSign * 4.5 * lateralLoad,
+        -lateralSign * 2.5 * lateralLoad
+      );
+      offsets.RightFoot = pose(
+        (offsets.RightFoot?.pitchDeg ?? 0) + 2 * lateralLoad,
+        -lateralSign * 4.5 * lateralLoad,
+        lateralSign * 2.5 * lateralLoad
+      );
+      offsets.LeftArm = pose(
+        (offsets.LeftArm?.pitchDeg ?? 0) - 3 * lateralLoad,
+        0,
+        (offsets.LeftArm?.rollDeg ?? 0) - lateralSign * 7 * lateralLoad
+      );
+      offsets.RightArm = pose(
+        (offsets.RightArm?.pitchDeg ?? 0) - 3 * lateralLoad,
+        0,
+        (offsets.RightArm?.rollDeg ?? 0) + lateralSign * 7 * lateralLoad
+      );
+    }
+
+    const pivotLoad = smoothstep(0.08, 0.48, Math.abs(turn)) * smoothstep(0.25, 1.4, speed);
+    if (pivotLoad > 0.01) {
+      const pivotSign = Math.sign(turn);
+      const pivotPhase = (Math.sin(phaseRad) + 1) * 0.5;
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + 1.2 * pivotLoad,
+        (offsets.Hips?.yawDeg ?? 0) - pivotSign * 3.5 * pivotLoad,
+        (offsets.Hips?.rollDeg ?? 0) - pivotSign * 3.2 * pivotLoad
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + 1.5 * pivotLoad,
+        (offsets.Spine?.yawDeg ?? 0) + pivotSign * 4.5 * pivotLoad,
+        (offsets.Spine?.rollDeg ?? 0) + pivotSign * 2.4 * pivotLoad
+      );
+      // The outside support foot braces while the inside foot releases for the next step.
+      offsets.LeftFoot = pose(
+        (offsets.LeftFoot?.pitchDeg ?? 0) - 2 * pivotLoad,
+        (offsets.LeftFoot?.yawDeg ?? 0) - pivotSign * (3 + 3 * pivotPhase) * pivotLoad,
+        (offsets.LeftFoot?.rollDeg ?? 0)
+      );
+      offsets.RightFoot = pose(
+        (offsets.RightFoot?.pitchDeg ?? 0) - 2 * pivotLoad,
+        (offsets.RightFoot?.yawDeg ?? 0) + pivotSign * (3 + 3 * (1 - pivotPhase)) * pivotLoad,
+        (offsets.RightFoot?.rollDeg ?? 0)
+      );
+      offsets.LeftUpLeg = pose(
+        (offsets.LeftUpLeg?.pitchDeg ?? 0) + 3 * pivotLoad,
+        (offsets.LeftUpLeg?.yawDeg ?? 0) - pivotSign * 2.5 * pivotLoad,
+        (offsets.LeftUpLeg?.rollDeg ?? 0)
+      );
+      offsets.RightUpLeg = pose(
+        (offsets.RightUpLeg?.pitchDeg ?? 0) + 3 * pivotLoad,
+        (offsets.RightUpLeg?.yawDeg ?? 0) + pivotSign * 2.5 * pivotLoad,
+        (offsets.RightUpLeg?.rollDeg ?? 0)
+      );
+    }
   }
 
   // Tactical defensive base: low centre of mass, open hips, soft knees and balanced arms.
