@@ -77,7 +77,8 @@ export type FootballOneShotState =
   | 'chip_shot'
   | 'dipping_shot'
   | 'penalty_shot'
-  | 'free_kick_shot';
+  | 'free_kick_shot'
+  | 'half_volley_shot';
 
 export type AnimationCategory =
   | 'locomotion'
@@ -192,7 +193,7 @@ export type DribbleStyle =
   | 'ball-roll'
   | 'heavy-touch-recover';
 
-export type ShotTechnique = 'power' | 'finesse' | 'volley' | 'chip' | 'dipping' | 'penalty' | 'free-kick';
+export type ShotTechnique = 'power' | 'finesse' | 'volley' | 'half-volley' | 'chip' | 'dipping' | 'penalty' | 'free-kick';
 
 export type PassLoftType =
   | 'ground-short'
@@ -581,7 +582,8 @@ export type ShotTechniqueOneShotState =
   | 'chip_shot'
   | 'dipping_shot'
   | 'penalty_shot'
-  | 'free_kick_shot';
+  | 'free_kick_shot'
+  | 'half_volley_shot';
 
 export function isShotTechniqueOneShotState(
   state: FootballOneShotState | null | undefined
@@ -592,7 +594,8 @@ export function isShotTechniqueOneShotState(
     state === 'chip_shot' ||
     state === 'dipping_shot' ||
     state === 'penalty_shot' ||
-    state === 'free_kick_shot';
+    state === 'free_kick_shot' ||
+    state === 'half_volley_shot';
 }
 
 export function getShotTechniqueOneShotState(
@@ -606,5 +609,6 @@ export function getShotTechniqueOneShotState(
     case 'dipping': return 'dipping_shot';
     case 'penalty': return 'penalty_shot';
     case 'free-kick': return 'free_kick_shot';
+    case 'half-volley': return 'half_volley_shot';
   }
 }
