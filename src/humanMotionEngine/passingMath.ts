@@ -24,6 +24,14 @@ export interface BallisticPassInput {
   explicitPowerMps?: number;
   explicitLoftMps?: number;
   explicitCurveSpin?: number;
+  /** Optional deterministic accuracy model. Omit for perfect/scripted teaching passes. */
+  accuracy?: {
+    pressureDistanceM: number;
+    angleErrorDeg: number;
+    weakFoot?: boolean;
+    deterministicSeed: number;
+    scripted?: boolean;
+  };
   bounds?: PitchZoneBounds;
 }
 
@@ -36,6 +44,7 @@ export interface BallisticPassSolution {
   flightDurationSec: number;
   estimatedApexM: number;
   passLoftType: PassLoftType;
+  accuracyErrorM: number;
 }
 
 export interface GoalShotInput {
@@ -158,6 +167,55 @@ export function solveDragCompensatedSpeed(distM: number, flightSec: number, drag
  * one-touch layoffs, weighted through-balls, lofted chips, cross-field switches, and
  * penalty-area crosses with dynamic moving-receiver intercept prediction.
  */
+export interface PassAccuracyResult {
+  lateralErrorM: number;
+  longitudinalErrorM: number;
+  errorMagnitudeM: number;
+  confidence: number;
+}
+
+/**
+ * Deterministic pass error model. Scripted teaching passes stay exact; simulation
+ * passes accumulate bounded error from distance, pressure, body angle and weak foot.
+ */
+export function computePassAccuracy(params: {
+  distanceM: number;
+  pressureDistanceM: number;
+  angleErrorDeg: number;
+  weakFoot?: boolean;
+  deterministicSeed: number;
+  scripted?: boolean;
+}): PassAccuracyResult {
+  if (params.scripted === true) {
+    return { lateralErrorM: 0, longitudinalErrorM: 0, errorMagnitudeM: 0, confidence: 1 };
+  }
+
+  const distance = clampFinite(finiteOr(params.distanceM, 0), 0, 60);
+  const pressureDistance = clampFinite(finiteOr(params.pressureDistanceM, 50), 0, 50);
+  const angleError = clampFinite(Math.abs(finiteOr(params.angleErrorDeg, 0)), 0, 180);
+  const pressureLoad = clampFinite((2.2 - pressureDistance) / 1.7, 0, 1);
+  const angleLoad = clampFinite(angleError / 135, 0, 1);
+  const weakFootLoad = params.weakFoot === true ? 1 : 0;
+  const errorMagnitudeM = clampFinite(
+    0.025 + distance * 0.0035 + pressureLoad * 0.22 + angleLoad * 0.09 + weakFootLoad * 0.12,
+    0,
+    0.68
+  );
+
+  const seed = Number.isFinite(params.deterministicSeed) ? params.deterministicSeed : 0;
+  const rawNoise = Math.sin((seed + 1) * 12.9898) * 43758.5453;
+  const unitNoise = rawNoise - Math.floor(rawNoise);
+  const errorAngle = unitNoise * Math.PI * 2;
+  const confidence = clampFinite(1 - errorMagnitudeM / 0.78, 0.05, 1);
+
+  return {
+    lateralErrorM: Number((Math.sin(errorAngle) * errorMagnitudeM).toFixed(4)),
+    longitudinalErrorM: Number((Math.cos(errorAngle) * errorMagnitudeM).toFixed(4)),
+    errorMagnitudeM: Number(errorMagnitudeM.toFixed(4)),
+    confidence: Number(confidence.toFixed(4)),
+  };
+}
+
 export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolution {
   const bounds = resolveSafePitchBounds(input.bounds);
   const from = clampToPitchBounds(
@@ -255,6 +313,30 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     leadZ = clamped.z;
   }
 
+  let accuracyErrorM = 0;
+  if (input.accuracy) {
+    const distanceToLead = Math.max(0.1, Math.hypot(leadX - from.x, leadZ - from.z));
+    const accuracy = computePassAccuracy({
+      distanceM: distanceToLead,
+      pressureDistanceM: input.accuracy.pressureDistanceM,
+      angleErrorDeg: input.accuracy.angleErrorDeg,
+      weakFoot: input.accuracy.weakFoot,
+      deterministicSeed: input.accuracy.deterministicSeed,
+      scripted: input.accuracy.scripted,
+    });
+    const dirX = (leadX - from.x) / distanceToLead;
+    const dirZ = (leadZ - from.z) / distanceToLead;
+    const rightX = dirZ;
+    const rightZ = -dirX;
+    const raw = clampToPitchBounds(
+      leadX + dirX * accuracy.longitudinalErrorM + rightX * accuracy.lateralErrorM,
+      leadZ + dirZ * accuracy.longitudinalErrorM + rightZ * accuracy.lateralErrorM,
+      bounds
+    );
+    leadX = raw.x;
+    leadZ = raw.z;
+    accuracyErrorM = accuracy.errorMagnitudeM;
+  }
   const finalDist = Math.max(1.0, Math.hypot(leadX - from.x, leadZ - from.z));
 
   const hasExplicitPower = input.explicitPowerMps !== undefined && Number.isFinite(input.explicitPowerMps);
@@ -307,6 +389,7 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     flightDurationSec: Number(clampFinite(finiteOr(estFlightSec, 0.25), 0.22, 3).toFixed(2)),
     estimatedApexM: Number(clampFinite(BALL_RADIUS_M + (clampFinite(finiteOr(loftMps, 0.22), 0, MAX_PASS_LOFT_MPS) ** 2) / (2 * GRAVITY_MPS2), BALL_RADIUS_M, MAX_PASS_APEX_M + BALL_RADIUS_M).toFixed(2)),
     passLoftType,
+    accuracyErrorM,
   };
 }
 
