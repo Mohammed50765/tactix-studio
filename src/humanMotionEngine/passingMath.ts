@@ -497,6 +497,7 @@ export function solveGoalShot(input: GoalShotInput): GoalShotSolution {
     technique === 'chip' ? goalMouth.heightM * 0.72 :
     technique === 'dipping' ? 0.52 :
     technique === 'volley' ? 0.95 :
+    technique === 'half-volley' ? 0.82 :
     technique === 'penalty' ? Math.min(0.72, maxSafeY) :
     technique === 'free-kick' ? Math.min(1.35, maxSafeY) :
     Math.min(1.15, maxSafeY);
@@ -508,6 +509,7 @@ export function solveGoalShot(input: GoalShotInput): GoalShotSolution {
     technique === 'power' ? 1.12 :
     technique === 'finesse' ? 0.92 :
     technique === 'volley' ? 1.04 :
+    technique === 'half-volley' ? 1.02 :
     technique === 'chip' ? 0.88 :
     technique === 'dipping' ? 1.03 :
     technique === 'penalty' ? 0.94 : 1.0;
