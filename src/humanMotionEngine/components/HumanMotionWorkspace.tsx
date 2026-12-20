@@ -42,7 +42,7 @@ import {
   renderSceneGraphOverlayOnCanvas,
   synthesizeDirectorAudioBuffer,
 } from '../director/cinematicDirector';
-import { runQualityControlAndAutoRepair } from '../director/qualityControl';
+import { getCriticalQualityBlockers, runQualityControlAndAutoRepair } from '../director/qualityControl';
 import {
   evaluateSceneGraphOverlaysAtTime,
   TacticalSceneGraph,
@@ -76,7 +76,7 @@ async function fetchDirectorBeatNarrations(
   const results = await Promise.all(
     graph.beats.map(async (beat) => {
       const text = (graph.language === 'ar' ? beat.narrationAr : beat.narrationEn).trim();
-      if (!text) return null;
+      if (!text) return { track: null, error: null as string | null };
       const res = await generateTtsVoiceoverBuffer({
         script: text,
         language: graph.language,
@@ -84,17 +84,27 @@ async function fetchDirectorBeatNarrations(
         voiceStylePrompt: graph.language === 'ar' ? DEFAULT_ARABIC_REEL_VOICE_STYLE_PROMPT : undefined,
         geminiApiKey,
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { track: null, error: res.error };
       return {
-        startSec: beat.startSec,
-        endSec: beat.endSec,
-        buffer: res.buffer,
+        track: {
+          startSec: beat.startSec,
+          endSec: beat.endSec,
+          buffer: res.buffer,
+        },
+        error: null,
       };
     })
   );
-  return results.filter(
-    (item): item is { startSec: number; endSec: number; buffer: AudioBuffer } => item !== null
-  );
+  const failed = results.filter((result) => result.error !== null);
+  if (failed.length > 0) {
+    const detail = failed[0]?.error;
+    throw new Error(
+      graph.language === 'ar'
+        ? `تعذر توليد التعليق الصوتي لـ ${failed.length} مقطع. لم نكمل التصدير بصمت. ${detail ?? ''}`.trim()
+        : `Voiceover generation failed for ${failed.length} scene(s). Export was stopped rather than silently omitting narration. ${detail ?? ''}`.trim()
+    );
+  }
+  return results.flatMap((result) => result.track ? [result.track] : []);
 }
 
 export interface HumanMotionWorkspaceProps {
@@ -141,6 +151,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     sizeBytes: number;
     durationSec: number;
     audioIncluded: boolean;
+    narrationIncluded: boolean;
   } | null>(null);
   const exportedVideoUrlRef = useRef<string | null>(null);
   const [scenariosTab, setScenariosTab] = useState<'reels' | 'formats'>('reels');
@@ -183,13 +194,25 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     };
   }, []);
 
-  // Auto-populate editable voiceover script when the active episode changes
+  // A new episode or language must never inherit narration from the previous scene.
   useEffect(() => {
     const g = snapshot?.activeSceneGraph ?? null;
     const nextId = g?.id ?? null;
-    if (nextId && nextId !== lastGraphIdRef.current) {
-      lastGraphIdRef.current = nextId;
+    const nextGraphKey = nextId ? `${nextId}:${isEn ? 'en' : 'ar'}` : null;
+    if (g && nextGraphKey && nextGraphKey !== lastGraphIdRef.current) {
+      lastGraphIdRef.current = nextGraphKey;
+      voiceoverCtrlRef.current?.setBuffer(null);
+      setVoiceoverBuffer(null);
+      setVoiceoverDurationSec(null);
+      setVoiceoverError(null);
       setVoiceoverScript(extractEpisodeVoiceoverScript(g, isEn ? 'en' : 'ar'));
+      if (exportedVideoUrlRef.current) {
+        URL.revokeObjectURL(exportedVideoUrlRef.current);
+        exportedVideoUrlRef.current = null;
+      }
+      setExportedVideo(null);
+      setExportError(null);
+      setExportStatus(null);
     }
   }, [snapshot?.activeSceneGraph, isEn]);
 
@@ -262,6 +285,14 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           lastTimelineTimeRef.current = curTime;
         }
       }
+    } catch (err) {
+      setVoiceoverError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not generate the voiceover. Check your connection and API key.'
+            : 'تعذر توليد التعليق الصوتي. تحقق من الاتصال ومفتاح Gemini.'
+      );
     } finally {
       setIsGeneratingVoice(false);
     }
@@ -353,6 +384,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     try {
       let activeGraph = engineRef.current.getActiveSceneGraph();
       let audioBuffer: AudioBuffer | null = null;
+      let narrationIncluded = false;
       const resolvedAudio = resolveExportVoiceoverInput({
         customVoiceoverBuffer: voiceoverBuffer,
         includeDirectorFallback: includeDirectorVoiceover,
@@ -365,9 +397,22 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           activeGraph = qc.graph;
           await engineRef.current.loadSceneGraph(activeGraph);
         }
+        const criticalBlockers = getCriticalQualityBlockers(qc.report);
+        if (!qc.report.passed || criticalBlockers.length > 0) {
+          const details = criticalBlockers
+            .slice(0, 3)
+            .map((issue) => issue.message)
+            .join(' · ');
+          throw new Error(
+            isEn
+              ? `Pre-export quality control blocked the render. Fix the remaining critical issue(s) and try again. ${details}`.trim()
+              : `أوقف فحص الجودة التصدير بسبب أخطاء حرجة لم تُحل. أصلحها ثم أعد المحاولة. ${details}`.trim()
+          );
+        }
         const beatNarrationTracks = resolvedAudio.shouldFetchDirectorBeats
           ? await fetchDirectorBeatNarrations(activeGraph, selectedVoice)
           : [];
+        narrationIncluded = Boolean(resolvedAudio.narrationBuffer) || beatNarrationTracks.length > 0;
         audioBuffer = await synthesizeDirectorAudioBuffer({
           graph: activeGraph,
           narrationBuffer: resolvedAudio.narrationBuffer,
@@ -375,6 +420,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
         });
       } else if (resolvedAudio.narrationBuffer) {
         audioBuffer = resolvedAudio.narrationBuffer;
+        narrationIncluded = true;
       }
 
       const graphForRender = activeGraph;
@@ -409,6 +455,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
         sizeBytes: result.blob.size,
         durationSec: result.durationSec,
         audioIncluded: result.audioIncluded,
+        narrationIncluded,
       });
 
       // Best-effort automatic download (iframe/mobile users also have the direct card below)
