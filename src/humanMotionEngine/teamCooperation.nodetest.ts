@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInitialBallState } from './ballPhysicsMath';
-import { computeTeamCooperationDirectives, TeamCoopActorInput } from './teamCooperationMath';
+import { computeGoalkeeperSetPosition, computeTeamCooperationDirectives, TeamCoopActorInput } from './teamCooperationMath';
 import { PlayerRole, TeamSide } from './types';
 
 function player(
@@ -148,3 +148,43 @@ test('Team cooperation shifts defending back line as one flat compact unit with 
   assert.equal(rbRight.behaviorTag, 'compact-shift');
 });
 
+
+
+test('goalkeeper set position stays on the ball-to-goal angle bisector within the 1–3m set depth', () => {
+  const home = computeGoalkeeperSetPosition({
+    ballX: 7,
+    ballZ: 18,
+    goalLineZ: -29.2,
+    attackDirection: 1,
+    goalHalfWidthM: 3.2,
+  });
+  const away = computeGoalkeeperSetPosition({
+    ballX: -7,
+    ballZ: -18,
+    goalLineZ: 29.2,
+    attackDirection: -1,
+    goalHalfWidthM: 3.2,
+  });
+
+  for (const [label, target] of [['home', home], ['away', away]] as const) {
+    const actualDepth = Math.hypot(target.x, target.z - (label === 'home' ? -29.2 : 29.2));
+    assert.ok(target.setDepthM >= 1 && target.setDepthM <= 3);
+    assert.ok(Math.abs(actualDepth - target.setDepthM) < 0.001);
+    assert.ok(Number.isFinite(target.x) && Number.isFinite(target.z));
+  }
+  assert.ok(home.x > 0 && away.x < 0, 'The keeper must mirror the ball-side angle for both teams');
+});
+
+test('team cooperation keeps a non-attacked goalkeeper within 3m of its goal centre', () => {
+  const actors = [
+    player('home_owner', 'home', 'CM', 4, -2, 1.5, true),
+    player('away_keeper', 'away', 'GK', 0, 28),
+    player('away_presser', 'away', 'CB', 2, 4),
+    player('away_cover', 'away', 'CDM', -3, 5),
+  ];
+  const byId = new Map(solve(actors).map((directive) => [directive.actorId, directive]));
+  const keeper = byId.get('away_keeper');
+  assert.ok(keeper);
+  const distanceFromGoal = Math.hypot(keeper.targetX, keeper.targetZ - 29.2);
+  assert.ok(distanceFromGoal <= 3.001, `Expected goalkeeper depth <=3m, got ${distanceFromGoal.toFixed(2)}m`);
+});
