@@ -85,6 +85,47 @@ test('ballSingletonAndFlow: exactly one ball entity exists across init, playback
   }
 });
 
+test('double-touch and ball-roll keep the carried ball close while moving it across the body', () => {
+  const bounds = MAYDAN_3D_PITCH_BOUNDS;
+  const makeCarrier = (style: 'double-touch' | 'ball-roll', stridePhase: number) => ({
+    id: 'carrier',
+    team: 'home' as const,
+    x: 0,
+    z: -4,
+    vx: 0,
+    vz: 3.2,
+    headingDeg: 0,
+    dribbleStyle: style,
+    stridePhase,
+  });
+  const ball = createInitialBallState(0, -3.5, 'carrier');
+  const doubleLeft = stepBallPhysics(
+    ball, [makeCarrier('double-touch', 0.125)], FIXED_SCENARIO_STEP_DT_SEC, bounds
+  );
+  const doubleRight = stepBallPhysics(
+    ball, [makeCarrier('double-touch', 0.375)], FIXED_SCENARIO_STEP_DT_SEC, bounds
+  );
+  const rollLeft = stepBallPhysics(
+    ball, [makeCarrier('ball-roll', 0.25)], FIXED_SCENARIO_STEP_DT_SEC, bounds
+  );
+  const rollRight = stepBallPhysics(
+    ball, [makeCarrier('ball-roll', 0.75)], FIXED_SCENARIO_STEP_DT_SEC, bounds
+  );
+
+  const lateralOf = (state: BallStateSnapshot) => state.x;
+  const distanceFromCarrier = (state: BallStateSnapshot) => Math.hypot(state.x, state.z + 4);
+  assert.ok(lateralOf(doubleLeft) > lateralOf(doubleRight),
+    'Double-touch must push the ball across to the opposite side on alternating beats');
+  assert.ok(lateralOf(rollLeft) > lateralOf(rollRight),
+    'Ball-roll must drag the ball across the player from one side to the other');
+  for (const state of [doubleLeft, doubleRight, rollLeft, rollRight]) {
+    assert.equal(state.fsmState, 'CARRIED');
+    assert.equal(state.ownerActorId, 'carrier');
+    assert.ok(distanceFromCarrier(state) <= 0.64,
+      `Close skill move must keep ball within 0.64m, got ${distanceFromCarrier(state).toFixed(3)}m`);
+  }
+});
+
 test('heavy-touch-recover releases the ball 2–3m ahead and enters loose-ball sprint recovery', () => {
   const bounds = MAYDAN_3D_PITCH_BOUNDS;
   const ball = createInitialBallState(0, -4, 'carrier');
