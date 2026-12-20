@@ -5,7 +5,7 @@ import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveD
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
 import { resolveSafeClearanceTarget, resolveShoulderDuelImpact } from './defensiveMath';
-import { solveBallisticPass, solveGoalShot } from './passingMath';
+import { solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
 import {
@@ -534,20 +534,31 @@ export function executeScenarioCommandOnActors(
               };
             })()
           : undefined;
-        const sol = solveBallisticPass({
-          fromX: st.x,
-          fromZ: st.z,
-          targetX: cmd.targetX ?? receiverProxy?.x,
-          targetZ: cmd.targetZ ?? receiverProxy?.z,
-          receiver: receiverProxy,
-          passLoftType: cmd.passLoftType,
-          desiredApexM: cmd.desiredApexM,
-          explicitPowerMps: cmd.powerMps,
-          explicitLoftMps: cmd.loftMps,
-          explicitCurveSpin: cmd.curveSpin,
-          accuracy,
-          bounds,
-        });
+        const sol = cmd.passTechnique === 'backheel'
+          ? solveBackheelPass({
+              fromX: st.x,
+              fromZ: st.z,
+              headingDeg: st.headingDeg,
+              targetX: cmd.targetX ?? receiverProxy?.x,
+              targetZ: cmd.targetZ ?? receiverProxy?.z,
+              powerMps: cmd.powerMps,
+              accuracy,
+              bounds,
+            })
+          : solveBallisticPass({
+              fromX: st.x,
+              fromZ: st.z,
+              targetX: cmd.targetX ?? receiverProxy?.x,
+              targetZ: cmd.targetZ ?? receiverProxy?.z,
+              receiver: receiverProxy,
+              passLoftType: cmd.passLoftType,
+              desiredApexM: cmd.desiredApexM,
+              explicitPowerMps: cmd.powerMps,
+              explicitLoftMps: cmd.loftMps,
+              explicitCurveSpin: cmd.curveSpin,
+              accuracy,
+              bounds,
+            });
         solvedTargetX = sol.targetX;
         solvedTargetZ = sol.targetZ;
         solvedPower = sol.powerMps;
