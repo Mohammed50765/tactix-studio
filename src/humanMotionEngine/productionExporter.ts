@@ -348,31 +348,24 @@ interface CanvasCaptureHandle {
 }
 
 /**
- * Prefer manual canvas capture so one explicit request maps to one rendered frame.
- * Older browsers fall back to the native frame-rate capture behavior.
+ * Uses the browser's real-time canvas capture cadence for the MediaRecorder fallback.
+ * A zero-FPS manual track is unreliable in some headless Chromium builds: the recorder can
+ * mux audio while silently dropping every video frame. Deterministic frame timing remains
+ * owned by the render loop; the capture stream now samples the changed canvas at the target FPS.
  */
 function createCanvasCaptureHandle(
   canvas: HTMLCanvasElement,
   fps: 30 | 60
 ): CanvasCaptureHandle {
-  try {
-    const manualStream = canvas.captureStream(0);
-    const manualTrack = manualStream.getVideoTracks()[0] as
-      | (MediaStreamTrack & { requestFrame?: () => void })
-      | undefined;
-    if (manualTrack && typeof manualTrack.requestFrame === 'function') {
-      return {
-        stream: manualStream,
-        requestFrame: () => manualTrack.requestFrame?.call(manualTrack),
-      };
-    }
-    manualStream.getTracks().forEach((track) => track.stop());
-  } catch {
-    // Fall through to timed automatic capture on browsers without manual frame requests.
+  const stream = canvas.captureStream(fps);
+  const videoTrack = stream.getVideoTracks()[0];
+  if (!videoTrack || videoTrack.readyState !== 'live') {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error('Canvas capture did not create a live video track.');
   }
-
+  videoTrack.enabled = true;
   return {
-    stream: canvas.captureStream(fps),
+    stream,
     requestFrame: () => undefined,
   };
 }
@@ -549,6 +542,12 @@ export async function exportHumanMotion3DVideo(
 
   const captureHandle = createCanvasCaptureHandle(offscreen, fps);
   const videoStream = captureHandle.stream;
+  const liveVideoTrack = videoStream.getVideoTracks().find((track) => track.readyState === 'live');
+  if (!liveVideoTrack) {
+    videoStream.getTracks().forEach((track) => track.stop());
+    throw new Error('MediaRecorder fallback cannot start without a live canvas video track.');
+  }
+  liveVideoTrack.enabled = true;
   const chosenFormat = pickMediaRecorderMimeType(
     typeof MediaRecorder.isTypeSupported === 'function'
       ? (mime) => MediaRecorder.isTypeSupported(mime)
