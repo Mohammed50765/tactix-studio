@@ -311,6 +311,22 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
         heavyTouchRecoverySec: 0.52,
         label: 'Heavy knock-on 2.3m + sprint recovery',
       };
+
+    default:
+      // Defensive exhaustiveness fallback for future dribble styles.
+      return {
+        desiredAheadM: 0.48 + speedFrac * 0.08,
+        touchTriggerAheadM: 0.48 + speedFrac * 0.06,
+        cooldownSec: ownerSpeedMps > 4.8 ? 0.22 : 0.26,
+        pushMultiplier: 1.12 + 0.06 * speedFrac,
+        pushAdditiveMps: 0.46,
+        sideBiasM: alternatingSign,
+        curveSpin: turnSign * 0.9,
+        maxLeashM: 0.63,
+        isHeavyKnock: false,
+        heavyTouchRecoverySec: 0,
+        label: 'Close-control fallback',
+      };
   }
 }
 
