@@ -144,7 +144,7 @@ test('goalkeeper shot decisions map to distinct low/high dive, parry and tip-ove
   assert.equal(resolveGoalkeeperSaveOneShotState(lowLeft), 'goalkeeper_dive_left_low');
   assert.equal(resolveGoalkeeperSaveOneShotState(highRight), 'goalkeeper_dive_right_high');
   assert.equal(resolveGoalkeeperSaveOneShotState(fastWideParry), 'goalkeeper_parry_right');
-  assert.equal(resolveGoalkeeperSaveOneShotState(topCornerTip), 'goalkeeper_tip_over');
+  assert.equal(resolveGoalkeeperSaveOneShotState(topCornerTip), 'goalkeeper_tip_over_right');
 });
 
 test('defensive clearances and defensive headers can never target back toward their own goal', () => {
