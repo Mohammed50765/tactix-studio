@@ -57,6 +57,7 @@ export interface ScenarioCooperationRuntimeState {
   coopMemory: TeamCoopMemoryState;
   lastPasserId: string | null;
   lastPassTimeSec: number;
+  goalCelebrationTriggered: boolean;
   startedWindupEventIds: Set<string>;
   ambientAnchorByActorId: Map<string, { x: number; z: number }>;
   heldActorIds: Set<string>;
@@ -73,6 +74,7 @@ export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeStat
     coopMemory: createTeamCoopMemoryState(0.4),
     lastPasserId: null,
     lastPassTimeSec: -99,
+    goalCelebrationTriggered: false,
     startedWindupEventIds: new Set<string>(),
     ambientAnchorByActorId: new Map<string, { x: number; z: number }>(),
     heldActorIds: new Set<string>(),
@@ -145,6 +147,7 @@ export function resetScenarioActorsAndBall(
     resetTeamCoopMemoryState(coopState.coopMemory);
     coopState.lastPasserId = null;
     coopState.lastPassTimeSec = -99;
+    coopState.goalCelebrationTriggered = false;
   }
 }
 
@@ -244,6 +247,7 @@ export function executeScenarioCommandOnActors(
       resetTeamCoopMemoryState(coopState.coopMemory);
       coopState.lastPasserId = null;
       coopState.lastPassTimeSec = -99;
+      coopState.goalCelebrationTriggered = false;
     }
     return;
   }
@@ -1169,6 +1173,36 @@ export function stepScenarioSubstep(
       ctx.ballShadowDisc,
       goalDimensions
     );
+
+    // 3a) Trigger a single goal celebration on the scoring player's last touch.
+    // This lives in the same fixed-step timeline used by preview, seek reconstruction and export.
+    if (
+      coopState &&
+      !coopState.goalCelebrationTriggered &&
+      ballAfterStep.fsmState === 'GOAL' &&
+      ballAfterStep.goalScoredTeam
+    ) {
+      const scorer = ballAfterStep.lastTouchActorId
+        ? actorById?.get(ballAfterStep.lastTouchActorId) ??
+          ctx.actors.find((candidate) => candidate.id === ballAfterStep.lastTouchActorId) ?? null
+        : ctx.actors.find((candidate) => candidate.team === ballAfterStep.goalScoredTeam && candidate.role === 'ST') ??
+          ctx.actors.find((candidate) => candidate.team === ballAfterStep.goalScoredTeam) ?? null;
+      if (scorer && scorer.team === ballAfterStep.goalScoredTeam) {
+        scorer.animationController.triggerOneShot('celebration_goal', deterministicReplay);
+        const scorerState = scorer.getAgentState();
+        scorer.setMoveCommand({
+          targetX: null,
+          targetZ: null,
+          pace: 'walk',
+          facingOverrideDeg: scorerState.headingDeg,
+          isShielding: false,
+          isIntercepting: false,
+          dribbleStyle: null,
+        });
+        coopState.commandLockUntilByActor.set(scorer.id, simTimeSec + 1.4);
+      }
+      coopState.goalCelebrationTriggered = true;
+    }
 
     // 3b) Deterministic automatic first-time outlet / one-two return.
     // Only unscripted receivers are eligible; authored events and actor locks always win.
