@@ -32,7 +32,7 @@ test('football pose math remains finite and biomechanically bounded for every dr
   const styles = [
     'close-control', 'sprint-push', 'inside-cut', 'outside-cut', 'body-feint',
     'stepover', 'stop-and-go', 'cut-inside', 'cut-outside', 'shield-carry',
-    'turn-with-ball', 'beat-defender', 'heavy-touch-recover',
+    'turn-with-ball', 'beat-defender', 'double-touch', 'ball-roll', 'heavy-touch-recover',
   ] as const;
 
   for (const style of styles) {
@@ -45,6 +45,30 @@ test('football pose math remains finite and biomechanically bounded for every dr
       }
     }
   }
+});
+
+test('double-touch and ball-roll have distinct side-to-side body and foot mechanics', () => {
+  const doubleLeft = computeFootballMotionPose({
+    ...baseInput, phase: 0.125, dribbleStyle: 'double-touch',
+  });
+  const doubleRight = computeFootballMotionPose({
+    ...baseInput, phase: 0.375, dribbleStyle: 'double-touch',
+  });
+  const rollLeft = computeFootballMotionPose({
+    ...baseInput, phase: 0.25, dribbleStyle: 'ball-roll',
+  });
+  const rollRight = computeFootballMotionPose({
+    ...baseInput, phase: 0.75, dribbleStyle: 'ball-roll',
+  });
+
+  assert.notDeepEqual(doubleLeft.LeftFoot, doubleRight.LeftFoot,
+    'Double-touch must alternate the two contact feet');
+  assert.notDeepEqual(doubleLeft.Spine, doubleRight.Spine,
+    'Double-touch must reverse its shoulder sell between taps');
+  assert.notDeepEqual(rollLeft.RightFoot, rollRight.RightFoot,
+    'Ball-roll must reverse the sole-drag foot across the body');
+  assert.notDeepEqual(rollLeft.Hips, rollRight.Hips,
+    'Ball-roll must move the centre of mass with the ball across the body');
 });
 
 test('dribble skill mechanics articulate the plant foot, feint load, stepover and pivot turn', () => {
