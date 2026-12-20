@@ -357,7 +357,7 @@ export class CharacterActor {
   public triggerPhysicalStumble(direction: -1 | 1, durationSec: number): boolean {
     if (this.awarenessState.stumbleCooldownSec > 0.01) return false;
     const safeDuration = Number.isFinite(durationSec)
-      ? Math.max(0.4, Math.min(0.7, durationSec))
+      ? Math.max(0.4, Math.min(1.2, durationSec))
       : 0.45;
     this.awarenessState = {
       ...this.awarenessState,
