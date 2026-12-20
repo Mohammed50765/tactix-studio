@@ -127,6 +127,70 @@ export function resolveStandingTackleOutcome(input: StandingTackleInput): Standi
   };
 }
 
+export interface SlideTackleOutcome extends StandingTackleOutcome {
+  committedSpeedMps: number;
+  recoveryPhaseSec: number;
+}
+
+/**
+ * Committed slide tackle classifier. The larger reach and wider facing window reward
+ * a correctly timed slide, but a missed/late challenge costs 0.8–1.2s of recovery.
+ * This intentionally remains a lightweight deterministic model rather than a ragdoll solver.
+ */
+export function resolveSlideTackleOutcome(input: StandingTackleInput): SlideTackleOutcome {
+  const values = [
+    input.tacklerX, input.tacklerZ, input.tacklerVx, input.tacklerVz,
+    input.tacklerHeadingDeg, input.targetX, input.targetZ, input.targetVx,
+    input.targetVz, input.ballX, input.ballZ,
+  ];
+  const tacklerSpeed = Number.isFinite(input.tacklerVx) && Number.isFinite(input.tacklerVz)
+    ? Math.hypot(input.tacklerVx, input.tacklerVz)
+    : 0;
+  if (!values.every(Number.isFinite)) {
+    return {
+      success: false,
+      distanceM: Infinity,
+      facingErrorDeg: 180,
+      closingSpeedMps: 0,
+      recoveryDurationSec: 1.0,
+      recoveryPhaseSec: 1.0,
+      committedSpeedMps: tacklerSpeed,
+    };
+  }
+
+  const dx = (input.targetHasBall ? input.targetX : input.ballX) - input.tacklerX;
+  const dz = (input.targetHasBall ? input.targetZ : input.ballZ) - input.tacklerZ;
+  const distanceM = Math.hypot(dx, dz);
+  const targetLength = Math.max(1e-4, distanceM);
+  const targetDirX = dx / targetLength;
+  const targetDirZ = dz / targetLength;
+  const headingRad = (input.tacklerHeadingDeg * Math.PI) / 180;
+  const facingX = Math.sin(headingRad);
+  const facingZ = Math.cos(headingRad);
+  const dot = Math.max(-1, Math.min(1, facingX * targetDirX + facingZ * targetDirZ));
+  const facingErrorDeg = (Math.acos(dot) * 180) / Math.PI;
+  const closingSpeedMps = (input.tacklerVx - input.targetVx) * targetDirX +
+    (input.tacklerVz - input.targetVz) * targetDirZ;
+  const maxReachM = input.targetHasBall ? 1.75 : 1.45;
+  const hasCommittedVelocity = tacklerSpeed >= 2.8 && closingSpeedMps >= 0.15;
+  const success = distanceM <= maxReachM &&
+    facingErrorDeg <= 112 &&
+    hasCommittedVelocity;
+  const recoveryDurationSec = success
+    ? 0
+    : Math.max(0.8, Math.min(1.2, 0.8 + Math.max(0, tacklerSpeed - 2.8) * 0.12));
+
+  return {
+    success,
+    distanceM: Number(distanceM.toFixed(3)),
+    facingErrorDeg: Number(facingErrorDeg.toFixed(2)),
+    closingSpeedMps: Number(closingSpeedMps.toFixed(3)),
+    recoveryDurationSec,
+    recoveryPhaseSec: recoveryDurationSec,
+    committedSpeedMps: Number(tacklerSpeed.toFixed(3)),
+  };
+}
+
 export interface ShoulderDuelActorInput {
   id: string;
   team: TeamSide;
