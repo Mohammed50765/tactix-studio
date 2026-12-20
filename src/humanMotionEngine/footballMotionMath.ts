@@ -360,7 +360,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     } else if (style === 'double-touch') {
       // Two quick inside/outside touches: the ball changes lane while the shoulders sell the opposite cue.
       const touchBeat = Math.sin(phaseRad * 2);
-      const snap = Math.sin(phaseRad * 4);
+      const snap = Math.sin(phaseRad * 2);
       const leadLeft = snap >= 0;
       offsets.Hips = pose(
         (offsets.Hips?.pitchDeg ?? 0) + 2.2,
