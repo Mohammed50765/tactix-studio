@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright";
+
+const baseUrl = process.env.MAYDAN_BASE_URL || "http://127.0.0.1:4317";
+const artifactDir = resolve(process.env.MAYDAN_ARTIFACT_DIR || "artifacts");
+const expectedDurationSec = 15.2;
+const expectedFrames = 456;
+const browserErrors = [];
+const httpErrors = [];
+
+await mkdir(artifactDir, { recursive: true });
+
+function createToneWav(path, durationSec, sampleRate = 48000) {
+  const sampleCount = Math.round(durationSec * sampleRate);
+  const pcm = Buffer.alloc(sampleCount * 2);
+  for (let i = 0; i < sampleCount; i += 1) {
+    const fadeIn = Math.min(1, i / (sampleRate * 0.04));
+    const fadeOut = Math.min(1, (sampleCount - i) / (sampleRate * 0.08));
+    const envelope = Math.max(0, Math.min(fadeIn, fadeOut));
+    const sample = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.18 * envelope;
+    pcm.writeInt16LE(Math.round(sample * 32767), i * 2);
+  }
+
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  awaitWriteFile(path, Buffer.concat([header, pcm]));
+}
+
+function awaitWriteFile(path, data) {
+  return import("node:fs/promises").then((fs) => fs.writeFile(path, data));
+}
+
+function run(binary, args) {
+  const result = spawnSync(binary, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(binary + " failed (" + result.status + "): " + (result.stderr || result.stdout));
+  }
+  return (result.stdout || "") + "\n" + (result.stderr || "");
+}
+
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--enable-webgl",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+  ],
+});
+
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 1100 },
+    deviceScaleFactor: 1,
+    acceptDownloads: true,
+  });
+
+  page.on("pageerror", (error) => browserErrors.push("pageerror: " + error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") browserErrors.push("console: " + message.text());
+  });
+  page.on("response", (response) => {
+    try {
+      if (new URL(response.url()).origin === new URL(baseUrl).origin && response.status() >= 400) {
+        httpErrors.push(response.status() + " " + response.url());
+      }
+    } catch {
+      // Ignore non-HTTP response URLs.
+    }
+  });
+
+  const response = await page.goto(baseUrl + "/?tab=human_motion", {
+    waitUntil: "domcontentloaded",
+    timeout: 60000,
+  });
+  assert.ok(response && response.ok(), "MAYDAN application did not return a successful page response.");
+
+  await page.locator('[data-testid="human-motion-stage"]').waitFor({
+    state: "visible",
+    timeout: 60000,
+  });
+  const canvas = page.locator('[data-testid="human-motion-canvas"]');
+  await canvas.waitFor({ state: "visible", timeout: 30000 });
+
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('[data-testid="human-motion-stage"]');
+    return stage !== null &&
+      Number(stage.getAttribute("data-actor-count")) >= 1 &&
+      stage.getAttribute("data-is-skinned") === "true";
+  }, null, { timeout: 120000 });
+
+  await page.waitForFunction(() => {
+    const canvasElement = document.querySelector('[data-testid="human-motion-canvas"]');
+    if (!(canvasElement instanceof HTMLCanvasElement)) return false;
+    const gl = canvasElement.getContext("webgl2") || canvasElement.getContext("webgl");
+    if (!gl) return false;
+    const pixels = new Uint8Array(4);
+    const colors = new Set();
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    if (width < 300 || height < 300) return false;
+    for (let row = 1; row <= 7; row += 1) {
+      for (let col = 1; col <= 7; col += 1) {
+        gl.readPixels(
+          Math.floor((width * col) / 8),
+          Math.floor((height * row) / 8),
+          1,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          pixels
+        );
+        colors.add(pixels[0] + "," + pixels[1] + "," + pixels[2] + "," + pixels[3]);
+      }
+    }
+    return colors.size >= 4;
+  }, null, { timeout: 30000 });
+
+  const renderDiagnostics = await canvas.evaluate((element) => {
+    const gl = element.getContext("webgl2") || element.getContext("webgl");
+    const stage = document.querySelector('[data-testid="human-motion-stage"]');
+    if (!gl || !stage) return null;
+    return {
+      canvasWidth: gl.drawingBufferWidth,
+      canvasHeight: gl.drawingBufferHeight,
+      webglVersion: gl.getParameter(gl.VERSION),
+      shadingLanguageVersion: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+      actorCount: stage.getAttribute("data-actor-count"),
+      characterSource: stage.getAttribute("data-character-source"),
+      isSkinned: stage.getAttribute("data-is-skinned"),
+      footIkStatus: stage.getAttribute("data-foot-ik-status"),
+      activeClip: stage.getAttribute("data-active-clip"),
+    };
+  });
+
+  assert.ok(renderDiagnostics, "Could not read the Babylon.js WebGL diagnostics.");
+  assert.match(renderDiagnostics.webglVersion, /WebGL 2/i, "The 3D workspace did not use WebGL 2.");
+  assert.equal(renderDiagnostics.isSkinned, "true", "The production skinned athlete did not load.");
+  assert.ok(Number(renderDiagnostics.actorCount) >= 1, "The player actor was not mounted.");
+
+  await page.locator('[data-testid="camera-preset-broadcast"]').click();
+  await page.locator('[data-testid="aspect-16-9-btn"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="human-motion-stage"]')?.getAttribute("data-aspect-mode") === "16:9"
+  );
+  await page.locator('[data-testid="aspect-9-16-btn"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="human-motion-stage"]')?.getAttribute("data-aspect-mode") === "9:16"
+  );
+
+  const pauseButton = page.locator('[data-testid="action-pause-btn"]');
+  await pauseButton.click();
+  assert.equal(await pauseButton.getAttribute("aria-pressed"), "true", "Pause control did not pause playback.");
+  await pauseButton.click();
+  assert.equal(await pauseButton.getAttribute("aria-pressed"), "false", "Resume control did not resume playback.");
+
+  await page.waitForTimeout(500);
+  await canvas.screenshot({ path: join(artifactDir, "maydan-human-motion-stage.png") });
+
+  const mobilePage = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+  });
+  mobilePage.on("pageerror", (error) => browserErrors.push("mobile pageerror: " + error.message));
+  await mobilePage.goto(baseUrl + "/?tab=human_motion", {
+    waitUntil: "domcontentloaded",
+    timeout: 60000,
+  });
+  await mobilePage.locator('[data-testid="human-motion-canvas"]').waitFor({
+    state: "visible",
+    timeout: 60000,
+  });
+  const mobileCanvas = await mobilePage.locator('[data-testid="human-motion-canvas"]').boundingBox();
+  assert.ok(mobileCanvas && mobileCanvas.width >= 250 && mobileCanvas.height >= 400,
+    "The 9:16 player canvas is not visible at the mobile viewport.");
+  await mobilePage.screenshot({
+    path: join(artifactDir, "maydan-human-motion-mobile.png"),
+    fullPage: false,
+  });
+  await mobilePage.close();
+
+  // A deterministic 15.2-second test tone verifies that the actual browser export
+  // contains a real audio stream, not merely a green mocked export test.
+  const testVoicePath = join(artifactDir, "maydan-export-test-tone.wav");
+  await createToneWav(testVoicePath, expectedDurationSec);
+  const audioInput = page.locator('input[type="file"][accept*=".wav"]');
+  await audioInput.setInputFiles(testVoicePath);
+  await page.locator('[data-testid="voiceover-ready-badge"]').waitFor({
+    state: "visible",
+    timeout: 30000,
+  });
+
+  const exportButton = page.locator('[data-testid="export-3d-video-btn"]');
+  await exportButton.waitFor({ state: "visible", timeout: 30000 });
+  assert.equal(await exportButton.isEnabled(), true, "The real 3D export button stayed disabled after engine readiness.");
+
+  const downloadPromise = page.waitForEvent("download", { timeout: 480000 });
+  await exportButton.click();
+  let download;
+  try {
+    download = await downloadPromise;
+  } catch (error) {
+    const exportError = await page.locator('[data-testid="export-3d-error"]').textContent().catch(() => "");
+    throw new Error("15.2-second browser export did not produce a downloadable file. " +
+      String(error) + " " + (exportError || ""));
+  }
+
+  const filename = download.suggestedFilename();
+  const exportPath = join(artifactDir, filename);
+  await download.saveAs(exportPath);
+  await page.locator('[data-testid="exported-video-ready-card"]').waitFor({
+    state: "visible",
+    timeout: 30000,
+  });
+
+  const mediaProbeText = run("ffprobe", [
+    "-v", "error",
+    "-count_frames",
+    "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,duration",
+    "-of", "json",
+    exportPath,
+  ]);
+  const probe = JSON.parse(mediaProbeText.split("\n").find((line) => line.trim().startsWith("{")) || "{}");
+  const streams = Array.isArray(probe.streams) ? probe.streams : [];
+  const video = streams.find((stream) => stream.codec_type === "video");
+  const audio = streams.find((stream) => stream.codec_type === "audio");
+  const durationSec = Number(probe.format?.duration ?? video?.duration ?? 0);
+  const exportSize = (await stat(exportPath)).size;
+
+  assert.ok(exportSize > 50000, "Browser export is unexpectedly small (" + exportSize + " bytes).");
+  assert.ok(video, "The exported file has no video stream.");
+  assert.ok(audio, "The exported file has no audio stream.");
+  assert.equal(filename.toLowerCase().endsWith(".mp4"), true,
+    "Expected an MP4 file, but the browser produced " + filename + ".");
+  assert.equal(video.codec_name, "h264", "The MP4 video stream is not H.264.");
+  assert.equal(Number(video.width), 1080, "The exported video width is not 1080.");
+  assert.equal(Number(video.height), 1920, "The exported video height is not 1920.");
+  assert.equal(audio.codec_name, "aac", "The MP4 audio stream is not AAC.");
+  assert.ok(Math.abs(durationSec - expectedDurationSec) <= 0.15,
+    "Export duration " + durationSec + "s differs from expected " + expectedDurationSec + "s.");
+  assert.equal(Number(video.nb_read_frames), expectedFrames,
+    "Expected exactly " + expectedFrames + " video frames; received " + video.nb_read_frames + ".");
+  assert.equal(video.r_frame_rate, "30/1", "The exported frame rate is not 30 fps.");
+
+  const volumeText = run("ffmpeg", [
+    "-hide_banner", "-i", exportPath,
+    "-af", "volumedetect",
+    "-f", "null", "-",
+  ]);
+  const meanVolumeMatch = volumeText.match(/mean_volume:\s*(-?[\d.]+)\s*dB/i);
+  assert.ok(meanVolumeMatch, "ffmpeg could not measure the exported audio volume.");
+  const meanVolumeDb = Number(meanVolumeMatch[1]);
+  assert.ok(meanVolumeDb > -50, "The exported audio is silent or nearly silent (" + meanVolumeDb + " dB).");
+
+  const sampleTimes = [0, 3.8, 7.6, 11.4, 15.05];
+  for (let index = 0; index < sampleTimes.length; index += 1) {
+    const framePath = join(artifactDir, "maydan-export-frame-" + (index + 1) + ".jpg");
+    run("ffmpeg", [
+      "-y", "-hide_banner", "-loglevel", "error",
+      "-ss", String(sampleTimes[index]),
+      "-i", exportPath,
+      "-frames:v", "1",
+      "-vf", "scale=540:960",
+      "-q:v", "2",
+      framePath,
+    ]);
+  }
+
+  assert.equal(browserErrors.length, 0,
+    "Browser console/runtime errors:\n" + browserErrors.join("\n"));
+  assert.equal(httpErrors.length, 0,
+    "Same-origin HTTP errors:\n" + httpErrors.join("\n"));
+
+  console.log(JSON.stringify({
+    browser: "Chromium headless + SwiftShader",
+    render: renderDiagnostics,
+    mobileCanvas: { width: Math.round(mobileCanvas.width), height: Math.round(mobileCanvas.height) },
+    export: {
+      filename,
+      bytes: exportSize,
+      durationSec,
+      videoCodec: video.codec_name,
+      width: video.width,
+      height: video.height,
+      fps: video.r_frame_rate,
+      frames: video.nb_read_frames,
+      audioCodec: audio.codec_name,
+      meanVolumeDb,
+    },
+    browserErrors: browserErrors.length,
+    sameOriginHttpErrors: httpErrors.length,
+    screenshots: [
+      "maydan-human-motion-stage.png",
+      "maydan-human-motion-mobile.png",
+    ],
+  }, null, 2));
+} finally {
+  await browser.close();
+}
