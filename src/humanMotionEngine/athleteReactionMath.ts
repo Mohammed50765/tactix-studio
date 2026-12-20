@@ -359,7 +359,7 @@ export function stepAthleteAwareness(params: {
     carrierDistance < 1.65 &&
     ownerPeer.speedMps > 1.35 &&
     feintStyles.includes(ball.activeDribbleStyle ?? 'close-control');
-  if (carrierIsBeatingDefender && stumbleCooldownSec <= 0) {
+  if (carrierIsBeatingDefender && ownerPeer !== null && stumbleCooldownSec <= 0) {
     const carrierLateralVelocity = ownerPeer.vx * rightX + ownerPeer.vz * rightZ;
     const carrierLateralPosition =
       (ownerPeer.x - actor.x) * rightX + (ownerPeer.z - actor.z) * rightZ;
