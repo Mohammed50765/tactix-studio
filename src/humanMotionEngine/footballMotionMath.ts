@@ -48,6 +48,9 @@ export interface FootballMotionInput {
   goalkeeperReady: boolean;
   actionProgress: number;
   strikeFoot: 'left' | 'right';
+  /** Normalized deterministic stumble/recovery weight from opponent feint reaction. */
+  stumbleWeight?: number;
+  stumbleDirection?: -1 | 1;
 }
 
 const TAU = Math.PI * 2;
@@ -586,6 +589,60 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
         (offsets.RightUpLeg?.rollDeg ?? 0)
       );
     }
+  }
+
+  // Stumble recovery is a compact biomechanical balance loss layered over locomotion.
+  // It never replaces authored one-shot tackles, strikes, headers or goalkeeper actions.
+  const stumbleWeight = clamp(input.stumbleWeight ?? 0, 0, 1);
+  if (stumbleWeight > 0.01 && !input.activeAction && !input.handAction) {
+    const stumbleSide = input.stumbleDirection === -1 ? -1 : 1;
+    offsets.Hips = pose(
+      (offsets.Hips?.pitchDeg ?? 0) + 1.8 * stumbleWeight,
+      (offsets.Hips?.yawDeg ?? 0) + stumbleSide * 3.5 * stumbleWeight,
+      (offsets.Hips?.rollDeg ?? 0) + stumbleSide * 10 * stumbleWeight
+    );
+    offsets.Spine = pose(
+      (offsets.Spine?.pitchDeg ?? 0) + 2.5 * stumbleWeight,
+      (offsets.Spine?.yawDeg ?? 0) - stumbleSide * 5.5 * stumbleWeight,
+      (offsets.Spine?.rollDeg ?? 0) - stumbleSide * 15 * stumbleWeight
+    );
+    offsets.Spine1 = pose(
+      (offsets.Spine1?.pitchDeg ?? 0) + 1.5 * stumbleWeight,
+      (offsets.Spine1?.yawDeg ?? 0) - stumbleSide * 2.5 * stumbleWeight,
+      (offsets.Spine1?.rollDeg ?? 0) - stumbleSide * 5 * stumbleWeight
+    );
+    offsets.LeftArm = pose(
+      (offsets.LeftArm?.pitchDeg ?? 0) - 10 * stumbleWeight,
+      0,
+      (offsets.LeftArm?.rollDeg ?? 0) - stumbleSide * 21 * stumbleWeight
+    );
+    offsets.RightArm = pose(
+      (offsets.RightArm?.pitchDeg ?? 0) - 8 * stumbleWeight,
+      0,
+      (offsets.RightArm?.rollDeg ?? 0) + stumbleSide * 13 * stumbleWeight
+    );
+    offsets.LeftForeArm = pose(
+      (offsets.LeftForeArm?.pitchDeg ?? 0) - 7 * stumbleWeight,
+      0,
+      -stumbleSide * 7 * stumbleWeight
+    );
+    offsets.RightForeArm = pose(
+      (offsets.RightForeArm?.pitchDeg ?? 0) - 5 * stumbleWeight,
+      0,
+      stumbleSide * 5 * stumbleWeight
+    );
+    offsets.LeftUpLeg = pose(
+      (offsets.LeftUpLeg?.pitchDeg ?? 0) + 6 * stumbleWeight,
+      0,
+      -stumbleSide * 4 * stumbleWeight
+    );
+    offsets.RightUpLeg = pose(
+      (offsets.RightUpLeg?.pitchDeg ?? 0) + 10 * stumbleWeight,
+      0,
+      stumbleSide * 5 * stumbleWeight
+    );
+    offsets.LeftLeg = pose((offsets.LeftLeg?.pitchDeg ?? 0) + 14 * stumbleWeight, 0, 0);
+    offsets.RightLeg = pose((offsets.RightLeg?.pitchDeg ?? 0) + 10 * stumbleWeight, 0, 0);
   }
 
   // Goalkeeper actions are explicit script commands with one shared normalized-time clock.
