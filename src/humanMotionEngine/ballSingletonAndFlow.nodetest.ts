@@ -85,6 +85,36 @@ test('ballSingletonAndFlow: exactly one ball entity exists across init, playback
   }
 });
 
+test('heavy-touch-recover releases the ball 2–3m ahead and enters loose-ball sprint recovery', () => {
+  const bounds = MAYDAN_3D_PITCH_BOUNDS;
+  const ball = createInitialBallState(0, -4, 'carrier');
+  const carrier = {
+    id: 'carrier',
+    team: 'home' as const,
+    x: 0,
+    z: -4,
+    vx: 0,
+    vz: 4.2,
+    headingDeg: 0,
+    dribbleStyle: 'heavy-touch-recover' as const,
+    stridePhase: 0.22,
+  };
+
+  const result = stepBallPhysics(ball, [carrier], FIXED_SCENARIO_STEP_DT_SEC, bounds);
+  const aheadDistance = Math.hypot(result.x - carrier.x, result.z - carrier.z);
+  const speed = Math.hypot(result.vx, result.vz);
+
+  assert.equal(result.fsmState, 'LOOSE');
+  assert.equal(result.ownerActorId, null);
+  assert.equal(result.lastTouchActorId, carrier.id);
+  assert.equal(result.lastEventLabel, 'HEAVY TOUCH · KNOCK-ON');
+  assert.ok(aheadDistance >= 2.0 && aheadDistance <= 2.8,
+    `Knock-on distance must be 2–2.8m, got ${aheadDistance.toFixed(3)}m`);
+  assert.ok(speed >= 6.8 && speed <= 10.5);
+  assert.equal(result.heavyTouchRecoverySec, 0.52);
+  assert.ok(result.z > carrier.z, 'A forward-facing player must push the ball upfield');
+});
+
 test('ballSingletonAndFlow: OUT_OF_BOUNDS locks carrierId === null and never snaps back to any player foot', () => {
   const bounds = MAYDAN_3D_PITCH_BOUNDS;
   const ballEngine = new BallInteractionEngine();
