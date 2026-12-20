@@ -163,6 +163,8 @@ export type DribbleStyle =
   | 'shield-carry'
   | 'turn-with-ball'
   | 'beat-defender'
+  | 'double-touch'
+  | 'ball-roll'
   | 'heavy-touch-recover';
 
 export type PassLoftType =
