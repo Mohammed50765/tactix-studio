@@ -61,6 +61,8 @@ export type FootballOneShotState =
   | 'goalkeeper_parry_left'
   | 'goalkeeper_parry_right'
   | 'goalkeeper_tip_over'
+  | 'goalkeeper_tip_over_left'
+  | 'goalkeeper_tip_over_right'
   | 'goalkeeper_claim'
   | 'goalkeeper_punch'
   | 'defender_block'
