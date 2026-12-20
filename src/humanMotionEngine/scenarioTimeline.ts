@@ -4,7 +4,7 @@ import { BallInteractionEngine } from './ballInteractionEngine';
 import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, resolveGoalkeeperSaveOneShotState, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
-import { resolveSafeClearanceTarget, resolveShoulderDuelImpact } from './defensiveMath';
+import { resolveSafeClearanceTarget, resolveShoulderDuelImpact, resolveStandingTackleOutcome } from './defensiveMath';
 import { isHalfVolleyContactHeight, resolveAutomaticPassDecision, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
@@ -344,6 +344,36 @@ export function executeScenarioCommandOnActors(
               : cmd.type === 'defender_clear' ? 'defender_clear' : 'kick';
     const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
       cmd.foot ?? (side === 'left' ? 'left' : 'right'));
+
+    // A standing tackle only connects inside a deterministic reach/facing/closing window.
+    // On a miss, keep the tackle animation but suppress the ball contact and expose 0.42s recovery.
+    if (cmd.type === 'defender_tackle') {
+      const currentTackler = actor.getAgentState();
+      const carrierActor = ballAtCommand.ownerActorId
+        ? options?.actorById?.get(ballAtCommand.ownerActorId) ??
+          actors.find((candidate) => candidate.id === ballAtCommand.ownerActorId) ?? null
+        : null;
+      const carrierState = carrierActor?.getAgentState();
+      const tackleOutcome = resolveStandingTackleOutcome({
+        tacklerX: currentTackler.x,
+        tacklerZ: currentTackler.z,
+        tacklerVx: currentTackler.vx,
+        tacklerVz: currentTackler.vz,
+        tacklerHeadingDeg: currentTackler.headingDeg,
+        targetX: carrierState?.x ?? ballAtCommand.x,
+        targetZ: carrierState?.z ?? ballAtCommand.z,
+        targetVx: carrierState?.vx ?? ballAtCommand.vx,
+        targetVz: carrierState?.vz ?? ballAtCommand.vz,
+        targetHasBall: Boolean(carrierActor && carrierActor.team !== actor.team),
+        ballX: ballAtCommand.x,
+        ballZ: ballAtCommand.z,
+      });
+      if (!tackleOutcome.success) {
+        actor.triggerPhysicalStumble(side === 'left' ? -1 : 1, tackleOutcome.recoveryDurationSec);
+        return;
+      }
+    }
+
     const actionType = cmd.type === 'goalkeeper_claim' || keeperDecision?.action === 'catch'
       ? 'receive'
       : cmd.type === 'defender_tackle'
