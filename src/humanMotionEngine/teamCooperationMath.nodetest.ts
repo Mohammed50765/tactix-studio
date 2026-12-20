@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveGoalkeeperRushOutTarget,
+  computeTeamCooperationDirectives,
   GoalkeeperRushOutInput,
   TeamCoopActorInput,
 } from './teamCooperationMath';
@@ -87,6 +88,43 @@ function input(overrides: Partial<GoalkeeperRushOutInput> = {}): GoalkeeperRushO
     ...overrides,
   };
 }
+
+test('goalkeeper rush-out is disabled by default for authored scenario cooperation and enabled only by opt-in', () => {
+  const actors: TeamCoopActorInput[] = [
+    keeper,
+    defender,
+    attacker,
+  ];
+  const playerSpecs = [
+    { id: keeper.id, label: 'GK', jerseyNumber: 1, team: 'home' as const, role: 'GK' as const, startX: keeper.x, startZ: keeper.z, startHeadingDeg: 0 },
+    { id: defender.id, label: 'CB', jerseyNumber: 4, team: 'home' as const, role: 'CB' as const, startX: defender.x, startZ: defender.z, startHeadingDeg: 0 },
+    { id: attacker.id, label: 'ST', jerseyNumber: 9, team: 'away' as const, role: 'ST' as const, startX: attacker.x, startZ: attacker.z, startHeadingDeg: 180, startsWithBall: true },
+  ];
+  const common = {
+    actors,
+    playerSpecs,
+    ball: ball(),
+    bounds: MAYDAN_3D_PITCH_BOUNDS,
+    lastPasserId: null,
+    timeSinceLastPassSec: 99,
+    simTimeSec: 4,
+  };
+  const scripted = computeTeamCooperationDirectives({
+    ...common,
+    enableGoalkeeperRushOut: false,
+  }).find((directive) => directive.actorId === keeper.id);
+  const optedIn = computeTeamCooperationDirectives({
+    ...common,
+    enableGoalkeeperRushOut: true,
+  }).find((directive) => directive.actorId === keeper.id);
+
+  assert.ok(scripted);
+  assert.equal(scripted.behaviorTag, 'gk-angle');
+  assert.ok(Math.hypot(scripted.targetX, scripted.targetZ + 32) <= 3.01);
+  assert.ok(optedIn);
+  assert.equal(optedIn.behaviorTag, 'gk-rush-out');
+  assert.ok(Math.hypot(optedIn.targetX, optedIn.targetZ + 32) > 3);
+});
 
 test('goalkeeper may rush beyond 3m only for an unmarked 1v1 breakaway inside the penalty area', () => {
   const target = resolveGoalkeeperRushOutTarget(input());
