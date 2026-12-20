@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePassAccuracy, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
+import { computePassAccuracy, isHalfVolleyContactHeight, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 
 test('pass accuracy is deterministic and increases with pressure, angle error and weak foot', () => {
   const calm = computePassAccuracy({
@@ -132,6 +132,16 @@ test('backheel pass rejects an ahead target and deterministically falls back int
   assert.ok(Math.abs(first.curveSpin) <= 8);
 });
 
+test('half-volley eligibility accepts a bouncing ball at contact height and rejects ground/high balls', () => {
+  assert.equal(isHalfVolleyContactHeight(0.115), false);
+  assert.equal(isHalfVolleyContactHeight(0.16), true);
+  assert.equal(isHalfVolleyContactHeight(0.42), true);
+  assert.equal(isHalfVolleyContactHeight(0.82), true);
+  assert.equal(isHalfVolleyContactHeight(0.9), false);
+  assert.equal(isHalfVolleyContactHeight(Number.NaN), false);
+  assert.equal(isHalfVolleyContactHeight(Number.POSITIVE_INFINITY), false);
+});
+
 test('goal shot techniques produce deterministic power, placement, loft and curve profiles', () => {
   const base = {
     fromX: -4.2,
@@ -144,6 +154,7 @@ test('goal shot techniques produce deterministic power, placement, loft and curv
   const finesse = solveGoalShot({ ...base, shotType: 'finesse' });
   const chip = solveGoalShot({ ...base, shotType: 'chip' });
   const volley = solveGoalShot({ ...base, shotType: 'volley' });
+  const halfVolley = solveGoalShot({ ...base, shotType: 'half-volley' });
   const dipping = solveGoalShot({ ...base, shotType: 'dipping' });
   const penalty = solveGoalShot({ ...base, shotType: 'penalty' });
   const freeKick = solveGoalShot({ ...base, shotType: 'free-kick' });
@@ -155,6 +166,7 @@ test('goal shot techniques produce deterministic power, placement, loft and curv
   assert.ok(Math.abs(finesse.curveSpin) >= 2.5);
   assert.ok(chip.targetY > standard.targetY);
   assert.ok(volley.loftMps > 0);
+  assert.notEqual(halfVolley.targetY, volley.targetY);
   assert.ok(dipping.loftMps > 0);
   assert.ok(penalty.powerMps < standard.powerMps);
   assert.ok(Math.abs(freeKick.curveSpin) >= 2.0);
@@ -162,7 +174,7 @@ test('goal shot techniques produce deterministic power, placement, loft and curv
   assert.notEqual(weakFoot.targetX, standard.targetX);
   assert.deepEqual(weakFoot, weakFootRepeat);
 
-  for (const shot of [power, finesse, chip, volley, dipping, penalty, freeKick, weakFoot]) {
+  for (const shot of [power, finesse, chip, volley, halfVolley, dipping, penalty, freeKick, weakFoot]) {
     assert.ok(Number.isFinite(shot.powerMps));
     assert.ok(Number.isFinite(shot.loftMps));
     assert.ok(Number.isFinite(shot.curveSpin));
