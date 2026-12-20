@@ -77,15 +77,17 @@ The API uses in-memory rate limits per Node process. For horizontally scaled dep
 
 ## Release pipeline
 
-Every push to `main` runs the GitHub Actions validation workflow:
+Every pull request targeting `main` and every push to `main` runs the GitHub Actions validation workflow:
 
-1. Dependency installation.
-2. TypeScript validation.
-3. Vitest and Node test suites.
-4. Production Vite build.
-5. Production Express smoke test, including the health endpoint and security headers.
+1. Dependency installation and TypeScript validation.
+2. Vitest and Node test suites.
+3. Production Vite build.
+4. Production Express smoke test, including the health endpoint, security headers, PWA manifest, and icon assets.
+5. Headless Chromium + SwiftShader browser smoke against the production server: real WebGL 2 context, skinned athlete load, visible canvas output, camera/aspect controls, pause/resume, and a mobile viewport.
+6. A real 15.2-second 9:16 browser export with a deterministic test voiceover. The workflow inspects the downloaded file with `ffprobe` and `ffmpeg` and requires H.264 video, AAC audio, 1080×1920, 30 fps, 456 frames, the expected duration, and non-silent audio.
+7. Browser screenshots, five sampled export frames, and the test MP4 are uploaded as a GitHub Actions artifact for visual review.
 
-The application should be visually checked on the actual target browsers/devices and the production host before public announcement. Automated build and smoke checks do not replace device-specific WebGL, microphone-permission, audio, and MP4-download verification.
+These automated gates verify the tested Linux Chromium environment. They do not replace final checks on the actual target Android devices and production host, including device-specific WebGL performance, microphone permissions, real narration quality, and social-platform playback.
 
 ## Project areas
 
