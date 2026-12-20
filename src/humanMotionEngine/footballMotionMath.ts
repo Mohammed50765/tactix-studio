@@ -743,10 +743,10 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     const diveSide = gkLeft ? -1 : 1;
     const highReach = isKeeperHighDive || isKeeperTipOver;
     const launch = smoothstep(0.0, highReach ? 0.18 : 0.22, actionProgress);
-    const reach = launch * (1 - smoothstep(highReach ? 0.68 : 0.64, highReach ? 0.88 : 0.84, actionProgress));
+    const extension = isKeeperTipOver ? 1.18 : isKeeperHighDive ? 1.12 : isKeeperLowDive ? 0.92 : 1;
+    const reach = launch * (1 - smoothstep(highReach ? 0.68 : 0.64, highReach ? 0.88 : 0.84, actionProgress)) * extension;
     const brace = smoothstep(0.58, 0.74, actionProgress) * (1 - smoothstep(0.92, 0.99, actionProgress));
     const recovery = smoothstep(0.7, 0.95, actionProgress) * (1 - smoothstep(0.97, 1, actionProgress));
-    const extension = isKeeperTipOver ? 1.18 : isKeeperHighDive ? 1.12 : isKeeperLowDive ? 0.92 : 1;
     offsets.Hips = actionPose(
       (offsets.Hips?.pitchDeg ?? 0) + (10 + (highReach ? -5 : 0)) * reach + 8 * recovery,
       diveSide * 6 * reach,
@@ -793,7 +793,6 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.LeftForeArm = actionPose(-22 * reach + 22 * brace, 0, -8 * reach);
       offsets.RightForeArm = actionPose(-22 * reach + 22 * brace, 0, 8 * reach);
     }
-    void extension;
   } else if (input.activeAction === 'goalkeeper_claim') {
     const reach = Math.sin(actionProgress * Math.PI);
     const lift = smoothstep(0.04, 0.44, actionProgress) * (1 - smoothstep(0.7, 1, actionProgress));
