@@ -463,6 +463,14 @@ export function solveBackheelPass(input: BackheelPassInput): BallisticPassSoluti
 }
 
 /**
+ * A half-volley is struck shortly after the bounce while the ball is still rising/settling
+ * just above the turf. Ball height is measured at its centre in metres.
+ */
+export function isHalfVolleyContactHeight(ballHeightM: number): boolean {
+  return Number.isFinite(ballHeightM) && ballHeightM >= 0.16 && ballHeightM <= 0.82;
+}
+
+/**
  * Deterministic goal-bound shot solver aiming strictly inside valid goal-mouth bounds
  * from `stadiumSpec.ts` / active `GoalDimensionsSpec` with exact vertical gravity compensation.
  */
