@@ -128,6 +128,15 @@ test('velocity-aware football poses distinguish acceleration, braking, backpedal
   assert.notDeepEqual(shuffleLeft.LeftFoot, shuffleRight.LeftFoot,
     'Lateral shuffles must articulate the feet toward the travel side');
 
+  const kickWithAcceleration = computeFootballMotionPose({
+    ...baseInput, handAction: 'kick', accelMps2: 8, forwardSpeedMps: 7.2,
+  });
+  const kickWithoutAcceleration = computeFootballMotionPose({
+    ...baseInput, handAction: 'kick', accelMps2: 0, forwardSpeedMps: 0,
+  });
+  assert.deepEqual(kickWithAcceleration, kickWithoutAcceleration,
+    'A one-shot football action must not inherit the locomotion acceleration overlay');
+
   for (const [label, result] of [
     ['acceleration', acceleration], ['steady', steadyRun], ['braking', braking],
     ['backpedal', backpedal], ['shuffle-left', shuffleLeft], ['shuffle-right', shuffleRight],
