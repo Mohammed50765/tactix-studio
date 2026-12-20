@@ -195,6 +195,7 @@ try {
 
     const mediaRecorderMimeSupport = [
       "video/mp4;codecs=avc1.42E01E,opus",
+      "video/mp4;codecs=avc1,opus",
       "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
       "video/mp4;codecs=avc1",
       "video/mp4",
@@ -220,10 +221,15 @@ try {
     codecProbe.videoEncoderSupport.some((item) => item.supported),
     "This browser cannot encode H.264 with WebCodecs. " + JSON.stringify(codecProbe)
   );
-  assert.equal(
-    codecProbe.audioEncoderOpus,
-    true,
-    "This browser cannot encode Opus with WebCodecs. " + JSON.stringify(codecProbe)
+  const mediaRecorderMp4Opus = codecProbe.mediaRecorderMimeSupport.some((item) =>
+    item.mimeType.startsWith("video/mp4") &&
+    item.mimeType.includes("avc1") &&
+    item.mimeType.includes("opus") &&
+    item.supported
+  );
+  assert.ok(
+    codecProbe.audioEncoderOpus || mediaRecorderMp4Opus,
+    "This browser has no supported H.264 + Opus MP4 encoder path. " + JSON.stringify(codecProbe)
   );
 
   await page.waitForTimeout(500);

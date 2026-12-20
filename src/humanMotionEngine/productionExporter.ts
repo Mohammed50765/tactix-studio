@@ -19,6 +19,8 @@ const EXPORT_H264_CODEC_CANDIDATES = [
 const HUMAN_3D_EXPORT_AUDIO_CODEC = 'opus' as const;
 
 const MEDIARECORDER_MIME_CANDIDATES = [
+  { mimeType: 'video/mp4;codecs=avc1.42E01E,opus', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
+  { mimeType: 'video/mp4;codecs=avc1,opus', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
