@@ -30,6 +30,7 @@ import {
 import {
   CharacterAssetMetadata,
   ClipProvenanceMetadata,
+  PlayerRole,
   RetargetingReport,
   SkinningVerificationReport,
   TeamSide,
@@ -184,6 +185,7 @@ function getGroupDurationSec(group: AnimationGroup): number {
 
 export interface SkinnedRigLoadOptions {
   team?: TeamSide;
+  role?: PlayerRole;
   instanceTag?: string;
   includeCmuMocap?: boolean;
 }
@@ -257,7 +259,13 @@ export async function loadDefaultSkinnedHumanoid(
     }
   }
 
-  const clonedKitMaterials = applyTeamAthleticKitFinish(collectedMeshes, team, instanceTag, scene);
+  const clonedKitMaterials = applyTeamAthleticKitFinish(
+    collectedMeshes,
+    team,
+    instanceTag,
+    scene,
+    options?.role
+  );
 
   for (const ag of instantiated.animationGroups) {
     ag.stop();

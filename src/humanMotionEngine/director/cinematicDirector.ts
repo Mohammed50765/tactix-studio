@@ -221,31 +221,41 @@ export function renderSceneGraphOverlayOnCanvas(
   if (topBanner) {
     const titleText = isRtl ? topBanner.textAr : topBanner.textEn;
     const subText = isRtl ? topBanner.subtextAr : topBanner.subtextEn;
-    const marginX = isPortrait ? 38 : 56;
-    const topY = isPortrait ? 92 : 34;
-    const boxW = width - marginX * 2;
-    const boxH = subText ? 68 : 48;
+    const marginLeft = isPortrait ? 44 : 56;
+    const marginRight = isPortrait ? 104 : 56;
+    const topY = isPortrait ? 118 : 34;
+    const boxW = width - marginLeft - marginRight;
+    const boxH = subText ? 70 : 50;
+    const centerX = marginLeft + boxW / 2;
+    const topAccent =
+      topBanner.tone === 'emerald'
+        ? '#34D399'
+        : topBanner.tone === 'crimson'
+          ? '#F87171'
+          : topBanner.tone === 'white'
+            ? '#F8FAFC'
+            : '#F5C518';
 
-    drawRoundedPanel(ctx, marginX, topY, boxW, boxH, 14);
-    ctx.fillStyle = 'rgba(9, 11, 14, 0.82)';
+    drawRoundedPanel(ctx, marginLeft, topY, boxW, boxH, 14);
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.84)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(245, 197, 24, 0.72)';
+    ctx.strokeStyle = topAccent;
     ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = `bold ${isPortrait ? 22 : 20}px sans-serif`;
-    ctx.fillStyle = '#F5C518';
-    ctx.fillText(titleText, width / 2, topY + (subText ? 24 : boxH / 2), boxW - 28);
+    ctx.font = `bold ${isPortrait ? 24 : 20}px sans-serif`;
+    ctx.fillStyle = topAccent;
+    ctx.fillText(titleText, centerX, topY + (subText ? 25 : boxH / 2), boxW - 28);
 
     if (subText) {
       ctx.font = `600 ${isPortrait ? 14 : 13}px sans-serif`;
       ctx.fillStyle = '#E2E8F0';
-      ctx.fillText(subText, width / 2, topY + 49, boxW - 28);
+      ctx.fillText(subText, centerX, topY + 50, boxW - 28);
     }
   }
 
-  // Bottom broadcast caption & short explanation
+  // Bottom broadcast caption & short explanation (cleared for Instagram 9:16 UI safe zones)
   if (bottomCaption) {
     const mainText = isRtl ? bottomCaption.textAr : bottomCaption.textEn;
     const explainText = isRtl ? bottomCaption.subtextAr : bottomCaption.subtextEn;
@@ -253,56 +263,104 @@ export function renderSceneGraphOverlayOnCanvas(
       bottomCaption.tone === 'emerald'
         ? '#34D399'
         : bottomCaption.tone === 'crimson'
-          ? '#F87171'
-          : '#F5C518';
+          ? '#FF3B30'
+          : bottomCaption.tone === 'white'
+            ? '#F8FAFC'
+            : '#F5C518';
 
-    const marginX = isPortrait ? 34 : 74;
-    const boxW = width - marginX * 2;
-    ctx.font = `bold ${isPortrait ? 25 : 22}px sans-serif`;
-    const mainLines = wrapTextLines(ctx, mainText, boxW - 40);
-    ctx.font = `500 ${isPortrait ? 15 : 14}px sans-serif`;
-    const subLines = explainText ? wrapTextLines(ctx, explainText, boxW - 40) : [];
+    // 0.18s pop-in ease for crisp short-form Reels motion feel
+    const elapsedInCaption = Math.max(0, timeSec - bottomCaption.startSec);
+    const popT = Math.min(1, elapsedInCaption / 0.18);
+    const popEase = 1 - Math.pow(1 - popT, 3);
+    const scaleY = 0.92 + 0.08 * popEase;
+    const alphaPop = 0.35 + 0.65 * popEase;
 
-    const lineHMain = isPortrait ? 30 : 28;
-    const lineHSub = 20;
-    const boxH = 22 + mainLines.length * lineHMain + (subLines.length > 0 ? 6 + subLines.length * lineHSub : 0);
-    const bottomSafe = isPortrait ? 132 : 56;
+    const fontFamily = '"Cairo", "Tajawal", sans-serif';
+    const scalePx = isPortrait ? width / 720 : 1;
+    const marginLeft = Math.round((isPortrait ? 44 : 74) * scalePx);
+    const marginRight = Math.round((isPortrait ? 112 : 74) * scalePx);
+    const boxW = width - marginLeft - marginRight;
+    const centerX = marginLeft + boxW / 2;
+    const mainFontPx = Math.round((isPortrait ? 31 : 22) * scalePx);
+    const subFontPx = Math.round((isPortrait ? 16 : 14) * scalePx);
+
+    ctx.font = `800 ${mainFontPx}px ${fontFamily}`;
+    const mainLines = wrapTextLines(ctx, mainText, boxW - Math.round(40 * scalePx));
+    ctx.font = `600 ${subFontPx}px ${fontFamily}`;
+    const subLines = explainText ? wrapTextLines(ctx, explainText, boxW - Math.round(40 * scalePx)) : [];
+
+    const lineHMain = Math.round((isPortrait ? 38 : 28) * scalePx);
+    const lineHSub = Math.round(22 * scalePx);
+    const boxH =
+      Math.round(30 * scalePx) +
+      mainLines.length * lineHMain +
+      (subLines.length > 0 ? Math.round(8 * scalePx) + subLines.length * lineHSub : 0);
+    const bottomSafe = Math.round((isPortrait ? 236 : 56) * scalePx);
     const boxY = height - bottomSafe - boxH;
 
-    drawRoundedPanel(ctx, marginX, boxY, boxW, boxH, 16);
-    ctx.fillStyle = 'rgba(9, 11, 14, 0.84)';
+    ctx.save();
+    ctx.globalAlpha = alphaPop;
+    ctx.translate(centerX, boxY + boxH * 0.5);
+    ctx.scale(scaleY, scaleY);
+    ctx.translate(-centerX, -(boxY + boxH * 0.5));
+
+    // Luxury Obsidian-glass pill with vertical sheen + subtle elevation shadow
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = Math.round(20 * scalePx);
+    ctx.shadowOffsetY = Math.round(6 * scalePx);
+    const glassGrad = ctx.createLinearGradient(marginLeft, boxY, marginLeft, boxY + boxH);
+    glassGrad.addColorStop(0, 'rgba(18, 22, 30, 0.88)');
+    glassGrad.addColorStop(1, 'rgba(9, 11, 14, 0.82)');
+    drawRoundedPanel(ctx, marginLeft, boxY, boxW, boxH, Math.round(18 * scalePx));
+    ctx.fillStyle = glassGrad;
     ctx.fill();
+    ctx.shadowColor = 'transparent';
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = Math.max(2, 2.5 * scalePx);
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = `bold ${isPortrait ? 25 : 22}px sans-serif`;
+    ctx.font = `800 ${mainFontPx}px ${fontFamily}`;
     ctx.fillStyle = accent;
     mainLines.forEach((line, i) => {
-      ctx.fillText(line, width / 2, boxY + 24 + i * lineHMain, boxW - 32);
+      ctx.fillText(line, centerX, boxY + Math.round(32 * scalePx) + i * lineHMain, boxW - Math.round(32 * scalePx));
     });
 
     if (subLines.length > 0) {
-      ctx.font = `500 ${isPortrait ? 15 : 14}px sans-serif`;
+      ctx.font = `600 ${subFontPx}px ${fontFamily}`;
       ctx.fillStyle = '#E2E8F0';
-      const subStartY = boxY + 24 + mainLines.length * lineHMain + 4;
+      const subStartY = boxY + Math.round(32 * scalePx) + mainLines.length * lineHMain + Math.round(4 * scalePx);
       subLines.forEach((line, i) => {
-        ctx.fillText(line, width / 2, subStartY + i * lineHSub, boxW - 32);
+        ctx.fillText(line, centerX, subStartY + i * lineHSub, boxW - Math.round(32 * scalePx));
       });
     }
+    ctx.restore();
   }
 
-  // Minimal beat counter badge (top corner)
+  // Subtle scanline / rewind pulse cue during rewind/reset beats
+  if (activeBeat && (activeBeat.id.toLowerCase().includes('rewind') || activeBeat.id.toLowerCase().includes('reset'))) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    for (let y = 0; y < height; y += 6) {
+      ctx.fillRect(0, y, width, 2);
+    }
+    ctx.restore();
+  }
+
+  // Minimal beat counter badge positioned strictly inside Instagram safe header (top: 132px, left: 48px)
   if (activeBeat) {
-    const badgeW = 92;
-    const badgeH = 28;
-    const bx = isRtl ? width - badgeW - 24 : 24;
-    const by = 24;
-    drawRoundedPanel(ctx, bx, by, badgeW, badgeH, 10);
-    ctx.fillStyle = 'rgba(9, 11, 14, 0.78)';
+    const scalePx = isPortrait ? width / 1080 : 1;
+    const badgeW = Math.round(isPortrait ? 112 * scalePx : 92);
+    const badgeH = Math.round(isPortrait ? 44 * scalePx : 28);
+    const bx = isPortrait ? Math.round(48 * scalePx) : 24;
+    const by = isPortrait ? Math.round(110 * scalePx) : 24;
+    drawRoundedPanel(ctx, bx, by, badgeW, badgeH, Math.round(12 * scalePx));
+    ctx.fillStyle = 'rgba(9, 11, 14, 0.82)';
     ctx.fill();
-    ctx.font = 'bold 13px monospace';
+    ctx.strokeStyle = 'rgba(245, 197, 24, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.font = `bold ${Math.round(isPortrait ? 20 * scalePx : 13)}px monospace`;
     ctx.fillStyle = '#F5C518';
     ctx.textAlign = 'center';
     ctx.direction = 'ltr';

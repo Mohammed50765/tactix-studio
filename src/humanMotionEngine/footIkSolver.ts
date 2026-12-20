@@ -456,6 +456,7 @@ export class RuntimeFootIKSolver {
       ballPos: { x: number; y: number; z: number } | null;
       receiveCushionWeight: number;
       isShielding?: boolean;
+      releaseBothFeet?: boolean;
       stepoverCue?: { foot: 'left' | 'right'; liftProgress: number } | null;
       awareness?: {
         headYawDeg: number;
@@ -507,10 +508,12 @@ export class RuntimeFootIKSolver {
 
       const safeDt = sanitizeSimulationDeltaSeconds(params.dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0);
       const actionCtx = params.actionContext;
-      const isAirborneHeader = isAirborneHeaderPhase(
-        actionCtx?.activeAction ?? null,
-        actionCtx?.actionNormalizedTime ?? 0
-      );
+      const isAirborneHeader =
+        Boolean(actionCtx?.releaseBothFeet) ||
+        isAirborneHeaderPhase(
+          actionCtx?.activeAction ?? null,
+          actionCtx?.actionNormalizedTime ?? 0
+        );
       if (isAirborneHeader) {
         this.leftLock = createInitialFootLockState();
         this.rightLock = createInitialFootLockState();
@@ -593,19 +596,21 @@ export class RuntimeFootIKSolver {
       );
 
       // Conservative pelvis drop relative to pre-IK baseline hips height (never cumulative)
+      // Also prevent BVH Hips.y dip + IK pelvis drop from stacking below safe athletic height [0.82m .. 1.08m].
       const awarenessCrouchM = Math.max(
         0,
-        Math.min(0.065, actionCtx?.awareness?.anticipationCrouchM ?? 0)
+        Math.min(0.055, actionCtx?.awareness?.anticipationCrouchM ?? 0)
       );
-      const desiredPelvisDropM = isAirborneHeader
+      const rawPelvisDropM = isAirborneHeader
         ? 0
         : computePelvisDropOffset(
             isStrikeSwing && isLeftStrike ? lAnklePos.y : leftStep.blendedTargetAnkle.y,
             lAnklePos.y,
             isStrikeSwing && !isLeftStrike ? rAnklePos.y : rightStep.blendedTargetAnkle.y,
             rAnklePos.y,
-            0.14
+            0.12
           ) - awarenessCrouchM;
+      const desiredPelvisDropM = Math.max(-0.10, Math.min(0.08, rawPelvisDropM));
       if (isAirborneHeader) {
         this.smoothedPelvisOffsetM = 0;
       } else if (safeDt > 1e-6) {
@@ -613,11 +618,17 @@ export class RuntimeFootIKSolver {
           (desiredPelvisDropM - this.smoothedPelvisOffsetM) * (1 - Math.exp(-12 * safeDt));
       }
 
-      if (Math.abs(this.smoothedPelvisOffsetM) > 0.001 && this.hipsNode.parent) {
+      if (this.hipsNode.parent) {
         this.hipsNode.parent.computeWorldMatrix(true);
         this.hipsNode.parent.getWorldMatrix().decompose(this.tmpScale, this.tmpParentRot, this.tmpPos);
         const parentScaleY = Math.abs(this.tmpScale.y) > 0.0001 ? Math.abs(this.tmpScale.y) : 1;
-        this.hipsNode.position.y = this.preIkHipsPosY + this.smoothedPelvisOffsetM / parentScaleY;
+        const proposedLocalY = this.preIkHipsPosY + this.smoothedPelvisOffsetM / parentScaleY;
+        const baseGroundY = Math.min(leftGroundY, rightGroundY);
+        const minWorldHipsY = baseGroundY + 0.82;
+        const maxWorldHipsY = baseGroundY + 1.08;
+        const proposedWorldY = this.tmpPos.y + proposedLocalY * parentScaleY;
+        const clampedWorldY = Math.max(minWorldHipsY, Math.min(maxWorldHipsY, proposedWorldY));
+        this.hipsNode.position.y = (clampedWorldY - this.tmpPos.y) / parentScaleY;
         this.hipsNode.computeWorldMatrix(true);
       }
 
@@ -744,6 +755,23 @@ export class RuntimeFootIKSolver {
               this.tmpToeTarget,
               Math.min(0.88, leftBlend)
             );
+          } else if (params.speedMps > 0.45 && !isStrikeSwing) {
+            // Heel-strike dorsiflexion cushion near turf landing vs subtle toe-off plantarflexion roll on lift
+            const heightAboveM = Math.max(0, leftStep.ankleHeightAboveGroundM);
+            const speedW = Math.min(1, params.speedMps / 5.2);
+            const rollPitchRad =
+              heightAboveM < 0.045
+                ? -0.055 * speedW * (1 - heightAboveM / 0.045)
+                : heightAboveM < 0.16
+                  ? 0.085 * speedW * Math.sin(((heightAboveM - 0.045) / 0.115) * Math.PI)
+                  : 0;
+            if (Math.abs(rollPitchRad) > 0.004) {
+              Quaternion.RotationYawPitchRollToRef(0, rollPitchRad, 0, this.tmpQuatA);
+              const ankleQ = this.ensureNodeQuaternion(this.leftLeg.ankle);
+              ankleQ.multiplyToRef(this.tmpQuatA, this.tmpQuatB);
+              ankleQ.copyFrom(this.tmpQuatB.normalize());
+              this.leftLeg.ankle.computeWorldMatrix(true);
+            }
           }
         }
       }
@@ -813,6 +841,22 @@ export class RuntimeFootIKSolver {
               this.tmpToeTarget,
               Math.min(0.88, rightBlend)
             );
+          } else if (params.speedMps > 0.45 && !isStrikeSwing) {
+            const heightAboveM = Math.max(0, rightStep.ankleHeightAboveGroundM);
+            const speedW = Math.min(1, params.speedMps / 5.2);
+            const rollPitchRad =
+              heightAboveM < 0.045
+                ? -0.055 * speedW * (1 - heightAboveM / 0.045)
+                : heightAboveM < 0.16
+                  ? 0.085 * speedW * Math.sin(((heightAboveM - 0.045) / 0.115) * Math.PI)
+                  : 0;
+            if (Math.abs(rollPitchRad) > 0.004) {
+              Quaternion.RotationYawPitchRollToRef(0, rollPitchRad, 0, this.tmpQuatA);
+              const ankleQ = this.ensureNodeQuaternion(this.rightLeg.ankle);
+              ankleQ.multiplyToRef(this.tmpQuatA, this.tmpQuatB);
+              ankleQ.copyFrom(this.tmpQuatB.normalize());
+              this.rightLeg.ankle.computeWorldMatrix(true);
+            }
           }
         }
       }
@@ -886,15 +930,35 @@ export class RuntimeFootIKSolver {
         params.skeleton.prepare();
       }
 
-      // Measure actual post-IK world foot clearance above ground + sole offset for truthful diagnostics
+      // Hard post-IK ground-floor guarantee: lift pelvis if either ankle still dips below groundY + soleOffsetM
       this.leftLeg.ankle.computeWorldMatrix(true);
       this.rightLeg.ankle.computeWorldMatrix(true);
       this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
       this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
+      const minLeftFloorY = leftGroundY + this.soleOffsetM;
+      const minRightFloorY = rightGroundY + this.soleOffsetM;
+      const worstSinkM = Math.max(
+        minLeftFloorY - this.tmpLAnkleVec.y,
+        minRightFloorY - this.tmpRAnkleVec.y,
+        0
+      );
+      if (worstSinkM > 0.001 && this.hipsNode.parent) {
+        this.hipsNode.parent.computeWorldMatrix(true);
+        this.hipsNode.parent.getWorldMatrix().decompose(this.tmpScale, this.tmpParentRot, this.tmpPos);
+        const parentScaleY = Math.abs(this.tmpScale.y) > 0.0001 ? Math.abs(this.tmpScale.y) : 1;
+        this.hipsNode.position.y += worstSinkM / parentScaleY;
+        this.hipsNode.computeWorldMatrix(true);
+        this.leftLeg.ankle.computeWorldMatrix(true);
+        this.rightLeg.ankle.computeWorldMatrix(true);
+        this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
+        this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
+      }
+
+      // Measure actual post-IK world foot clearance above ground + sole offset for truthful diagnostics
       const postLeftHeightM =
-        Math.round(Math.max(0, this.tmpLAnkleVec.y - (leftGroundY + this.soleOffsetM)) * 1000) / 1000;
+        Math.round(Math.max(0, this.tmpLAnkleVec.y - minLeftFloorY) * 1000) / 1000;
       const postRightHeightM =
-        Math.round(Math.max(0, this.tmpRAnkleVec.y - (rightGroundY + this.soleOffsetM)) * 1000) / 1000;
+        Math.round(Math.max(0, this.tmpRAnkleVec.y - minRightFloorY) * 1000) / 1000;
 
       this.diagnostics = {
         enabled: true,
@@ -921,6 +985,53 @@ export class RuntimeFootIKSolver {
         lastError: msg,
       };
       return this.diagnostics;
+    }
+  }
+
+  public getDebugFootTargets(): {
+    leftAnkle: { x: number; y: number; z: number };
+    rightAnkle: { x: number; y: number; z: number };
+    leftLocked: boolean;
+    rightLocked: boolean;
+    leftContact: boolean;
+    rightContact: boolean;
+    valid: boolean;
+  } {
+    if (!this.leftLeg || !this.rightLeg || this.leftLeg.ankle.isDisposed() || this.rightLeg.ankle.isDisposed()) {
+      return {
+        leftAnkle: { x: 0, y: 0, z: 0 },
+        rightAnkle: { x: 0, y: 0, z: 0 },
+        leftLocked: false,
+        rightLocked: false,
+        leftContact: false,
+        rightContact: false,
+        valid: false,
+      };
+    }
+    this.leftLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpLAnkleVec);
+    this.rightLeg.ankle.getWorldMatrix().getTranslationToRef(this.tmpRAnkleVec);
+    return {
+      leftAnkle: { x: this.tmpLAnkleVec.x, y: this.tmpLAnkleVec.y, z: this.tmpLAnkleVec.z },
+      rightAnkle: { x: this.tmpRAnkleVec.x, y: this.tmpRAnkleVec.y, z: this.tmpRAnkleVec.z },
+      leftLocked: this.leftLock.locked,
+      rightLocked: this.rightLock.locked,
+      leftContact: this.leftLock.inContact,
+      rightContact: this.rightLock.inContact,
+      valid: true,
+    };
+  }
+
+  /** Softly re-anchors foot-IK lock positions after collision separation nudges an actor root. */
+  public reanchorLocksAfterSeparation(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    if (Math.hypot(dx, dz) < 0.002) return;
+    if (this.leftLock.locked) {
+      this.leftLock.lockPos.x += dx;
+      this.leftLock.lockPos.z += dz;
+    }
+    if (this.rightLock.locked) {
+      this.rightLock.lockPos.x += dx;
+      this.rightLock.lockPos.z += dz;
     }
   }
 

@@ -1,6 +1,8 @@
 import { clampToPitchBounds } from './locomotionMath';
+import { getGoalMouthBounds } from './stadiumSpec';
 import {
   BallStateSnapshot,
+  GoalDimensionsSpec,
   MAYDAN_3D_PITCH_BOUNDS,
   PitchZoneBounds,
   PlayerRole,
@@ -44,44 +46,102 @@ export interface TeamCoopDirective {
     | 'transition-recover';
 }
 
+export interface TeamCoopMemoryState {
+  lastDecisionTimeSec: number;
+  decisionCooldownSec: number;
+  lastDefendingTeam: TeamSide | null;
+  presserIdByTeam: Record<TeamSide, string | null>;
+  coverIdByTeam: Record<TeamSide, string | null>;
+  runnerTrackerIdByTeam: Record<TeamSide, string | null>;
+  markerByDefenderId: Map<string, string>;
+  cachedDirectivesByActorId: Map<string, TeamCoopDirective>;
+}
+
+export function createTeamCoopMemoryState(decisionCooldownSec = 0.4): TeamCoopMemoryState {
+  return {
+    lastDecisionTimeSec: -Infinity,
+    decisionCooldownSec: Math.max(0.35, Math.min(0.5, decisionCooldownSec)),
+    lastDefendingTeam: null,
+    presserIdByTeam: { home: null, away: null },
+    coverIdByTeam: { home: null, away: null },
+    runnerTrackerIdByTeam: { home: null, away: null },
+    markerByDefenderId: new Map<string, string>(),
+    cachedDirectivesByActorId: new Map<string, TeamCoopDirective>(),
+  };
+}
+
+export function resetTeamCoopMemoryState(memory: TeamCoopMemoryState): void {
+  memory.lastDecisionTimeSec = -Infinity;
+  memory.lastDefendingTeam = null;
+  memory.presserIdByTeam.home = null;
+  memory.presserIdByTeam.away = null;
+  memory.coverIdByTeam.home = null;
+  memory.coverIdByTeam.away = null;
+  memory.runnerTrackerIdByTeam.home = null;
+  memory.runnerTrackerIdByTeam.away = null;
+  memory.markerByDefenderId.clear();
+  memory.cachedDirectivesByActorId.clear();
+}
+
+const PRESSER_SWITCH_HYSTERESIS_M = 1.2;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
 function angleDegTo(fromX: number, fromZ: number, toX: number, toZ: number): number {
-  return (Math.atan2(toX - fromX, toZ - fromZ) * 180) / Math.PI;
+  if (!Number.isFinite(fromX) || !Number.isFinite(fromZ) || !Number.isFinite(toX) || !Number.isFinite(toZ)) {
+    return 0;
+  }
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  if (Math.hypot(dx, dz) < 1e-4) return 0;
+  return (Math.atan2(dx, dz) * 180) / Math.PI;
 }
 
 /**
  * Deterministic, role-aware 5v5 / 6v6 / 7v7 team cooperation solver.
  * Computes attacking support triangles, width/depth, fullback overlaps/underlaps,
- * give-and-go & third-man runs, defensive press+cover pairs, passing-lane screening,
- * compact ball-side shifting, and anti-clustering spacing repulsion with zero LLM calls.
+ * give-and-go & third-man runs, hysteresis-locked defensive press+cover+marker roles,
+ * goal-side positioning, shot-intercepting GK angles, and anti-clustering spacing.
  */
 export function computeTeamCooperationDirectives(params: {
   actors: TeamCoopActorInput[];
   playerSpecs: ScenarioPlayerSpec[];
   ball: BallStateSnapshot;
   bounds?: PitchZoneBounds;
+  goalDimensions?: GoalDimensionsSpec;
   lastPasserId: string | null;
   timeSinceLastPassSec: number;
+  simTimeSec?: number;
+  memory?: TeamCoopMemoryState;
 }): TeamCoopDirective[] {
   const bounds = params.bounds ?? MAYDAN_3D_PITCH_BOUNDS;
-  const { actors, playerSpecs, ball, lastPasserId, timeSinceLastPassSec } = params;
+  const { actors, playerSpecs, ball, lastPasserId, timeSinceLastPassSec, memory, simTimeSec } = params;
   if (actors.length < 2) return [];
 
   const specById = new Map<string, ScenarioPlayerSpec>();
   for (const s of playerSpecs) specById.set(s.id, s);
 
+  const actorById = new Map<string, TeamCoopActorInput>();
+  for (const a of actors) actorById.set(a.id, a);
+
   const ownerActor = ball.ownerActorId
-    ? actors.find((a) => a.id === ball.ownerActorId) ?? null
+    ? actorById.get(ball.ownerActorId) ?? null
     : null;
+  const intendedReceiverActor =
+    ball.fsmState === 'PASS_FLIGHT' && ball.intendedReceiverId
+      ? actorById.get(ball.intendedReceiverId) ?? null
+      : null;
   const lastTouchActor = ball.lastTouchActorId
-    ? actors.find((a) => a.id === ball.lastTouchActorId) ?? null
+    ? actorById.get(ball.lastTouchActorId) ?? null
     : null;
 
   const possessingTeam: TeamSide =
-    ownerActor?.team ?? lastTouchActor?.team ?? (ball.z <= 0 ? 'home' : 'away');
+    ownerActor?.team ??
+    intendedReceiverActor?.team ??
+    lastTouchActor?.team ??
+    (ball.z <= 0 ? 'home' : 'away');
 
   // Identify defending back-line Z & highest attacker Z for each team
   const getTeamOutfielders = (team: TeamSide) =>
@@ -104,29 +164,10 @@ export function computeTeamCooperationDirectives(params: {
   const defendingTeam: TeamSide = possessingTeam === 'home' ? 'away' : 'home';
   const defGoalDir = defendingTeam === 'home' ? -1 : 1; // own goal sign
   const defendingOutfield = getTeamOutfielders(defendingTeam);
-
-  // Select the two nearest defenders in one stable pass instead of sorting a copied roster.
-  // Strict comparisons preserve the original stable-sort tie order.
-  let presserId: string | null = null;
-  let coverId: string | null = null;
-  let presserBallDist = Infinity;
-  let coverBallDist = Infinity;
-  for (const defender of defendingOutfield) {
-    const distance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
-    if (distance < presserBallDist) {
-      coverId = presserId;
-      coverBallDist = presserBallDist;
-      presserId = defender.id;
-      presserBallDist = distance;
-    } else if (distance < coverBallDist) {
-      coverId = defender.id;
-      coverBallDist = distance;
-    }
-  }
-
-  // Find attacking roles without allocating sorted copies of the same roster.
   const attackingOutfield = getTeamOutfielders(possessingTeam);
   const atkGoalZ = possessingTeam === 'home' ? bounds.halfLengthM : -bounds.halfLengthM;
+
+  // Find attacking roles without allocating sorted copies of the same roster.
   let dangerReceiver: TeamCoopActorInput | null = null;
   let dangerScore = Infinity;
   let breakawayRunner: TeamCoopActorInput | null = null;
@@ -167,34 +208,151 @@ export function computeTeamCooperationDirectives(params: {
     }
   }
 
-  // Preserve the original tie behavior: tracker ties follow the defender order sorted by ball distance.
-  let runnerTrackerId: string | null = null;
-  if (breakawayRunner && defendingOutfield.length > 2) {
-    let trackerDistance = Infinity;
-    let trackerBallDistance = Infinity;
+  const activeDefRefZ =
+    ownerActor
+      ? ownerActor.z
+      : ball.fsmState === 'PASS_FLIGHT' && ball.passTargetZ !== undefined
+        ? ball.passTargetZ
+        : ball.z;
+
+  // Cooldown + hysteresis check for defensive role assignment
+  const validPrevPresserId = memory?.presserIdByTeam[defendingTeam] ?? null;
+  const prevPresserActor = validPrevPresserId ? actorById.get(validPrevPresserId) ?? null : null;
+  const prevPresserValid =
+    !!prevPresserActor && defendingOutfield.some((d) => d.id === validPrevPresserId);
+  const prevPresserBypassed =
+    prevPresserActor !== null && (prevPresserActor.z - activeDefRefZ) * defGoalDir < -0.4;
+  const shouldRefreshRoles =
+    !memory ||
+    simTimeSec === undefined ||
+    !Number.isFinite(memory.lastDecisionTimeSec) ||
+    memory.lastDefendingTeam !== defendingTeam ||
+    !prevPresserValid ||
+    prevPresserBypassed ||
+    simTimeSec - memory.lastDecisionTimeSec >= memory.decisionCooldownSec;
+
+  let presserId: string | null = prevPresserValid ? validPrevPresserId : null;
+  let coverId: string | null = memory?.coverIdByTeam[defendingTeam] ?? null;
+  let runnerTrackerId: string | null = memory?.runnerTrackerIdByTeam[defendingTeam] ?? null;
+
+  if (shouldRefreshRoles) {
+    // Select the two nearest defenders in one stable pass instead of sorting a copied roster.
+    // Strict comparisons preserve the original stable-sort tie order.
+    let nearestId: string | null = null;
+    let secondId: string | null = null;
+    let nearestDist = Infinity;
+    let secondDist = Infinity;
+    let prevPresserDist = Infinity;
+
     for (const defender of defendingOutfield) {
-      if (defender.id === presserId) continue;
-      const distance = Math.hypot(
-        defender.x - breakawayRunner.x,
-        defender.z - breakawayRunner.z
-      );
-      const ballDistance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
-      if (
-        distance < trackerDistance ||
-        (distance === trackerDistance && ballDistance < trackerBallDistance)
-      ) {
-        runnerTrackerId = defender.id;
-        trackerDistance = distance;
-        trackerBallDistance = ballDistance;
+      const distance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
+      if (defender.id === validPrevPresserId) prevPresserDist = distance;
+      if (distance < nearestDist) {
+        secondId = nearestId;
+        secondDist = nearestDist;
+        nearestId = defender.id;
+        nearestDist = distance;
+      } else if (distance < secondDist) {
+        secondId = defender.id;
+        secondDist = distance;
       }
     }
+
+    // Apply 1.2m hysteresis only when memory is active and previous presser is still valid
+    if (
+      memory &&
+      prevPresserValid &&
+      memory.lastDefendingTeam === defendingTeam &&
+      nearestId !== validPrevPresserId &&
+      nearestDist + PRESSER_SWITCH_HYSTERESIS_M >= prevPresserDist
+    ) {
+      presserId = validPrevPresserId;
+      coverId = nearestId === presserId ? secondId : nearestId;
+    } else {
+      presserId = nearestId;
+      coverId = secondId;
+    }
+
+    // Preserve original tie behavior: tracker ties follow defender order sorted by ball distance.
+    runnerTrackerId = null;
+    if (breakawayRunner && defendingOutfield.length > 2) {
+      let trackerDistance = Infinity;
+      let trackerBallDistance = Infinity;
+      for (const defender of defendingOutfield) {
+        if (defender.id === presserId) continue;
+        const distance = Math.hypot(
+          defender.x - breakawayRunner.x,
+          defender.z - breakawayRunner.z
+        );
+        const ballDistance = Math.hypot(defender.x - ball.x, defender.z - ball.z);
+        if (
+          distance < trackerDistance ||
+          (distance === trackerDistance && ballDistance < trackerBallDistance)
+        ) {
+          runnerTrackerId = defender.id;
+          trackerDistance = distance;
+          trackerBallDistance = ballDistance;
+        }
+      }
+    }
+
+    if (memory) {
+      memory.lastDefendingTeam = defendingTeam;
+      memory.lastDecisionTimeSec = simTimeSec ?? 0;
+      memory.presserIdByTeam[defendingTeam] = presserId;
+      memory.coverIdByTeam[defendingTeam] = coverId;
+      memory.runnerTrackerIdByTeam[defendingTeam] = runnerTrackerId;
+      memory.markerByDefenderId.clear();
+
+      // Assign nearest non-carrier attackers to remaining defenders for goal-side marking
+      const assignedAttackers = new Set<string>();
+      if (ownerActor) assignedAttackers.add(ownerActor.id);
+      if (dangerReceiver && coverId) assignedAttackers.add(dangerReceiver.id);
+      for (const defender of defendingOutfield) {
+        if (defender.id === presserId || defender.id === coverId || defender.id === runnerTrackerId) {
+          continue;
+        }
+        let bestAttacker: TeamCoopActorInput | null = null;
+        let bestDist = Infinity;
+        for (const attacker of attackingOutfield) {
+          if (assignedAttackers.has(attacker.id)) continue;
+          const d = Math.hypot(attacker.x - defender.x, attacker.z - defender.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestAttacker = attacker;
+          }
+        }
+        if (bestAttacker) {
+          memory.markerByDefenderId.set(defender.id, bestAttacker.id);
+          assignedAttackers.add(bestAttacker.id);
+        }
+      }
+    }
+  } else if (coverId && !defendingOutfield.some((d) => d.id === coverId)) {
+    coverId = null;
   }
 
   const directives: TeamCoopDirective[] = [];
-  const chosenAttackTargets: Array<{ id: string; team: TeamSide; x: number; z: number }> = [];
+  const chosenAttackTargets: Array<{
+    id: string;
+    team: TeamSide;
+    x: number;
+    z: number;
+    isDefending: boolean;
+    goalSideRefZ: number | null;
+  }> = [];
 
   for (const actor of actors) {
     if (actor.hasBall || actor.isExplicitlyCommanded) continue;
+    if (ball.fsmState === 'PASS_FLIGHT' && ball.intendedReceiverId === actor.id) continue;
+    if (
+      (ball.fsmState === 'PASS_FLIGHT' || ball.fsmState === 'SHOT_FLIGHT') &&
+      ball.lastTouchActorId === actor.id &&
+      timeSinceLastPassSec >= 0 &&
+      timeSinceLastPassSec < 0.28
+    ) {
+      continue;
+    }
 
     const attackDir = actor.team === 'home' ? 1 : -1;
     const ownGoalZ = actor.team === 'home' ? -bounds.halfLengthM : bounds.halfLengthM;
@@ -209,15 +367,43 @@ export function computeTeamCooperationDirectives(params: {
     let facingOverrideDeg: number | null = angleDegTo(actor.x, actor.z, ball.x, ball.z);
     let behaviorTag: TeamCoopDirective['behaviorTag'] = 'compact-shift';
 
-    // --- 1) GOALKEEPER AWARENESS ---
+    // --- 1) GOALKEEPER AWARENESS (Real Goal Mouth + Shot Interception) ---
     if (actor.role === 'GK') {
-      const ballFracZ = clamp((ball.z - ownGoalZ) * attackDir / (bounds.halfLengthM * 2), 0, 1);
-      const stepOutM = actor.team === possessingTeam ? 2.4 + ballFracZ * 4.5 : 1.8 + ballFracZ * 2.8;
-      targetX = clamp(ball.x * 0.24, -2.3 * scaleX, 2.3 * scaleX);
-      targetZ = ownGoalZ + attackDir * stepOutM;
-      pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
-      facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-      behaviorTag = 'gk-angle';
+      const ownGoalBounds = getGoalMouthBounds(actor.team, bounds, params.goalDimensions);
+      const gkGoalZ = ownGoalBounds.goalLineZ;
+      const gkMaxX = Math.max(0.6, ownGoalBounds.halfWidthM - 0.35);
+
+      // If an active shot is travelling toward this goalkeeper's goal, intercept along goal line
+      const isIncomingShot =
+        ball.fsmState === 'SHOT_FLIGHT' &&
+        ball.vz * (gkGoalZ - ball.z) > 0.01 &&
+        Math.abs(ball.vz) > 2.5;
+      if (isIncomingShot) {
+        const tToLine = (gkGoalZ - ball.z) / ball.vz;
+        if (tToLine > 0 && tToLine < 2.4) {
+          targetX = clamp(ball.x + ball.vx * tToLine, -gkMaxX, gkMaxX);
+          targetZ = gkGoalZ + attackDir * 0.85;
+          pace = 'sprint';
+          facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+          behaviorTag = 'gk-angle';
+        } else {
+          const ballFracZ = clamp(((ball.z - gkGoalZ) * attackDir) / (bounds.halfLengthM * 2), 0, 1);
+          const stepOutM = actor.team === possessingTeam ? 2.4 + ballFracZ * 4.2 : 1.6 + ballFracZ * 2.5;
+          targetX = clamp(ball.x * 0.24, -Math.min(2.3 * scaleX, gkMaxX), Math.min(2.3 * scaleX, gkMaxX));
+          targetZ = gkGoalZ + attackDir * stepOutM;
+          pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
+          facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+          behaviorTag = 'gk-angle';
+        }
+      } else {
+        const ballFracZ = clamp(((ball.z - gkGoalZ) * attackDir) / (bounds.halfLengthM * 2), 0, 1);
+        const stepOutM = actor.team === possessingTeam ? 2.4 + ballFracZ * 4.2 : 1.6 + ballFracZ * 2.5;
+        targetX = clamp(ball.x * 0.24, -Math.min(2.3 * scaleX, gkMaxX), Math.min(2.3 * scaleX, gkMaxX));
+        targetZ = gkGoalZ + attackDir * stepOutM;
+        pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
+        facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+        behaviorTag = 'gk-angle';
+      }
     }
     // --- 2) ATTACKING TEAM COOPERATION ---
     else if (actor.team === possessingTeam) {
@@ -301,79 +487,143 @@ export function computeTeamCooperationDirectives(params: {
         facingOverrideDeg = null;
         behaviorTag = 'third-man-run';
       } else {
-        // Balanced defensive security behind ball (rest defense)
-        targetX = clamp(homeBaseX * 0.65 + ball.x * 0.25, -bounds.halfWidthM * 0.72, bounds.halfWidthM * 0.72);
-        targetZ = clamp(ball.z - attackDir * 7.5 * scaleZ, -bounds.halfLengthM * 0.78, bounds.halfLengthM * 0.65);
-        pace = 'jog';
+        // Synchronized rest-defense unit stepping up/down TOGETHER behind the ball
+        const ballShiftX = clamp(ball.x * 0.36, -bounds.halfWidthM * 0.34, bounds.halfWidthM * 0.34);
+        const lineDepthM = actor.role === 'CB' || actor.role === 'LB' || actor.role === 'RB' ? 8.8 : 5.6;
+        targetX = clamp(
+          ballShiftX + homeBaseX * 0.68,
+          -bounds.halfWidthM * 0.76,
+          bounds.halfWidthM * 0.76
+        );
+        targetZ = clamp(
+          ball.z - attackDir * lineDepthM * scaleZ,
+          -bounds.halfLengthM * 0.80,
+          bounds.halfLengthM * 0.68
+        );
+        pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 4.2 ? 'sprint' : 'jog';
         facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-        behaviorTag = 'support-triangle';
+        behaviorTag = 'compact-shift';
       }
     }
-    // --- 3) DEFENDING TEAM COOPERATION ---
-    else {
-      // 3a) Nearest presser closes down carrier from goal-side
+    // --- 3) DEFENDING TEAM COOPERATION (Strict Goal-Side Geometry) ---
+    let goalSideRefZ: number | null = null;
+    const isDefendingOutfielder = actor.role !== 'GK' && actor.team !== possessingTeam;
+    if (isDefendingOutfielder) {
+      const refGoal = getGoalMouthBounds(actor.team, bounds, params.goalDimensions);
+      const refBallX = ownerActor
+        ? ownerActor.x
+        : ball.fsmState === 'PASS_FLIGHT' && ball.passTargetX !== undefined
+          ? ball.passTargetX
+          : ball.x;
+      const refBallZ = activeDefRefZ;
+
+      // 3a) Nearest presser closes down carrier strictly along (ball -> ownGoalCenter) at ~1.60m
       if (actor.id === presserId) {
-        const goalSideZ = ball.z + defGoalDir * 1.65;
-        const goalSideX = ball.x * 0.92;
-        targetX = clamp(goalSideX, -bounds.halfWidthM * 0.88, bounds.halfWidthM * 0.88);
-        targetZ = clamp(goalSideZ, -bounds.halfLengthM * 0.86, bounds.halfLengthM * 0.86);
+        const gx = 0 - refBallX;
+        const gz = refGoal.goalLineZ - refBallZ;
+        const gLen = Math.hypot(gx, gz);
+        const ux = gLen > 0.05 ? gx / gLen : 0;
+        const uz = gLen > 0.05 ? gz / gLen : defGoalDir;
+        const standOffM = 1.6;
+        targetX = clamp(refBallX + ux * standOffM, -bounds.halfWidthM * 0.88, bounds.halfWidthM * 0.88);
+        targetZ = clamp(refBallZ + uz * standOffM, -bounds.halfLengthM * 0.88, bounds.halfLengthM * 0.88);
+        goalSideRefZ = refBallZ;
         const distToTarget = Math.hypot(targetX - actor.x, targetZ - actor.z);
-        pace = distToTarget > 3.2 ? 'sprint' : 'jockey';
-        facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+        pace = distToTarget > 2.6 ? 'sprint' : 'jockey';
+        facingOverrideDeg = angleDegTo(actor.x, actor.z, refBallX, refBallZ);
         behaviorTag = 'press-carrier';
       }
-      // 3b) Track dangerous breakaway runner behind line
+      // 3b) Track dangerous breakaway runner strictly goal-side
       else if (actor.id === runnerTrackerId && breakawayRunner) {
-        targetX = clamp(breakawayRunner.x * 0.9, -bounds.halfWidthM * 0.82, bounds.halfWidthM * 0.82);
+        const gx = 0 - breakawayRunner.x;
+        const gz = refGoal.goalLineZ - breakawayRunner.z;
+        const gLen = Math.hypot(gx, gz);
+        const ux = gLen > 0.05 ? gx / gLen : 0;
+        const uz = gLen > 0.05 ? gz / gLen : defGoalDir;
+        targetX = clamp(breakawayRunner.x + ux * 1.5, -bounds.halfWidthM * 0.82, bounds.halfWidthM * 0.82);
         targetZ = clamp(
-          breakawayRunner.z + defGoalDir * 1.4,
-          -bounds.halfLengthM * 0.86,
-          bounds.halfLengthM * 0.86
+          breakawayRunner.z + uz * 1.5,
+          -bounds.halfLengthM * 0.88,
+          bounds.halfLengthM * 0.88
         );
+        goalSideRefZ = breakawayRunner.z;
         pace = 'sprint';
-        facingOverrideDeg = null;
+        facingOverrideDeg = angleDegTo(actor.x, actor.z, refBallX, refBallZ);
         behaviorTag = 'track-runner';
       }
-      // 3c) Second defender screens dangerous passing lane / cover shadow
+      // 3c) Second defender screens dangerous passing lane / cover shadow strictly goal-side
       else if (actor.id === coverId && dangerReceiver) {
-        targetX = clamp(
-          ball.x * 0.48 + dangerReceiver.x * 0.52,
-          -bounds.halfWidthM * 0.75,
-          bounds.halfWidthM * 0.75
-        );
-        targetZ = clamp(
-          ball.z * 0.45 + dangerReceiver.z * 0.55 + defGoalDir * 1.1,
-          -bounds.halfLengthM * 0.82,
-          bounds.halfLengthM * 0.82
-        );
-        pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 4.0 ? 'jog' : 'jockey';
-        facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+        const laneX = refBallX * 0.44 + dangerReceiver.x * 0.56;
+        const laneZ = refBallZ * 0.42 + dangerReceiver.z * 0.58;
+        const ensureGoalSideZ =
+          defGoalDir > 0
+            ? Math.max(laneZ + 1.25, Math.min(refBallZ + 1.25, dangerReceiver.z + 1.6))
+            : Math.min(laneZ - 1.25, Math.max(refBallZ - 1.25, dangerReceiver.z - 1.6));
+        targetX = clamp(laneX, -bounds.halfWidthM * 0.78, bounds.halfWidthM * 0.78);
+        targetZ = clamp(ensureGoalSideZ, -bounds.halfLengthM * 0.85, bounds.halfLengthM * 0.85);
+        goalSideRefZ = dangerReceiver.z;
+        pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 3.6 ? 'jog' : 'jockey';
+        facingOverrideDeg = angleDegTo(actor.x, actor.z, refBallX, refBallZ);
         behaviorTag = 'cover-shadow';
       }
-      // 3d) Compact horizontal + vertical block shift & central protection
+      // 3d) Compact synchronized team block (shared horizontal ball-side shift + flat back/mid/front lines)
       else {
         const isForwardRole = actor.role === 'ST' || actor.role === 'RW' || actor.role === 'LW';
-        const blockCenterZ = clamp(
-          ball.z + defGoalDir * (isForwardRole ? 3.2 : actor.role === 'CM' || actor.role === 'CDM' ? 7.2 : 12.2) * scaleZ,
+        const isMidRole = actor.role === 'CM' || actor.role === 'CDM';
+        const isDefensiveRole =
+          actor.role === 'CB' || actor.role === 'LB' || actor.role === 'RB' || actor.role === 'CDM';
+
+        // Shared unit anchor so ALL defenders slide left/right/up/down TOGETHER as one compact block
+        const unitShiftX = clamp(refBallX * 0.42, -bounds.halfWidthM * 0.38, bounds.halfWidthM * 0.38);
+        const sharedBackLineZ = clamp(
+          refBallZ + defGoalDir * 10.6 * scaleZ,
           -bounds.halfLengthM * 0.82,
           bounds.halfLengthM * 0.82
         );
-        // Compress horizontally toward ball side (compact defensive block)
-        targetX = clamp(
-          homeBaseX * 0.42 + ball.x * 0.48,
-          -bounds.halfWidthM * 0.74,
-          bounds.halfWidthM * 0.74
+        const sharedMidLineZ = clamp(
+          refBallZ + defGoalDir * 6.8 * scaleZ,
+          -bounds.halfLengthM * 0.78,
+          bounds.halfLengthM * 0.78
         );
-        targetZ = blockCenterZ;
-        const movingAwayFromOwnGoal = (targetZ - actor.z) * defGoalDir < -1.5;
-        const dist = Math.hypot(targetX - actor.x, targetZ - actor.z);
-        pace = movingAwayFromOwnGoal && dist > 3.0 ? 'backward' : dist > 5.5 ? 'jog' : 'jockey';
-        facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-        behaviorTag = isForwardRole ? 'transition-recover' : 'compact-shift';
+        const sharedFrontLineZ = clamp(
+          refBallZ + defGoalDir * 3.2 * scaleZ,
+          -bounds.halfLengthM * 0.74,
+          bounds.halfLengthM * 0.74
+        );
+        const bypassedByBall = (actor.z - refBallZ) * defGoalDir < 0.25;
+        const markedAttackerId = memory?.markerByDefenderId.get(actor.id);
+        const markedAttacker = markedAttackerId ? actorById.get(markedAttackerId) ?? null : null;
+
+        if (bypassedByBall) {
+          // Sprint immediately back goal-side to reform the compact unit together
+          targetX = clamp(unitShiftX + homeBaseX * 0.62, -bounds.halfWidthM * 0.76, bounds.halfWidthM * 0.76);
+          targetZ = isForwardRole ? sharedFrontLineZ : isMidRole ? sharedMidLineZ : sharedBackLineZ;
+          goalSideRefZ = refBallZ;
+          pace = 'sprint';
+          facingOverrideDeg = angleDegTo(actor.x, actor.z, refBallX, refBallZ);
+          behaviorTag = 'transition-recover';
+        } else {
+          const lineZ = isForwardRole ? sharedFrontLineZ : isMidRole ? sharedMidLineZ : sharedBackLineZ;
+          const compactHomeX = unitShiftX + homeBaseX * 0.62;
+          // Blend subtly toward nearby mark only laterally & keeping strict flat line depth
+          const markBlendX =
+            markedAttacker && !isForwardRole && Math.hypot(markedAttacker.x - compactHomeX, markedAttacker.z - lineZ) < 6.5
+              ? compactHomeX * 0.72 + markedAttacker.x * 0.28
+              : compactHomeX;
+          targetX = clamp(markBlendX, -bounds.halfWidthM * 0.74, bounds.halfWidthM * 0.74);
+          targetZ = lineZ;
+          goalSideRefZ = refBallZ;
+          const movingAwayFromOwnGoal = (targetZ - actor.z) * defGoalDir < -1.5;
+          const dist = Math.hypot(targetX - actor.x, targetZ - actor.z);
+          pace = movingAwayFromOwnGoal && dist > 3.0 ? 'backward' : dist > 3.8 ? 'sprint' : dist > 1.8 ? 'jog' : 'jockey';
+          facingOverrideDeg = angleDegTo(actor.x, actor.z, refBallX, refBallZ);
+          behaviorTag = isForwardRole ? 'transition-recover' : 'compact-shift';
+        }
+        void isDefensiveRole;
       }
     }
 
-    // Anti-clustering teammate repulsion on target coordinates (minimum ~4.0m tactical spacing)
+    // Anti-clustering teammate repulsion on target coordinates (minimum ~3.8m tactical spacing)
     for (const prevTarget of chosenAttackTargets) {
       if (prevTarget.team !== actor.team) continue;
       const tdx = targetX - prevTarget.x;
@@ -388,8 +638,25 @@ export function computeTeamCooperationDirectives(params: {
       }
     }
 
+    // Never allow anti-clustering repulsion to push a defender past their attacker away from own goal
+    if (isDefendingOutfielder && goalSideRefZ !== null) {
+      const minGoalSideMargin = 0.65;
+      if (defGoalDir > 0) {
+        targetZ = Math.max(targetZ, goalSideRefZ + minGoalSideMargin);
+      } else {
+        targetZ = Math.min(targetZ, goalSideRefZ - minGoalSideMargin);
+      }
+    }
+
     const clamped = clampToPitchBounds(targetX, targetZ, bounds);
-    chosenAttackTargets.push({ id: actor.id, team: actor.team, x: clamped.x, z: clamped.z });
+    chosenAttackTargets.push({
+      id: actor.id,
+      team: actor.team,
+      x: clamped.x,
+      z: clamped.z,
+      isDefending: isDefendingOutfielder,
+      goalSideRefZ,
+    });
 
     directives.push({
       actorId: actor.id,

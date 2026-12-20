@@ -63,6 +63,7 @@ import { SettingsModal } from './SettingsModal';
 import { MaydanHqWorkspace } from '../../hq/components/MaydanHqWorkspace';
 import { convertHqProjectToFactoryIdea } from '../../hq/humanizerAndQa';
 import { HqVideoProject } from '../../hq/types';
+import { getAppBuildInfo } from '../appBuildInfo';
 
 type WorkspaceTab =
   | 'hq'
@@ -177,6 +178,12 @@ export const MaydanFactoryShell: React.FC = () => {
     const t = window.setTimeout(() => setToastMsg(null), 3200);
     return () => window.clearTimeout(t);
   }, [toastMsg]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dir = reelLanguage === 'en' ? 'ltr' : 'rtl';
+    document.documentElement.lang = reelLanguage === 'en' ? 'en' : 'ar';
+  }, [reelLanguage]);
 
   const hydrateFromStore = useCallback(async () => {
     const store = storeRef.current!;
@@ -811,23 +818,25 @@ export const MaydanFactoryShell: React.FC = () => {
   );
 
   const navTabs = useMemo(() => buildNavTabs(reelLanguage), [reelLanguage]);
+  const isEn = reelLanguage === 'en';
+  const buildInfo = useMemo(() => getAppBuildInfo(), []);
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex flex-col">
+    <div dir={isEn ? 'ltr' : 'rtl'} className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex flex-col">
       {/* Compact Obsidian Top Bar (strictly clean single row) */}
       <header className="sticky top-0 z-40 bg-[#090B0E]/95 backdrop-blur border-b border-white/[0.08]">
         <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-13 flex items-center justify-between gap-2 lg:gap-4">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('renderer')}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-right group"
+            onClick={() => setActiveTab('bank')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-start group"
           >
             <span className="text-base sm:text-lg font-black tracking-tight text-[#F5C518] font-en-display">
               MAYDAN
             </span>
             <span className="hidden sm:inline text-[11px] font-medium text-[#94A3B8]">
-              {reelLanguage === 'en' ? 'Tactical Reels Studio' : 'استوديو الريلز التكتيكية'}
+              {isEn ? 'Tactical Reels Studio' : 'استوديو الريلز التكتيكية'}
             </span>
           </button>
 
@@ -836,10 +845,10 @@ export const MaydanFactoryShell: React.FC = () => {
             <div className="hidden sm:flex items-center gap-1.5 bg-[#12161D] border border-white/[0.08] rounded-lg px-2.5 py-1">
               <Palette className="w-3.5 h-3.5 text-[#F5C518] shrink-0" />
               <select
-                aria-label={reelLanguage === 'en' ? 'Active Brand Pack' : 'الهوية النشطة'}
+                aria-label={isEn ? 'Active Brand Pack' : 'الهوية النشطة'}
                 value={activeBrandPack.id}
                 onChange={(e) => handleSelectActiveBrandPack(e.target.value)}
-                className="bg-transparent text-[11px] font-bold text-[#F4F5F7] focus:outline-none max-w-[165px] truncate cursor-pointer"
+                className="bg-transparent text-[11px] font-bold text-[#F4F5F7] focus:outline-none max-w-[260px] truncate cursor-pointer"
               >
                 {brandPacks.map((pack) => (
                   <option key={pack.id} value={pack.id} className="bg-[#12161D] text-[#F4F5F7]">
@@ -866,7 +875,7 @@ export const MaydanFactoryShell: React.FC = () => {
 
         {/* Mobile / Tablet Compact Horizontal Nav Strip */}
         <nav
-          aria-label="مساحات عمل MAYDAN للجوال"
+          aria-label={isEn ? 'MAYDAN Mobile Workspaces' : 'مساحات عمل MAYDAN للجوال'}
           className="lg:hidden border-t border-white/[0.06] px-2 py-1.5 flex items-center gap-1 overflow-x-auto"
         >
           {navTabs.map((tab) => {
@@ -904,10 +913,10 @@ export const MaydanFactoryShell: React.FC = () => {
       {/* Main Obsidian Workstation Body: Desktop Sidebar + Focused Content */}
       <div className="flex-1 flex min-w-0">
         <aside
-          aria-label="تنقل الاستوديو"
-          className="hidden lg:flex w-56 shrink-0 flex-col justify-between bg-[#090B0E] border-l border-white/[0.08] p-3"
+          aria-label={isEn ? 'Studio Navigation' : 'تنقل الاستوديو'}
+          className="hidden lg:flex w-56 shrink-0 flex-col justify-between bg-[#090B0E] border-e border-white/[0.08] p-3"
         >
-          <nav aria-label="مساحات عمل MAYDAN" className="space-y-1">
+          <nav aria-label={isEn ? 'MAYDAN Workspaces' : 'مساحات عمل MAYDAN'} className="space-y-1">
             {navTabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -916,7 +925,7 @@ export const MaydanFactoryShell: React.FC = () => {
                   type="button"
                   data-testid={`nav-tab-${tab.id}`}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full text-right px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center justify-between gap-2 ${
+                  className={`w-full text-start px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center justify-between gap-2 ${
                     active
                       ? 'bg-[#12161D] text-[#F5C518] border border-[#F5C518]/40'
                       : 'text-[#94A3B8] hover:text-[#F4F5F7] hover:bg-[#12161D]/60 border border-transparent'
@@ -929,26 +938,38 @@ export const MaydanFactoryShell: React.FC = () => {
             })}
           </nav>
 
-          {/* Compact Active Brand Pack Card at Sidebar Footer */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('brand_packs')}
-            className="mt-4 text-right bg-[#12161D] border border-white/[0.08] hover:border-[#F5C518]/40 rounded-xl p-3 space-y-1.5 transition-colors"
-          >
-            <div className="flex items-center justify-between text-[10px] text-[#94A3B8]">
-              <span>{reelLanguage === 'en' ? 'Active Brand' : 'الهوية المفعّلة'}</span>
-              <span
-                className="w-2.5 h-2.5 rounded-sm border border-white/20"
-                style={{ backgroundColor: activeBrandPack.accentGold }}
-              />
+          {/* Compact Active Brand Pack Card + Version Footer */}
+          <div className="mt-4 space-y-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('brand_packs')}
+              className="w-full text-start bg-[#12161D] border border-white/[0.08] hover:border-[#F5C518]/40 rounded-xl p-3 space-y-1.5 transition-colors"
+            >
+              <div className="flex items-center justify-between text-[10px] text-[#94A3B8]">
+                <span>{isEn ? 'Active Brand' : 'الهوية المفعّلة'}</span>
+                <span
+                  className="w-2.5 h-2.5 rounded-sm border border-white/20"
+                  style={{ backgroundColor: activeBrandPack.accentGold }}
+                />
+              </div>
+              <div className="text-xs font-extrabold text-[#F4F5F7] truncate">
+                {activeBrandPack.clientLabel}
+              </div>
+              <div className="text-[11px] font-mono-tabular text-[#F5C518] truncate" dir="ltr">
+                {activeBrandPack.handle}
+              </div>
+            </button>
+            <div
+              data-testid="shell-version-badge"
+              dir="ltr"
+              className="px-2 py-1 text-[10px] font-mono text-[#64748B] flex items-center justify-between gap-2"
+            >
+              <span>v{buildInfo.version}</span>
+              <span className="truncate max-w-[130px] text-right">
+                {buildInfo.buildId.replace(`${buildInfo.version}-`, '')}
+              </span>
             </div>
-            <div className="text-xs font-extrabold text-[#F4F5F7] truncate">
-              {activeBrandPack.clientLabel}
-            </div>
-            <div className="text-[11px] font-mono-tabular text-[#F5C518] truncate" dir="ltr">
-              {activeBrandPack.handle}
-            </div>
-          </button>
+          </div>
         </aside>
 
         {/* Active View Surface */}
@@ -986,7 +1007,9 @@ export const MaydanFactoryShell: React.FC = () => {
           <main className="flex-1 min-w-0 max-w-[1360px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
             {isHydrating ? (
               <div className="bg-[#12161D] border border-white/[0.08] rounded-xl p-10 text-center text-sm text-[#94A3B8]">
-                جاري تحميل قاعدة بيانات MAYDAN المحلية (IndexedDB)...
+                {isEn
+                  ? 'Loading local MAYDAN database (IndexedDB)...'
+                  : 'جاري تحميل قاعدة بيانات MAYDAN المحلية (IndexedDB)...'}
               </div>
             ) : activeTab === 'hq' ? (
               <MaydanHqWorkspace
@@ -1008,9 +1031,11 @@ export const MaydanFactoryShell: React.FC = () => {
                   void handleLaunchVaultEpisode(entry, tab, autoPlay)
                 }
                 onLaunchVaultInOneScript={(entry) => {
-                  const fullScript = entry.scenes.map((s) => s.voiceAr).join('\n');
-                  void handleLaunchVaultEpisode(entry, 'renderer', false);
-                  handleLaunchDirectorWithScript(fullScript, entry.titleAr, entry.pitchFormat);
+                  void (async () => {
+                    const fullScript = entry.scenes.map((s) => s.voiceAr).join('\n');
+                    await handleLaunchVaultEpisode(entry, 'renderer', false);
+                    handleLaunchDirectorWithScript(fullScript, entry.titleAr, entry.pitchFormat);
+                  })();
                 }}
                 onPurgeLegacyRoboticIdeas={() => void handlePurgeLegacyRoboticIdeas()}
                 onSendToOneScriptDirector={(idea) => {

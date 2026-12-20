@@ -300,6 +300,15 @@ export interface FootIKDiagnostics {
   lastError: string | null;
 }
 
+export type BallFsmState =
+  | 'CARRIED'
+  | 'PASS_FLIGHT'
+  | 'TRAPPING'
+  | 'SHOT_FLIGHT'
+  | 'GOAL'
+  | 'OUT_OF_BOUNDS'
+  | 'LOOSE';
+
 export interface BallStateSnapshot {
   x: number;
   y: number;
@@ -311,16 +320,34 @@ export interface BallStateSnapshot {
   spinY: number;
   spinZ: number;
   possessionState: 'free' | 'controlled' | 'contested' | 'in-flight';
+  /** Authoritative strict 7-state ball FSM. */
+  fsmState?: BallFsmState;
   ownerActorId: string | null;
   lastTouchActorId: string | null;
   lastEventLabel: string;
   lastContactNormalizedTime: number | null;
+  /** Dead-ball lock: true in OUT_OF_BOUNDS or GOAL so no player can carry, snap, or trap until explicit reset. */
+  disallowCarry?: boolean;
   /** Ball is securely held at goalkeeper chest height until the next explicit strike/deflection. */
   keeperPossession?: boolean;
   firstTouchCushionSec?: number;
   dribbleTouchCooldownSec?: number;
   heavyTouchRecoverySec?: number;
   activeDribbleStyle?: DribbleStyle | null;
+  /** Explicit receiver targeted by the active PASS_FLIGHT. */
+  intendedReceiverId?: string | null;
+  passStartX?: number;
+  passStartZ?: number;
+  passTargetX?: number;
+  passTargetZ?: number;
+  passArrivalTimeSec?: number;
+  passElapsedSec?: number;
+  /** Remaining cushion-trap window while in TRAPPING state (0.18–0.25s). */
+  trapTimerSec?: number;
+  trapDurationSec?: number;
+  /** Set when a SHOT_FLIGHT crosses a valid goal line inside goal-mouth bounds. */
+  goalScoredTeam?: TeamSide | null;
+  inGoalNet?: boolean;
 }
 
 export interface LocomotionInputState {
@@ -393,7 +420,7 @@ export interface ScenarioEventCommand {
   actorId: string;
   type: 'move' | 'hold_face' | 'pass' | 'shoot' | 'receive' | 'shield' | 'press' | 'intercept'
     | 'goalkeeper_set' | 'goalkeeper_save' | 'goalkeeper_claim' | 'goalkeeper_punch'
-    | 'defender_tackle' | 'defender_block' | 'defender_clear' | 'header';
+    | 'defender_tackle' | 'defender_block' | 'defender_clear' | 'header' | 'phase_reset';
   targetX?: number;
   targetZ?: number;
   targetActorId?: string;
@@ -408,6 +435,7 @@ export interface ScenarioEventCommand {
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
   desiredApexM?: number;
+  positions?: Array<{ actorId: string; x: number; z: number; headingDeg: number }>;
   noteAr?: string;
   noteEn?: string;
 }
@@ -416,6 +444,7 @@ export interface ScenarioCameraCue {
   timeSec: number;
   preset: CameraPresetId;
   focusActorId?: string | 'ball' | 'centroid';
+  transition?: 'cut' | 'smooth';
   labelAr?: string;
   labelEn?: string;
 }
@@ -441,6 +470,8 @@ export interface TacticalScenarioDefinition {
   pitchBounds?: PitchZoneBounds;
   goalDimensions?: GoalDimensionsSpec;
   enableTeamCooperation?: boolean;
+  /** When true, pass/shoot animation wind-up starts 0.22s before scheduled event time so ball releases at exact event time. */
+  enableLeadTimeWindup?: boolean;
   ballStart: { x: number; y: number; z: number; ownerActorId?: string | null };
   players: ScenarioPlayerSpec[];
   events: ScenarioEventCommand[];

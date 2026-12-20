@@ -6,15 +6,30 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { resolveGeminiTtsVoice } from './src/audio/geminiVoices.ts';
 import { naturalizeArabicTacticalText } from './src/factory/tacticalTextRules.ts';
 import {
+  ALLOWED_GEMINI_TEXT_MODELS,
+  ALLOWED_GEMINI_TTS_MODELS,
   createInMemoryRateLimiter,
+  createModelCooldownRegistry,
   isAllowedPlayerImageUrl,
   readResponseBytesLimited,
   normalizeGeminiApiKeys,
   hasOversizedTextFields,
+  resolveAllowedModel,
 } from './src/server/httpSecurity.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const SERVER_PACKAGE_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+})();
+const SERVER_STARTED_AT = new Date().toISOString();
 
 function getDefaultServerApiKey(): string {
   return (process.env.GEMINI_API_KEY ?? '').trim();
@@ -207,6 +222,7 @@ async function startServer(): Promise<void> {
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
   app.use((_req, res, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
@@ -262,6 +278,9 @@ async function startServer(): Promise<void> {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      version: SERVER_PACKAGE_VERSION,
+      startedAt: SERVER_STARTED_AT,
+      commitSha: null,
       serverGeminiConfigured: Boolean(getDefaultServerApiKey()),
     });
   });
@@ -338,7 +357,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  const maydanTtsModelCooldownUntilMs = new Map<string, number>();
+  const sharedModelCooldowns = createModelCooldownRegistry();
   const maydanTtsCache = new Map<
     string,
     { pcmBase64: string; sampleRate: number; voiceName: string; modelUsed: string }
@@ -424,15 +443,12 @@ async function startServer(): Promise<void> {
       const analystStyleInstruction = customStylePrompt || defaultStyleInstruction;
       const wrappedPrompt = `${analystStyleInstruction}\n\n${scriptText}`;
 
-      const nowMs = Date.now();
       const allModels = [
         'gemini-3.8-flash-lite-tts',
         'gemini-3.8-flash-tts',
         'gemini-2.5-flash-preview-tts',
       ];
-      const activeModels = allModels.filter(
-        (m) => (maydanTtsModelCooldownUntilMs.get(m) ?? 0) <= nowMs
-      );
+      const activeModels = sharedModelCooldowns.filterAvailable(allModels);
       // If every model was marked on cooldown, still allow one fresh probe of the two Gemini 3.8 TTS models
       const modelCandidates =
         activeModels.length > 0
@@ -476,7 +492,7 @@ async function startServer(): Promise<void> {
               rawAudioBase64 = audioPart.inlineData.data;
               rawAudioMimeType = audioPart.inlineData.mimeType;
               usedModel = modelName;
-              maydanTtsModelCooldownUntilMs.delete(modelName);
+              sharedModelCooldowns.clear(modelName);
               break outerTtsLoop;
             }
           } catch (err) {
@@ -488,7 +504,7 @@ async function startServer(): Promise<void> {
               if (daily) {
                 sawDailyQuota = true;
                 // Skip daily-exhausted model for 15 minutes so subsequent calls go straight to healthy fallback
-                maydanTtsModelCooldownUntilMs.set(modelName, Date.now() + 15 * 60 * 1000);
+                sharedModelCooldowns.markCooldown(modelName, 15 * 60 * 1000);
               }
               continue;
             }
@@ -570,10 +586,19 @@ async function startServer(): Promise<void> {
         : rawText;
       const style = typeof body.style === 'string' ? body.style.trim() : '';
       const requestedVoice = resolveGeminiTtsVoice(body.voiceName, 'Orus');
-      const requestedModel =
-        typeof body.model === 'string' && body.model.trim()
-          ? body.model.trim()
-          : 'gemini-3.8-flash-lite-tts';
+      const modelCheck = resolveAllowedModel(
+        body.model,
+        ALLOWED_GEMINI_TTS_MODELS,
+        'gemini-3.8-flash-lite-tts'
+      );
+      if (!modelCheck.ok) {
+        res.status(400).json({
+          code: 'TTS/INVALID_MODEL',
+          error: `Unsupported TTS model "${modelCheck.rejected}".`,
+        });
+        return;
+      }
+      const requestedModel = modelCheck.model;
 
       if (!text) {
         res.status(400).json({
@@ -583,7 +608,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const modelsToTry =
+      const rawModelsToTry =
         requestedModel === 'gemini-3.8-flash-lite-tts'
           ? ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts']
           : [
@@ -592,6 +617,8 @@ async function startServer(): Promise<void> {
               'gemini-3.8-flash-tts',
               'gemini-2.5-flash-preview-tts',
             ];
+      const availableTtsModels = sharedModelCooldowns.filterAvailable(rawModelsToTry);
+      const modelsToTry = availableTtsModels.length > 0 ? availableTtsModels : rawModelsToTry;
 
       let audioBase64: string | undefined;
       let usedKeyMask = '';
@@ -638,11 +665,15 @@ async function startServer(): Promise<void> {
             if (inlineData?.data) {
               audioBase64 = inlineData.data;
               usedKeyMask = masked;
+              sharedModelCooldowns.clear(modelName);
               break outerLoop;
             }
           } catch (err) {
             lastError = err;
             lastStatus = extractHttpStatus(err);
+            if (lastStatus === 429 && isDailyQuotaError(err)) {
+              sharedModelCooldowns.markCooldown(modelName, 15 * 60 * 1000);
+            }
             console.warn(
               `[TTS] Key ${masked} failed on model ${modelName} (${voiceForModel}) with HTTP ${lastStatus}`
             );
@@ -714,10 +745,21 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const targetModel =
-        typeof body.model === 'string' && body.model.trim()
-          ? body.model.trim()
-          : 'gemini-3.5-flash-lite';
+      const targetModelCheck = resolveAllowedModel(
+        body.model,
+        ALLOWED_GEMINI_TEXT_MODELS,
+        'gemini-3.5-flash-lite'
+      );
+      if (!targetModelCheck.ok) {
+        res.status(400).json({
+          ok: false,
+          status: 400,
+          code: 'AI/INVALID_MODEL',
+          error: `Unsupported Gemini model "${targetModelCheck.rejected}".`,
+        });
+        return;
+      }
+      const targetModel = targetModelCheck.model;
       const systemInstruction =
         typeof body.systemInstruction === 'string' ? body.systemInstruction.trim() : '';
 
@@ -1206,8 +1248,6 @@ Return ONLY valid JSON matching this schema:
     }
   });
 
-  const analyzeScriptModelCooldownUntilMs = new Map<string, number>();
-
   app.post('/api/human-motion/analyze-script', async (req, res) => {
     try {
       const body = (req.body ?? {}) as {
@@ -1328,10 +1368,7 @@ Rules:
 
       const userPrompt = `Script (${lang}, ${durationSec}s, ${aspect}, baseline=${body.baselineConceptId ?? 'auto'}):\n${script}`;
       const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
-      const nowMs = Date.now();
-      const activeModels = candidateModels.filter(
-        (m) => (analyzeScriptModelCooldownUntilMs.get(m) ?? 0) <= nowMs
-      );
+      const activeModels = sharedModelCooldowns.filterAvailable(candidateModels);
 
       let lastError: unknown;
       let lastStatus = 502;
@@ -1383,14 +1420,14 @@ Rules:
               .replace(/```$/i, '')
               .trim();
             const analysis = JSON.parse(cleaned) as Record<string, unknown>;
-            analyzeScriptModelCooldownUntilMs.delete(modelName);
+            sharedModelCooldowns.clear(modelName);
             res.json({ ok: true, modelUsed: modelName, analysis });
             return;
           } catch (err) {
             lastError = err;
             lastStatus = extractHttpStatus(err);
             if (lastStatus === 429) {
-              analyzeScriptModelCooldownUntilMs.set(modelName, Date.now() + 5 * 60 * 1000);
+              sharedModelCooldowns.markCooldown(modelName, 5 * 60 * 1000);
               continue;
             }
             if (lastStatus === 401 || lastStatus === 403) break;
@@ -1420,6 +1457,15 @@ Rules:
         err instanceof Error ? err.message : 'Unexpected server error in football script analyzer.';
       res.status(500).json({ ok: false, code: 'DIRECTOR/SERVER_ERROR', error: message });
     }
+  });
+
+  // Never let unknown /api/* requests fall through to SPA index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      ok: false,
+      code: 'API/NOT_FOUND',
+      error: 'API route not found.',
+    });
   });
 
   if (!isProduction) {

@@ -11,6 +11,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -38,10 +39,103 @@ export interface SceneManagerCallbacks {
   onPostAnimationFrame?: (dtSec: number) => void;
 }
 
+/**
+ * Vertical FOV in radians for each aspect mode.
+ * Portrait (9:16) widens vertical FOV to 1.12 rad (~64°) so horizontal FOV shows ~20.8m
+ * at broadcast radius 29.5m without cropping wide wingers or strikers.
+ */
+export function computeCameraFovForAspect(aspectMode: '16:9' | '9:16'): number {
+  return aspectMode === '9:16' ? 1.14 : 0.80;
+}
+
+/**
+ * Computes the horizontal pitch span (meters) visible at the camera target plane.
+ */
+export function computeHorizontalPitchSpanM(
+  aspectRatio: number,
+  verticalFovRad: number,
+  radiusM: number
+): number {
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 9 / 16;
+  const safeFov = Number.isFinite(verticalFovRad) ? Math.max(0.1, Math.min(2.2, verticalFovRad)) : 0.8;
+  const safeRadius = Number.isFinite(radiusM) && radiusM > 0 ? radiusM : 1;
+  return 2 * safeRadius * safeAspect * Math.tan(safeFov * 0.5);
+}
+
+export function getCameraPresetAngles(
+  preset: CameraPresetId,
+  aspectMode: '16:9' | '9:16'
+): { alpha: number; beta: number; radius: number } {
+  const isPortrait = aspectMode === '9:16';
+  switch (preset) {
+    case 'stadium_aerial':
+      return { alpha: -0.78, beta: 0.78, radius: 112.0 };
+    case 'stadium_exterior':
+      // Elevated three-quarter architectural view, matching the reference's wide exterior composition.
+      return { alpha: -2.32, beta: 1.12, radius: 190.0 };
+    case 'broadcast':
+      return { alpha: -Math.PI / 2, beta: isPortrait ? 0.90 : 1.04, radius: isPortrait ? 27.5 : 13.5 };
+    case 'tactical_overview':
+      return { alpha: -Math.PI / 2, beta: isPortrait ? 0.78 : 0.62, radius: isPortrait ? 36.5 : 25.0 };
+    case 'follow':
+      return { alpha: -Math.PI / 2, beta: 1.15, radius: isPortrait ? 9.5 : 6.4 };
+    case 'player_track':
+      return { alpha: -Math.PI / 2 + 0.32, beta: 1.24, radius: 5.2 };
+    case 'low_action':
+      return { alpha: -Math.PI / 2 + 0.42, beta: 1.35, radius: isPortrait ? 6.2 : 4.5 };
+    case 'action_closeup':
+      return { alpha: -Math.PI / 2 + 0.56, beta: 1.28, radius: isPortrait ? 4.4 : 3.1 };
+    case 'touchline':
+      return { alpha: -0.18, beta: 1.18, radius: isPortrait ? 18.0 : 14.5 };
+    case 'topdown':
+      return { alpha: -Math.PI / 2, beta: isPortrait ? 0.50 : 0.28, radius: isPortrait ? 38.0 : 27.0 };
+    case 'side':
+      return { alpha: 0, beta: 1.38, radius: 4.6 };
+    case 'front':
+      return { alpha: Math.PI / 2, beta: 1.36, radius: 4.4 };
+    case 'rear':
+      return { alpha: -Math.PI / 2, beta: 1.34, radius: 4.4 };
+    case 'three_quarter':
+      return { alpha: Math.PI / 4, beta: 1.18, radius: 6.6 };
+  }
+}
+
+export function resolveCameraTargetForPreset(
+  preset: CameraPresetId,
+  aspectMode: '16:9' | '9:16',
+  focusPos: { x: number; z: number }
+): { x: number; y: number; z: number } {
+  if (preset === 'stadium_exterior') {
+    return { x: 0, y: 9.5, z: 0 };
+  }
+  if (preset === 'stadium_aerial') {
+    return { x: 0, y: 4.0, z: 0 };
+  }
+  if (preset === 'topdown' || preset === 'tactical_overview') {
+    return {
+      x: aspectMode === '9:16' ? focusPos.x * 0.2 : focusPos.x * 0.5,
+      y: preset === 'topdown' ? 0.3 : 0.6,
+      z: focusPos.z * 0.45,
+    };
+  }
+  if (preset === 'broadcast' && aspectMode === '9:16') {
+    return { x: focusPos.x * 0.5, y: 1.0, z: focusPos.z };
+  }
+  if (preset === 'action_closeup' || preset === 'low_action') {
+    return { x: focusPos.x, y: 0.85, z: focusPos.z };
+  }
+  return { x: focusPos.x, y: 1.0, z: focusPos.z };
+}
+
 interface CameraGoal {
   alpha: number;
   beta: number;
   radius: number;
+  startAlpha: number;
+  startBeta: number;
+  startRadius: number;
+  elapsedSec: number;
+  durationSec: number;
   active: boolean;
 }
 
@@ -72,13 +166,27 @@ export class SceneManager {
   private pitchMesh: Mesh;
   private activePitchBounds: PitchZoneBounds = { ...MAYDAN_3D_PITCH_BOUNDS };
   private cameraPreset: CameraPresetId = 'player_track';
+  private aspectMode: '16:9' | '9:16' = '9:16';
   private presentationMode: StadiumPresentationMode = 'cinematic';
   private cameraGoal: CameraGoal = {
     alpha: -Math.PI / 2,
     beta: 1.04,
     radius: 5.2,
+    startAlpha: -Math.PI / 2,
+    startBeta: 1.04,
+    startRadius: 5.2,
+    elapsedSec: 0,
+    durationSec: 0.55,
     active: false,
   };
+  private baseExposure = 1.12;
+  private baseContrast = 1.14;
+  private baseSaturation = 0;
+  private rewindWeight = 0.0;
+  private shakeRemainingSec = 0;
+  private shakeTotalSec = 0.18;
+  private fovPunchWeight = 0;
+  private savedExportSize: { width: number; height: number; scaling: number } | null = null;
   private lastDtSec = 1 / 60;
   private performancePreset: PerformanceQualityPreset = 'high';
   private resizeObserver: ResizeObserver | null = null;
@@ -128,14 +236,14 @@ export class SceneManager {
     this.engine.setHardwareScalingLevel(resolveHardwareScalingLevel('high', dpr));
 
     this.scene = new Scene(this.engine);
-    this.scene.clearColor = new Color4(0.032, 0.042, 0.058, 1);
-    this.scene.ambientColor = new Color3(0.22, 0.25, 0.3);
+    this.scene.clearColor = new Color4(0.035, 0.043, 0.055, 1);
+    this.scene.ambientColor = new Color3(0.22, 0.23, 0.26);
 
-    // 3-Point Broadcast Stadium Lighting (calibrated for natural faceless skin + Obsidian/Gold kit)
+    // 3-Point Broadcast Stadium Lighting (bright, crisp direct-lit PBR without HDR IBL darkening)
     this.hemiLight = new HemisphericLight('stadium_ambient', new Vector3(0, 1, 0), this.scene);
-    this.hemiLight.intensity = 0.72;
-    this.hemiLight.diffuse = new Color3(0.95, 0.97, 1.0);
-    this.hemiLight.groundColor = new Color3(0.11, 0.14, 0.12);
+    this.hemiLight.intensity = 0.88;
+    this.hemiLight.diffuse = new Color3(0.96, 0.98, 1.0);
+    this.hemiLight.groundColor = new Color3(0.11, 0.11, 0.09);
 
     this.keyLight = new DirectionalLight(
       'stadium_key_light',
@@ -143,28 +251,46 @@ export class SceneManager {
       this.scene
     );
     this.keyLight.position = new Vector3(16, 32, -14);
-    this.keyLight.intensity = 1.78;
-    this.keyLight.diffuse = new Color3(1.0, 0.98, 0.94);
+    this.keyLight.intensity = 1.95;
+    this.keyLight.diffuse = new Color3(1.0, 0.98, 0.93);
 
     this.frontFillLight = new DirectionalLight(
       'stadium_front_fill',
       new Vector3(0.28, -0.45, -0.85).normalize(),
       this.scene
     );
-    this.frontFillLight.intensity = 0.56;
-    this.frontFillLight.diffuse = new Color3(0.9, 0.94, 1.0);
+    this.frontFillLight.intensity = 0.65;
+    this.frontFillLight.diffuse = new Color3(0.90, 0.94, 1.0);
 
     this.rimLight = new DirectionalLight(
       'stadium_gold_rim',
       new Vector3(0.55, -0.65, 0.5).normalize(),
       this.scene
     );
-    this.rimLight.intensity = 0.54;
+    this.rimLight.intensity = 0.72;
     this.rimLight.diffuse = Color3.FromHexString('#FFE69C');
 
-    this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
+    // Broadcast ACES Filmic Tone Mapping + subtle cinematic vignette (native WebGL2 MSAA, zero blur)
+    const ipc = this.scene.imageProcessingConfiguration;
+    ipc.toneMappingEnabled = true;
+    ipc.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    ipc.exposure = this.baseExposure;
+    ipc.contrast = this.baseContrast;
+    ipc.vignetteEnabled = true;
+    ipc.vignetteWeight = 0.75;
+    ipc.vignetteStretch = 0.45;
+    ipc.vignetteColor = new Color4(0.02, 0.03, 0.05, 0);
+
+    // Explicitly keep environmentTexture null so direct-lit PBR metallic gold stays brilliant
+    this.scene.environmentTexture = null;
+
+    this.shadowGenerator = new ShadowGenerator(2048, this.keyLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
-    this.shadowGenerator.bias = 0.0005;
+    this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    this.shadowGenerator.bias = 0.00045;
+    this.shadowGenerator.normalBias = 0.014;
+    this.shadowGenerator.darkness = 0.30;
+    this.fitShadowFrustumToPitch(this.activePitchBounds);
 
     // Frame the athlete first. The wide stadium remains available through the camera presets.
     this.camera = new ArcRotateCamera(
@@ -175,6 +301,7 @@ export class SceneManager {
       new Vector3(0, 1.0, -4.0),
       this.scene
     );
+    this.camera.fov = computeCameraFovForAspect(this.aspectMode);
     this.camera.attachControl(canvas, true);
     this.camera.lowerBetaLimit = 0.16;
     this.camera.upperBetaLimit = Math.PI / 2 - 0.02;
@@ -330,6 +457,20 @@ export class SceneManager {
     this.camera.radius = snap.radius;
   }
 
+  private fitShadowFrustumToPitch(bounds: PitchZoneBounds): void {
+    const padX = 5.0;
+    const padZ = 6.0;
+    const halfW = Math.max(12, bounds.halfWidthM + padX);
+    const halfL = Math.max(18, bounds.halfLengthM + padZ);
+    this.keyLight.autoCalcShadowZBounds = false;
+    this.keyLight.orthoLeft = -halfW;
+    this.keyLight.orthoRight = halfW;
+    this.keyLight.orthoBottom = -halfL;
+    this.keyLight.orthoTop = halfL;
+    this.keyLight.shadowMinZ = 4.0;
+    this.keyLight.shadowMaxZ = Math.max(70, halfL * 2.6 + 24);
+  }
+
   public applyPerformancePreset(preset: PerformanceQualityPreset): void {
     this.performancePreset = preset;
     const cfg = PERFORMANCE_PRESETS[preset];
@@ -348,6 +489,14 @@ export class SceneManager {
     this.arenaRig.setPresentationMode(mode);
   }
 
+  public setAspectMode(mode: '16:9' | '9:16', focusPos?: { x: number; z: number }): void {
+    this.aspectMode = mode;
+    this.camera.fov = computeCameraFovForAspect(mode);
+    if (focusPos && (this.cameraPreset === 'tactical_overview' || this.cameraPreset === 'topdown' || this.cameraPreset === 'broadcast')) {
+      this.setCameraPreset(this.cameraPreset, focusPos, false);
+    }
+  }
+
   public getPresentationMode(): StadiumPresentationMode {
     return this.presentationMode;
   }
@@ -356,10 +505,56 @@ export class SceneManager {
     return this.arenaRig.getArenaStats();
   }
 
+  public triggerGoalNetRipple(hitX: number, hitY: number, hitZ: number, intensity = 1.0): void {
+    this.arenaRig.triggerGoalNetRipple(hitX, hitY, hitZ, intensity);
+  }
 
+  public stepGoalNetRipple(dtSec: number): void {
+    this.arenaRig.stepGoalNetRipple(dtSec);
+  }
+
+  /** Subtle desaturation cue during rewind/reset transition beats. */
+  public setRewindEffectWeight(weight: number): void {
+    this.rewindWeight = Math.max(0, Math.min(1, weight));
+    const ipc = this.scene.imageProcessingConfiguration;
+    ipc.colorCurvesEnabled = this.rewindWeight > 0.02;
+    if (ipc.colorCurves) {
+      ipc.colorCurves.globalSaturation = this.baseSaturation - this.rewindWeight * 55;
+    }
+  }
+
+  /** Triggers a brief camera micro-shake and 5% FOV punch on GOAL net hit. */
+  public triggerImpactShake(durationSec = 0.18): void {
+    this.shakeTotalSec = Math.max(0.08, durationSec);
+    this.shakeRemainingSec = this.shakeTotalSec;
+    this.fovPunchWeight = 1.0;
+  }
+
+  /** Locks WebGL backing buffer directly to export dimensions (e.g. 1080×1920) to avoid low-res upscaling. */
+  public setSizeForExport(width: number, height: number): void {
+    if (this.disposed) return;
+    if (!this.savedExportSize) {
+      this.savedExportSize = {
+        width: this.engine.getRenderWidth(true),
+        height: this.engine.getRenderHeight(true),
+        scaling: this.engine.getHardwareScalingLevel(),
+      };
+    }
+    this.engine.setHardwareScalingLevel(1);
+    this.engine.setSize(width, height, true);
+  }
+
+  public restoreSizeAfterExport(): void {
+    if (this.disposed || !this.savedExportSize) return;
+    const saved = this.savedExportSize;
+    this.savedExportSize = null;
+    this.engine.setHardwareScalingLevel(saved.scaling);
+    this.engine.resize();
+  }
 
   public setFieldDimensions(bounds: PitchZoneBounds, goalDims?: GoalDimensionsSpec): void {
     this.activePitchBounds = { ...bounds };
+    this.fitShadowFrustumToPitch(this.activePitchBounds);
     this.arenaRig.setFieldDimensions(resolveArenaFieldDimensions(bounds, goalDims));
   }
 
@@ -367,7 +562,15 @@ export class SceneManager {
     return this.activePitchBounds;
   }
 
+  public getBallMeshCount(): number {
+    return this.scene.meshes.filter((m) => m.name === 'maydan_football_mesh' && !m.isDisposed()).length;
+  }
+
   private buildStarFootball(): TransformNode {
+    const existingNode = this.scene.getTransformNodeByName('maydan_football_node');
+    if (existingNode && !existingNode.isDisposed() && this.getBallMeshCount() > 0) {
+      return existingNode;
+    }
     const ballNode = new TransformNode('maydan_football_node', this.scene);
     const sphere = MeshBuilder.CreateSphere(
       'maydan_football_mesh',
@@ -496,8 +699,12 @@ export class SceneManager {
     mat.albedoTexture = tex;
     mat.bumpTexture = bumpTex;
     mat.bumpTexture.level = 0.72;
-    mat.metallic = 0.08;
-    mat.roughness = 0.34;
+    mat.metallic = 0.1;
+    mat.roughness = 0.28;
+    mat.emissiveColor = new Color3(0.06, 0.065, 0.07);
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.45;
+    mat.clearCoat.roughness = 0.22;
     sphere.material = mat;
     sphere.receiveShadows = true;
     this.shadowGenerator.addShadowCaster(sphere);
@@ -564,60 +771,14 @@ export class SceneManager {
   }
 
   private getPresetAngles(preset: CameraPresetId): { alpha: number; beta: number; radius: number } {
-    switch (preset) {
-      case 'stadium_aerial':
-        return { alpha: -0.78, beta: 0.78, radius: 112.0 };
-      case 'stadium_exterior':
-        // Elevated three-quarter architectural view, matching the reference's wide exterior composition.
-        return { alpha: -2.32, beta: 1.12, radius: 190.0 };
-      case 'broadcast':
-        return { alpha: -Math.PI / 2, beta: 1.04, radius: 13.5 };
-      case 'tactical_overview':
-        return { alpha: -Math.PI / 2, beta: 0.62, radius: 25.0 };
-      case 'follow':
-        return { alpha: -Math.PI / 2, beta: 1.15, radius: 6.4 };
-      case 'player_track':
-        return { alpha: -Math.PI / 2 + 0.32, beta: 1.24, radius: 5.2 };
-      case 'low_action':
-        return { alpha: -Math.PI / 2 + 0.42, beta: 1.35, radius: 4.5 };
-      case 'action_closeup':
-        return { alpha: -Math.PI / 2 + 0.56, beta: 1.28, radius: 3.1 };
-      case 'touchline':
-        return { alpha: -0.18, beta: 1.18, radius: 14.5 };
-      case 'topdown':
-        return { alpha: -Math.PI / 2, beta: 0.28, radius: 27.0 };
-      case 'side':
-        return { alpha: 0, beta: 1.38, radius: 4.6 };
-      case 'front':
-        return { alpha: Math.PI / 2, beta: 1.36, radius: 4.4 };
-      case 'rear':
-        return { alpha: -Math.PI / 2, beta: 1.34, radius: 4.4 };
-      case 'three_quarter':
-        return { alpha: Math.PI / 4, beta: 1.18, radius: 5.0 };
-    }
+    return getCameraPresetAngles(preset, this.aspectMode);
   }
 
   private resolveTargetForPreset(
     preset: CameraPresetId,
     focusPos: { x: number; z: number }
   ): { x: number; y: number; z: number } {
-    if (preset === 'stadium_exterior') {
-      return { x: 0, y: 9.5, z: 0 };
-    }
-    if (preset === 'stadium_aerial') {
-      return { x: 0, y: 4.0, z: 0 };
-    }
-    if (preset === 'topdown' || preset === 'tactical_overview') {
-      return {
-        x: focusPos.x * 0.5,
-        y: preset === 'topdown' ? 0.2 : 0.6,
-        z: focusPos.z * 0.5,
-      };
-    }
-    if (preset === 'action_closeup' || preset === 'low_action') {
-      return { x: focusPos.x, y: 0.85, z: focusPos.z };
-    }
-    return { x: focusPos.x, y: 1.0, z: focusPos.z };
+    return resolveCameraTargetForPreset(preset, this.aspectMode, focusPos);
   }
 
   public setCameraPreset(
@@ -634,16 +795,33 @@ export class SceneManager {
       Math.abs(angles.radius - this.camera.radius) > 30;
 
     if (smoothTransition && !isLargeArchitecturalJump) {
-      this.cameraGoal = { ...angles, active: true };
+      this.cameraGoal = {
+        ...angles,
+        startAlpha: this.camera.alpha,
+        startBeta: this.camera.beta,
+        startRadius: this.camera.radius,
+        elapsedSec: 0,
+        durationSec: 0.62,
+        active: true,
+      };
       return;
     }
 
-    this.cameraGoal = { ...angles, active: false };
+    this.cameraGoal = {
+      ...angles,
+      startAlpha: angles.alpha,
+      startBeta: angles.beta,
+      startRadius: angles.radius,
+      elapsedSec: 0,
+      durationSec: 0.01,
+      active: false,
+    };
     this.camera.inertialAlphaOffset = 0;
     this.camera.inertialBetaOffset = 0;
     this.camera.inertialRadiusOffset = 0;
     this.tmpCameraTargetVec.set(target.x, target.y, target.z);
     this.camera.setTarget(this.tmpCameraTargetVec);
+    this.camera.fov = computeCameraFovForAspect(this.aspectMode);
     this.camera.alpha = angles.alpha;
     this.camera.beta = angles.beta;
     this.camera.radius = angles.radius;
@@ -651,22 +829,60 @@ export class SceneManager {
 
   public updateCameraTracking(focusPos: { x: number; z: number }, dtSec: number): void {
     const safeDt = sanitizeSimulationDeltaSeconds(dtSec);
+    this.arenaRig.stepGoalNetRipple(safeDt);
+
+    const safeFocusX = Number.isFinite(focusPos.x) ? focusPos.x : 0;
+    const safeFocusZ = Number.isFinite(focusPos.z) ? focusPos.z : 0;
     // Exponential damping ensures identical convergence across 30fps export and 60fps+ live playback
     const lerp = 1 - Math.exp(-5.5 * safeDt);
-    const target = this.resolveTargetForPreset(this.cameraPreset, focusPos);
-    this.desiredCameraTarget.set(target.x, target.y, target.z);
-    Vector3.LerpToRef(this.camera.target, this.desiredCameraTarget, lerp, this.camera.target);
+    const target = this.resolveTargetForPreset(this.cameraPreset, {
+      x: safeFocusX,
+      z: safeFocusZ,
+    });
+    this.desiredCameraTarget.set(
+      Number.isFinite(target.x) ? target.x : 0,
+      Number.isFinite(target.y) ? target.y : 1.0,
+      Number.isFinite(target.z) ? target.z : 0
+    );
+    if (
+      !Number.isFinite(this.camera.target.x) ||
+      !Number.isFinite(this.camera.target.y) ||
+      !Number.isFinite(this.camera.target.z)
+    ) {
+      this.camera.target.copyFrom(this.desiredCameraTarget);
+    } else {
+      Vector3.LerpToRef(this.camera.target, this.desiredCameraTarget, lerp, this.camera.target);
+    }
+
+    // Impact micro-shake + 5% FOV punch decay on GOAL hit
+    if (this.shakeRemainingSec > 0) {
+      this.shakeRemainingSec = Math.max(0, this.shakeRemainingSec - safeDt);
+      const frac = this.shakeRemainingSec / Math.max(0.01, this.shakeTotalSec);
+      const amp = 0.22 * frac;
+      this.camera.target.x += Math.sin(frac * 42) * amp;
+      this.camera.target.y += Math.cos(frac * 55) * amp * 0.65;
+    }
+    if (this.fovPunchWeight > 0.001) {
+      this.fovPunchWeight = Math.max(0, this.fovPunchWeight - safeDt * 2.8);
+      const baseFov = computeCameraFovForAspect(this.aspectMode);
+      this.camera.fov = baseFov * (1 - 0.05 * this.fovPunchWeight);
+    }
 
     if (this.cameraGoal.active) {
-      const camLerp = 1 - Math.exp(-3.8 * safeDt);
-      this.camera.alpha += (this.cameraGoal.alpha - this.camera.alpha) * camLerp;
-      this.camera.beta += (this.cameraGoal.beta - this.camera.beta) * camLerp;
-      this.camera.radius += (this.cameraGoal.radius - this.camera.radius) * camLerp;
-      if (
-        Math.abs(this.cameraGoal.alpha - this.camera.alpha) < 0.004 &&
-        Math.abs(this.cameraGoal.beta - this.camera.beta) < 0.004 &&
-        Math.abs(this.cameraGoal.radius - this.camera.radius) < 0.05
-      ) {
+      // Cubic ease-in-out crane/dolly curve
+      this.cameraGoal.elapsedSec += safeDt;
+      const t = Math.max(0, Math.min(1, this.cameraGoal.elapsedSec / Math.max(0.05, this.cameraGoal.durationSec)));
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      if (Number.isFinite(this.cameraGoal.alpha) && Number.isFinite(this.cameraGoal.startAlpha)) {
+        this.camera.alpha = this.cameraGoal.startAlpha + (this.cameraGoal.alpha - this.cameraGoal.startAlpha) * eased;
+      }
+      if (Number.isFinite(this.cameraGoal.beta) && Number.isFinite(this.cameraGoal.startBeta)) {
+        this.camera.beta = this.cameraGoal.startBeta + (this.cameraGoal.beta - this.cameraGoal.startBeta) * eased;
+      }
+      if (Number.isFinite(this.cameraGoal.radius) && Number.isFinite(this.cameraGoal.startRadius)) {
+        this.camera.radius = this.cameraGoal.startRadius + (this.cameraGoal.radius - this.cameraGoal.startRadius) * eased;
+      }
+      if (t >= 1) {
         this.cameraGoal.active = false;
       }
     }
@@ -731,6 +947,7 @@ export class SceneManager {
     if (!this.waypointRing.isDisposed()) {
       this.waypointRing.dispose();
     }
+    this.scene.environmentTexture = null;
     this.shadowGenerator.dispose();
     this.arenaRig.dispose();
     this.scene.dispose();

@@ -39,6 +39,8 @@ export interface MaydanArenaRig {
   setPresentationMode: (mode: StadiumPresentationMode) => void;
   setPerformancePreset: (preset: PerformanceQualityPreset) => void;
   setFieldDimensions: (dims: ArenaFieldDimensions) => void;
+  triggerGoalNetRipple: (hitX: number, hitY: number, hitZ: number, intensity?: number) => void;
+  stepGoalNetRipple: (dtSec: number) => void;
   getArenaStats: () => { stadiumMeshes: number; mode: StadiumPresentationMode };
   dispose: () => void;
 }
@@ -190,8 +192,38 @@ function createGrassBladeDetailTexture(scene: Scene): DynamicTexture {
 }
 
 /**
- * Draws realistic European broadcast pitch turf + mowing bands + wear + grass-to-apron verge
- * + exact regulation chalk lines scaled dynamically to `fieldDims`.
+ * Procedural radial dark vignette for the seamless matte obsidian surround floor (#090B0E).
+ */
+function createObsidianVignetteTexture(scene: Scene): DynamicTexture {
+  const size = 512;
+  const tex = new DynamicTexture(
+    'maydan_obsidian_vignette_tex',
+    { width: size, height: size },
+    scene,
+    true
+  );
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  ctx.fillStyle = '#090B0E';
+  ctx.fillRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.08, cx, cy, size * 0.5);
+  grad.addColorStop(0.0, 'rgba(43, 38, 24, 0.34)');
+  grad.addColorStop(0.4, 'rgba(20, 23, 28, 0.22)');
+  grad.addColorStop(0.75, 'rgba(9, 11, 14, 0.0)');
+  grad.addColorStop(1.0, 'rgba(4, 5, 7, 0.52)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  tex.update();
+  return tex;
+}
+
+/**
+ * Draws the dark obsidian-and-gold tactical broadcast pitch floor (#14171C–#1D2229),
+ * subtle alternating mowing bands (#181C22 / #12151A), olive-gold ambient edge falloff (#2B2618),
+ * fine matte monochrome turf grain, and crisp chalk-white regulation markings scaled to `fieldDims`.
  */
 function drawTurfTexture(
   tex: DynamicTexture,
@@ -203,11 +235,10 @@ function drawTurfTexture(
   const h = size.height;
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
 
-  // 1) Perimeter technical track / dark stadium turf apron around carpet
-  ctx.fillStyle = '#0D1715';
+  // 1) Seamless matte obsidian surround outside the playable carpet (#090B0E)
+  ctx.fillStyle = '#090B0E';
   ctx.fillRect(0, 0, w, h);
 
-  // Outer lush manicured turf apron margin
   const mPerPxX = TURF_CARPET_WIDTH_M / w;
   const mPerPxY = TURF_CARPET_LENGTH_M / h;
   const vergeMarginM = 1.9;
@@ -219,36 +250,51 @@ function drawTurfTexture(
   const fieldW = w - padX * 2;
   const fieldH = h - padY * 2;
 
-  const grassOuterX = Math.max(8, padX - vergeMarginM / mPerPxX);
-  const grassOuterY = Math.max(8, padY - vergeMarginM / mPerPxY);
-  const grassOuterW = w - grassOuterX * 2;
-  const grassOuterH = h - grassOuterY * 2;
+  const carpetOuterX = Math.max(8, padX - vergeMarginM / mPerPxX);
+  const carpetOuterY = Math.max(8, padY - vergeMarginM / mPerPxY);
+  const carpetOuterW = w - carpetOuterX * 2;
+  const carpetOuterH = h - carpetOuterY * 2;
 
-  // Subtle dark track border around grass apron
-  ctx.strokeStyle = 'rgba(212, 175, 55, 0.28)';
-  ctx.lineWidth = Math.max(2, w * 0.0022);
+  // Soft outer radial falloff framing the obsidian pitch into #090B0E surround
+  const outerGlow = ctx.createRadialGradient(
+    w * 0.5,
+    h * 0.5,
+    Math.min(fieldW, fieldH) * 0.28,
+    w * 0.5,
+    h * 0.5,
+    Math.max(w, h) * 0.56
+  );
+  outerGlow.addColorStop(0.0, 'rgba(43, 38, 24, 0.22)');
+  outerGlow.addColorStop(0.68, 'rgba(20, 23, 28, 0.20)');
+  outerGlow.addColorStop(1.0, 'rgba(9, 11, 14, 0.0)');
+  ctx.fillStyle = outerGlow;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle metallic gold frame border around the matte obsidian pitch apron
+  ctx.strokeStyle = 'rgba(229, 184, 42, 0.22)';
+  ctx.lineWidth = Math.max(2, w * 0.0018);
   ctx.strokeRect(
-    Math.max(4, grassOuterX - 10),
-    Math.max(4, grassOuterY - 10),
-    Math.min(w - 8, grassOuterW + 20),
-    Math.min(h - 8, grassOuterH + 20)
+    Math.max(4, carpetOuterX - 8),
+    Math.max(4, carpetOuterY - 8),
+    Math.min(w - 8, carpetOuterW + 16),
+    Math.min(h - 8, carpetOuterH + 16)
   );
 
-  // Clip organic mowed grass inside the manicured grass carpet
+  // Clip matte obsidian surface inside the pitch carpet
   ctx.save();
   ctx.beginPath();
-  ctx.rect(grassOuterX, grassOuterY, grassOuterW, grassOuterH);
+  ctx.rect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
   ctx.clip();
 
-  // Rich base turf gradient
-  const baseGrad = ctx.createLinearGradient(0, grassOuterY, 0, grassOuterY + grassOuterH);
-  baseGrad.addColorStop(0, '#1D562E');
-  baseGrad.addColorStop(0.5, '#226336');
-  baseGrad.addColorStop(1, '#1D562E');
+  // Deep matte obsidian/charcoal base gradient (#14171C -> #1D2229 -> #14171C)
+  const baseGrad = ctx.createLinearGradient(0, carpetOuterY, 0, carpetOuterY + carpetOuterH);
+  baseGrad.addColorStop(0, '#14171C');
+  baseGrad.addColorStop(0.5, '#1D2229');
+  baseGrad.addColorStop(1, '#14171C');
   ctx.fillStyle = baseGrad;
-  ctx.fillRect(grassOuterX, grassOuterY, grassOuterW, grassOuterH);
+  ctx.fillRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
-  // Soft-edged mowed horizontal stripes across playable field (12-16 balanced bands)
+  // Subtle alternating broadcast mowing bands (#181C22 / #12151A)
   const stripes = fieldDims.pitchLengthM < 46 ? 10 : 14;
   const stripeH = fieldH / stripes;
   for (let i = 0; i < stripes; i++) {
@@ -256,115 +302,71 @@ function drawTurfTexture(
     const lightLane = i % 2 === 0;
     const stripeGrad = ctx.createLinearGradient(0, sy, 0, sy + stripeH);
     if (lightLane) {
-      stripeGrad.addColorStop(0.0, 'rgba(72, 146, 82, 0.24)');
-      stripeGrad.addColorStop(0.06, 'rgba(84, 162, 92, 0.34)');
-      stripeGrad.addColorStop(0.94, 'rgba(84, 162, 92, 0.34)');
-      stripeGrad.addColorStop(1.0, 'rgba(72, 146, 82, 0.24)');
+      stripeGrad.addColorStop(0.0, 'rgba(24, 28, 34, 0.56)');
+      stripeGrad.addColorStop(0.08, 'rgba(29, 34, 41, 0.68)');
+      stripeGrad.addColorStop(0.92, 'rgba(29, 34, 41, 0.68)');
+      stripeGrad.addColorStop(1.0, 'rgba(24, 28, 34, 0.56)');
     } else {
-      stripeGrad.addColorStop(0.0, 'rgba(18, 56, 30, 0.22)');
-      stripeGrad.addColorStop(0.06, 'rgba(14, 48, 25, 0.32)');
-      stripeGrad.addColorStop(0.94, 'rgba(14, 48, 25, 0.32)');
-      stripeGrad.addColorStop(1.0, 'rgba(18, 56, 30, 0.22)');
+      stripeGrad.addColorStop(0.0, 'rgba(18, 21, 26, 0.58)');
+      stripeGrad.addColorStop(0.08, 'rgba(18, 21, 26, 0.72)');
+      stripeGrad.addColorStop(0.92, 'rgba(18, 21, 26, 0.72)');
+      stripeGrad.addColorStop(1.0, 'rgba(18, 21, 26, 0.58)');
     }
     ctx.fillStyle = stripeGrad;
-    ctx.fillRect(grassOuterX, sy, grassOuterW, stripeH);
+    ctx.fillRect(carpetOuterX, sy, carpetOuterW, stripeH);
   }
 
-  // Subtle longitudinal cross-cut sheen (very fine, natural stadium roller effect)
+  // Ultra-subtle longitudinal cross-cut sheen for crisp broadcast depth without glare
   const vBands = 10;
   const vBandW = fieldW / vBands;
   for (let i = 0; i < vBands; i++) {
     if (i % 2 === 0) continue;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.022)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.014)';
     ctx.fillRect(padX + i * vBandW, padY, vBandW, fieldH);
   }
 
-  // Fine directional turf fibers: visible close-up grass texture without heavy geometry.
-  // Deterministic sampling keeps exports and repeated scene builds visually identical.
-  const bladeCount = 14500;
-  for (let i = 0; i < bladeCount; i++) {
-    const seedA = (i * 7919 + 104729) % 1000003;
-    const seedB = (i * 6271 + 324528) % 1000033;
-    const seedC = (i * 3571 + 918273) % 1000037;
-    const px = grassOuterX + (seedA / 1000003) * grassOuterW;
-    const py = grassOuterY + (seedB / 1000033) * grassOuterH;
-    const length = 1.2 + (seedC / 1000037) * 4.8;
-    const lean = ((seedA % 101) - 50) * 0.035;
-    const lightBlade = i % 5 === 0;
-    ctx.strokeStyle = lightBlade
-      ? 'rgba(151, 190, 112, 0.16)'
-      : 'rgba(5, 34, 16, 0.13)';
-    ctx.lineWidth = i % 7 === 0 ? 1.15 : 0.72;
-    ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.quadraticCurveTo(px + lean * 0.45, py - length * 0.5, px + lean, py - length);
-    ctx.stroke();
+  // Subtle deterministic matte monochrome micro-grain (zero green tint)
+  for (let i = 0; i < 6800; i++) {
+    const px = carpetOuterX + (((i * 1543 + 31337) % 100003) / 100003) * carpetOuterW;
+    const py = carpetOuterY + (((i * 3253 + 65537) % 100019) / 100019) * carpetOuterH;
+    ctx.fillStyle =
+      i % 3 === 0 ? 'rgba(255, 255, 255, 0.022)' : 'rgba(6, 7, 10, 0.085)';
+    ctx.fillRect(px, py, 1.3 + (i % 3) * 0.4, 1.3 + (i % 2) * 0.45);
   }
 
-  // Very fine dry/wet micro-variation breaks the synthetic uniformity of the base carpet.
-  for (let i = 0; i < 6200; i++) {
-    const px = grassOuterX + ((i * 1543 + 31337) % 100003) / 100003 * grassOuterW;
-    const py = grassOuterY + ((i * 3253 + 65537) % 100019) / 100019 * grassOuterH;
-    ctx.fillStyle = i % 4 === 0
-      ? 'rgba(177, 194, 126, 0.10)'
-      : 'rgba(2, 25, 12, 0.09)';
-    ctx.fillRect(px, py, 1.2 + (i % 3) * 0.35, 1.2 + (i % 2) * 0.45);
-  }
+  // Subtle olive-gold ambient edge falloff (#2B2618 at low opacity)
+  const edgeFalloff = ctx.createRadialGradient(
+    w * 0.5,
+    h * 0.5,
+    Math.min(fieldW, fieldH) * 0.3,
+    w * 0.5,
+    h * 0.5,
+    Math.hypot(carpetOuterW, carpetOuterH) * 0.54
+  );
+  edgeFalloff.addColorStop(0.0, 'rgba(43, 38, 24, 0.0)');
+  edgeFalloff.addColorStop(0.68, 'rgba(43, 38, 24, 0.16)');
+  edgeFalloff.addColorStop(0.92, 'rgba(43, 38, 24, 0.24)');
+  edgeFalloff.addColorStop(1.0, 'rgba(9, 11, 14, 0.42)');
+  ctx.fillStyle = edgeFalloff;
+  ctx.fillRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
-  // Organic grass hue patches (deterministic multi-scale organic variation — never a blocky grid)
-  for (let i = 0; i < 240; i++) {
-    const h1 = ((i * 7919 + 104729) % 10000) / 10000;
-    const h2 = ((i * 6271 + 324528) % 10000) / 10000;
-    const h3 = ((i * 3571 + 918273) % 10000) / 10000;
-    const px = grassOuterX + h1 * grassOuterW;
-    const py = grassOuterY + h2 * grassOuterH;
-    const rad = (0.8 + h3 * 2.4) / mPerPxX;
-    const rg = ctx.createRadialGradient(px, py, 0, px, py, rad);
-    if (i % 3 === 0) {
-      rg.addColorStop(0, 'rgba(105, 165, 82, 0.075)');
-      rg.addColorStop(1, 'rgba(105, 165, 82, 0)');
-    } else {
-      rg.addColorStop(0, 'rgba(14, 46, 22, 0.085)');
-      rg.addColorStop(1, 'rgba(14, 46, 22, 0)');
-    }
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.arc(px, py, rad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Subtle worn turf around goalmouths and center spot
-  const wearZones = [
-    { x: w * 0.5, y: padY + 2.2 / mPerPxY, r: 3.4 / mPerPxX, a: 0.14 },
-    { x: w * 0.5, y: padY + fieldH - 2.2 / mPerPxY, r: 3.4 / mPerPxX, a: 0.14 },
-    { x: w * 0.5, y: h * 0.5, r: 2.2 / mPerPxX, a: 0.08 },
-  ];
-  for (const wz of wearZones) {
-    const wg = ctx.createRadialGradient(wz.x, wz.y, 0, wz.x, wz.y, wz.r);
-    wg.addColorStop(0, `rgba(92, 118, 64, ${wz.a})`);
-    wg.addColorStop(1, 'rgba(92, 118, 64, 0)');
-    ctx.fillStyle = wg;
-    ctx.beginPath();
-    ctx.arc(wz.x, wz.y, wz.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Darker perimeter grass verge shading
-  ctx.strokeStyle = 'rgba(8, 24, 15, 0.42)';
-  ctx.lineWidth = Math.max(10, 1.4 / mPerPxX);
-  ctx.strokeRect(grassOuterX, grassOuterY, grassOuterW, grassOuterH);
+  // Subtle dark perimeter edge vignette inside the pitch border
+  ctx.strokeStyle = 'rgba(9, 11, 14, 0.58)';
+  ctx.lineWidth = Math.max(12, 1.6 / mPerPxX);
+  ctx.strokeRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
   ctx.restore();
 
-  // 2) Crisp Regulation Chalk Pitch Markings (aligned exactly to playable bounds)
-  const chalkPx = Math.max(3.5, 0.12 / mPerPxX);
-  ctx.strokeStyle = 'rgba(246, 248, 250, 0.92)';
+  // 2) Crisp Chalk-White Regulation Pitch Markings (aligned exactly to playable bounds)
+  const chalkPx = Math.max(4.0, 0.12 / mPerPxX);
+  ctx.strokeStyle = 'rgba(244, 246, 248, 0.94)';
   ctx.lineWidth = chalkPx;
   ctx.lineJoin = 'miter';
   ctx.strokeRect(padX, padY, fieldW, fieldH);
 
-  // Halfway line & center circle (proportional ~5.2m for 7v7, ~3.8m for 5v5)
-  const centerCircleR = Math.min(fieldW * 0.24, Math.max(3.6, fieldDims.pitchWidthM * 0.145)) / mPerPxX;
+  // Halfway line & center circle
+  const centerCircleR =
+    Math.min(fieldW * 0.24, Math.max(3.6, fieldDims.pitchWidthM * 0.145)) / mPerPxX;
   ctx.beginPath();
   ctx.moveTo(padX, h / 2);
   ctx.lineTo(padX + fieldW, h / 2);
@@ -374,18 +376,18 @@ function drawTurfTexture(
   ctx.arc(w / 2, h / 2, centerCircleR, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#F5C518';
+  ctx.fillStyle = '#E5B82A';
   ctx.beginPath();
-  ctx.arc(w / 2, h / 2, Math.max(5, chalkPx * 1.45), 0, Math.PI * 2);
+  ctx.arc(w / 2, h / 2, Math.max(5.5, chalkPx * 1.4), 0, Math.PI * 2);
   ctx.fill();
 
-  // Penalty areas & goal boxes (scaled naturally to goal & field proportions)
+  // Penalty areas & goal boxes
   const boxW = Math.min(fieldW * 0.72, Math.max(fieldDims.goalWidthM * 2.55, fieldW * 0.56));
   const boxH = fieldH * 0.165;
   const sixW = Math.min(boxW * 0.62, Math.max(fieldDims.goalWidthM * 1.45, fieldW * 0.28));
   const sixH = fieldH * 0.062;
 
-  ctx.strokeStyle = 'rgba(246, 248, 250, 0.92)';
+  ctx.strokeStyle = 'rgba(244, 246, 248, 0.94)';
   ctx.strokeRect((w - boxW) / 2, padY, boxW, boxH);
   ctx.strokeRect((w - sixW) / 2, padY, sixW, sixH);
   ctx.strokeRect((w - boxW) / 2, padY + fieldH - boxH, boxW, boxH);
@@ -393,8 +395,8 @@ function drawTurfTexture(
 
   // Penalty spots & D-arcs
   const penSpotOffset = boxH * 0.68;
-  const penDotR = Math.max(4, chalkPx * 1.1);
-  ctx.fillStyle = 'rgba(246, 248, 250, 0.92)';
+  const penDotR = Math.max(4.5, chalkPx * 1.12);
+  ctx.fillStyle = 'rgba(244, 246, 248, 0.94)';
   ctx.beginPath();
   ctx.arc(w / 2, padY + penSpotOffset, penDotR, 0, Math.PI * 2);
   ctx.arc(w / 2, padY + fieldH - penSpotOffset, penDotR, 0, Math.PI * 2);
@@ -410,7 +412,7 @@ function drawTurfTexture(
   ctx.stroke();
 
   // Corner arcs
-  const cornerR = Math.max(16, 0.95 / mPerPxX);
+  const cornerR = Math.max(18, 0.95 / mPerPxX);
   ctx.beginPath();
   ctx.arc(padX, padY, cornerR, 0, Math.PI * 0.5);
   ctx.stroke();
@@ -424,10 +426,10 @@ function drawTurfTexture(
   ctx.arc(padX, padY + fieldH, cornerR, Math.PI * 1.5, Math.PI * 2);
   ctx.stroke();
 
-  // Tactical half-space & thirds overlays (crisper in Tactical mode)
-  ctx.strokeStyle = `rgba(245, 197, 24, ${gridAlpha.toFixed(2)})`;
-  ctx.lineWidth = gridAlpha > 0.25 ? Math.max(2.6, chalkPx * 0.6) : Math.max(1.8, chalkPx * 0.45);
-  ctx.setLineDash([14, 14]);
+  // Subtle metallic gold half-space & thirds tactical guides (#E5B82A)
+  ctx.strokeStyle = `rgba(229, 184, 42, ${gridAlpha.toFixed(2)})`;
+  ctx.lineWidth = gridAlpha > 0.25 ? Math.max(2.6, chalkPx * 0.55) : Math.max(1.8, chalkPx * 0.4);
+  ctx.setLineDash([16, 16]);
   for (const frac of [0.22, 0.78]) {
     const gx = padX + fieldW * frac;
     ctx.beginPath();
@@ -755,7 +757,10 @@ export function buildMaydanArena(params: {
   skyDome.isPickable = false;
   ownedMeshes.push(skyDome);
 
-  // 2) Exterior Architectural Plaza & Perimeter Technical Apron
+  // 2) Seamless Matte Obsidian Surround Floor with Radial Dark Vignette (#090B0E)
+  const obsidianVignetteTex = createObsidianVignetteTexture(scene);
+  ownedTextures.push(obsidianVignetteTex);
+
   const plaza = MeshBuilder.CreateGround(
     'maydan_arena_plaza',
     { width: 280, height: 320, subdivisions: 1 },
@@ -765,8 +770,11 @@ export function buildMaydanArena(params: {
   plaza.position.y = -0.05;
   plaza.isPickable = false;
   const plazaMat = new StandardMaterial('mat_maydan_plaza', scene);
-  plazaMat.diffuseColor = Color3.FromHexString('#07090F');
-  plazaMat.specularColor = new Color3(0.04, 0.04, 0.06);
+  plazaMat.diffuseTexture = obsidianVignetteTex;
+  plazaMat.diffuseColor = Color3.FromHexString('#FFFFFF');
+  plazaMat.emissiveTexture = obsidianVignetteTex;
+  plazaMat.emissiveColor = new Color3(0.45, 0.45, 0.45);
+  plazaMat.specularColor = new Color3(0.01, 0.01, 0.012);
   plaza.material = plazaMat;
   plaza.receiveShadows = true;
   ownedMaterials.push(plazaMat);
@@ -856,17 +864,17 @@ export function buildMaydanArena(params: {
   apronFloor.position.y = -0.018;
   apronFloor.isPickable = false;
   const apronMat = new StandardMaterial('mat_maydan_apron', scene);
-  apronMat.diffuseColor = Color3.FromHexString('#11191D');
-  apronMat.specularColor = new Color3(0.05, 0.05, 0.06);
+  apronMat.diffuseColor = Color3.FromHexString('#090B0E');
+  apronMat.specularColor = new Color3(0.01, 0.01, 0.012);
   apronFloor.material = apronMat;
   apronFloor.receiveShadows = true;
   ownedMaterials.push(apronMat);
   ownedMeshes.push(apronFloor);
 
-  // 3) Realistic PBR Turf Pitch (2K Albedo + Seamless Tileable Grass-Blade DetailMap)
+  // 3) Obsidian Broadcast PBR Pitch Floor (2048x2048 + Subtle Matte Grain DetailMap)
   const turfTex = new DynamicTexture(
     'maydan_arena_turf_tex',
-    { width: 1536, height: 2048 },
+    { width: 2048, height: 2048 },
     scene,
     true
   );
@@ -887,16 +895,16 @@ export function buildMaydanArena(params: {
   turfMat.albedoTexture = turfTex;
   turfMat.albedoColor = Color3.FromHexString('#FFFFFF');
   turfMat.metallic = 0.0;
-  turfMat.roughness = 0.9;
-  turfMat.specularIntensity = 0.24;
-  turfMat.environmentIntensity = 0.3;
-  turfMat.emissiveColor = new Color3(0.018, 0.036, 0.02);
+  turfMat.roughness = 0.89;
+  turfMat.specularIntensity = 0.14;
+  turfMat.environmentIntensity = 0.12;
+  turfMat.emissiveColor = new Color3(0.014, 0.013, 0.01);
   turfMat.detailMap.isEnabled = true;
   turfMat.detailMap.texture = grassDetailTex;
-  // Keep the bump subtle: excessive micro-normal strength makes the turf look like rough gravel.
-  turfMat.detailMap.diffuseBlendLevel = 0.28;
-  turfMat.detailMap.bumpLevel = 0.46;
-  turfMat.detailMap.roughnessBlendLevel = 0.52;
+  // Subtle matte micro-grain keeping pitch lines razor-sharp without glare.
+  turfMat.detailMap.diffuseBlendLevel = 0.14;
+  turfMat.detailMap.bumpLevel = 0.28;
+  turfMat.detailMap.roughnessBlendLevel = 0.22;
   pitchMesh.material = turfMat;
   pitchMesh.receiveShadows = true;
   ownedMaterials.push(turfMat);
@@ -1247,44 +1255,49 @@ export function buildMaydanArena(params: {
     ownedMeshes.push(mergedDugouts);
   }
 
-  // 9) 360° Pitch-Side LED Perimeter Boards
+  // 9) 360° Pitch-Side LED Perimeter Boards (upright vertical pitch-facing planes — zero mirrored/inverted box faces)
   const boardTex = new DynamicTexture('maydan_led_board_tex', { width: 1024, height: 128 }, scene, true);
   const bctx = boardTex.getContext() as unknown as CanvasRenderingContext2D;
   bctx.fillStyle = '#090C12';
   bctx.fillRect(0, 0, 1024, 128);
   bctx.fillStyle = '#F5C518';
-  bctx.fillRect(0, 0, 1024, 7);
-  bctx.fillRect(0, 121, 1024, 7);
-  bctx.font = 'bold 50px sans-serif';
+  bctx.fillRect(0, 0, 1024, 8);
+  bctx.fillRect(0, 120, 1024, 8);
+  bctx.font = 'bold 46px sans-serif';
   bctx.textAlign = 'center';
   bctx.textBaseline = 'middle';
   bctx.fillStyle = '#F5C518';
-  bctx.fillText('MAYDAN ARENA  ·  PRO FOOTBALL STUDIO  ·  ميدان', 512, 66);
+  bctx.fillText('MAYDAN ARENA  •  TACTICAL FOOTBALL', 512, 65);
   boardTex.update();
   ownedTextures.push(boardTex);
 
   const boardMat = new StandardMaterial('mat_maydan_led_board', scene);
   boardMat.diffuseTexture = boardTex;
   boardMat.emissiveTexture = boardTex;
-  boardMat.emissiveColor = new Color3(0.85, 0.72, 0.25);
+  boardMat.emissiveColor = new Color3(0.95, 0.80, 0.28);
+  boardMat.disableLighting = true;
+  boardMat.backFaceCulling = true;
   ownedMaterials.push(boardMat);
 
+  // Build upright pitch-facing vertical panels facing inward toward (0, 0.5, 0)
+  const ledPanels: Array<{ name: string; width: number; x: number; z: number; rotY: number }> = [
+    { name: 'led_west_s', width: 20.5, x: -23.6, z: -22.2, rotY: -Math.PI / 2 },
+    { name: 'led_west_n', width: 20.5, x: -23.6, z: 22.2, rotY: -Math.PI / 2 },
+    { name: 'led_east_s', width: 22.0, x: 23.6, z: -22.0, rotY: Math.PI / 2 },
+    { name: 'led_east_c', width: 22.0, x: 23.6, z: 0.0, rotY: Math.PI / 2 },
+    { name: 'led_east_n', width: 22.0, x: 23.6, z: 22.0, rotY: Math.PI / 2 },
+    { name: 'led_north_w', width: 23.4, x: -11.7, z: 34.2, rotY: 0 },
+    { name: 'led_north_e', width: 23.4, x: 11.7, z: 34.2, rotY: 0 },
+    { name: 'led_south_w', width: 23.4, x: -11.7, z: -34.2, rotY: Math.PI },
+    { name: 'led_south_e', width: 23.4, x: 11.7, z: -34.2, rotY: Math.PI },
+  ];
   const ledParts: Mesh[] = [];
-  const westSouth = MeshBuilder.CreateBox('led_west_s', { width: 0.22, height: 1.0, depth: 20.5 }, scene);
-  westSouth.position.set(-23.8, 0.5, -22.2);
-  ledParts.push(westSouth);
-  const westNorth = MeshBuilder.CreateBox('led_west_n', { width: 0.22, height: 1.0, depth: 20.5 }, scene);
-  westNorth.position.set(-23.8, 0.5, 22.2);
-  ledParts.push(westNorth);
-  const eastBoard = MeshBuilder.CreateBox('led_east', { width: 0.22, height: 1.0, depth: 66.5 }, scene);
-  eastBoard.position.set(23.8, 0.5, 0);
-  ledParts.push(eastBoard);
-  const northBoard = MeshBuilder.CreateBox('led_north', { width: 47.6, height: 1.0, depth: 0.22 }, scene);
-  northBoard.position.set(0, 0.5, 34.4);
-  ledParts.push(northBoard);
-  const southBoard = MeshBuilder.CreateBox('led_south', { width: 47.6, height: 1.0, depth: 0.22 }, scene);
-  southBoard.position.set(0, 0.5, -34.4);
-  ledParts.push(southBoard);
+  for (const spec of ledPanels) {
+    const panel = MeshBuilder.CreatePlane(spec.name, { width: spec.width, height: 1.05 }, scene);
+    panel.position.set(spec.x, 0.525, spec.z);
+    panel.rotation.y = spec.rotY;
+    ledParts.push(panel);
+  }
 
   const mergedLed = Mesh.MergeMeshes(ledParts, true, true, undefined, false, false);
   if (mergedLed) {
@@ -1296,11 +1309,12 @@ export function buildMaydanArena(params: {
   }
 
   // 10) Dynamic Goals, Nets & Corner Flags (rebuilt seamlessly when 5v5 / 6v6 / 7v7 changes)
+  const postWhite = Color3.FromHexString('#F4F6F8');
   const postMat = new PBRMaterial('mat_goal_posts', scene);
-  postMat.albedoColor = new Color3(0.96, 0.97, 0.99);
-  postMat.metallic = 0.25;
-  postMat.roughness = 0.28;
-  postMat.emissiveColor = new Color3(0.08, 0.08, 0.09);
+  postMat.albedoColor = postWhite;
+  postMat.metallic = 0.18;
+  postMat.roughness = 0.26;
+  postMat.emissiveColor = postWhite.scale(0.18);
   ownedMaterials.push(postMat);
 
   const netTex = createGoalNetTexture(scene);
@@ -1308,19 +1322,31 @@ export function buildMaydanArena(params: {
   const netMat = new StandardMaterial('mat_goal_nets', scene);
   netMat.diffuseTexture = netTex;
   netMat.opacityTexture = netTex;
-  netMat.emissiveColor = new Color3(0.24, 0.27, 0.32);
+  netMat.emissiveColor = new Color3(0.32, 0.34, 0.38);
   netMat.backFaceCulling = false;
-  netMat.alpha = 0.72;
+  netMat.alpha = 0.62;
   ownedMaterials.push(netMat);
 
   let dynamicGoalsMesh: Mesh | null = null;
   let dynamicNetsMesh: Mesh | null = null;
   let dynamicFlagsMesh: Mesh | null = null;
+  let netRestPositions: Float32Array | null = null;
+  let netAnimPositions: Float32Array | null = null;
+  let rippleActive = false;
+  let rippleTimeSec = 0;
+  let rippleIntensity = 0;
+  let rippleHitX = 0;
+  let rippleHitY = 1.1;
+  let rippleHitZ = 0;
+  let ripplePushZSign = 1;
 
   const rebuildDynamicGoalsAndFlags = (fieldDims: ArenaFieldDimensions) => {
     if (dynamicGoalsMesh && !dynamicGoalsMesh.isDisposed()) dynamicGoalsMesh.dispose();
     if (dynamicNetsMesh && !dynamicNetsMesh.isDisposed()) dynamicNetsMesh.dispose();
     if (dynamicFlagsMesh && !dynamicFlagsMesh.isDisposed()) dynamicFlagsMesh.dispose();
+    netRestPositions = null;
+    netAnimPositions = null;
+    rippleActive = false;
 
     const goalFrameParts: Mesh[] = [];
     const goalNetParts: Mesh[] = [];
@@ -1367,17 +1393,31 @@ export function buildMaydanArena(params: {
         goalFrameParts.push(rearPost);
       }
 
-      const netBack = MeshBuilder.CreatePlane(`net_back_${zSign}`, { width: fieldDims.goalWidthM, height: h }, scene);
+      // Subdivided 12x6 goal net grid for smooth elastic billowing on GOAL impact
+      const netBack = MeshBuilder.CreateGround(
+        `net_back_${zSign}`,
+        { width: fieldDims.goalWidthM, height: h, subdivisionsX: 12, subdivisionsY: 6 },
+        scene
+      );
+      netBack.rotation.x = -Math.PI / 2;
       netBack.position.set(0, h * 0.5, backZ);
       goalNetParts.push(netBack);
 
-      const netTop = MeshBuilder.CreatePlane(`net_top_${zSign}`, { width: fieldDims.goalWidthM, height: depth }, scene);
-      netTop.rotation.x = Math.PI / 2;
+      const netTop = MeshBuilder.CreateGround(
+        `net_top_${zSign}`,
+        { width: fieldDims.goalWidthM, height: depth, subdivisionsX: 12, subdivisionsY: 4 },
+        scene
+      );
       netTop.position.set(0, h, (goalZ + backZ) * 0.5);
       goalNetParts.push(netTop);
 
       for (const xSide of [-halfW, halfW]) {
-        const netSide = MeshBuilder.CreatePlane(`net_side_${zSign}_${xSide}`, { width: depth, height: h }, scene);
+        const netSide = MeshBuilder.CreateGround(
+          `net_side_${zSign}_${xSide}`,
+          { width: depth, height: h, subdivisionsX: 6, subdivisionsY: 6 },
+          scene
+        );
+        netSide.rotation.x = -Math.PI / 2;
         netSide.rotation.y = Math.PI / 2;
         netSide.position.set(xSide, h * 0.5, (goalZ + backZ) * 0.5);
         goalNetParts.push(netSide);
@@ -1398,6 +1438,12 @@ export function buildMaydanArena(params: {
       dynamicNetsMesh.parent = rootNode;
       dynamicNetsMesh.material = netMat;
       dynamicNetsMesh.isPickable = false;
+      const verts = dynamicNetsMesh.getVerticesData('position');
+      if (verts && verts.length > 0) {
+        netRestPositions = new Float32Array(verts);
+        netAnimPositions = new Float32Array(verts);
+        dynamicNetsMesh.setVerticesData('position', netAnimPositions, true);
+      }
     }
 
     // 4 Corner Flags exactly at field corners
@@ -1420,7 +1466,23 @@ export function buildMaydanArena(params: {
     }
   };
 
-  // Presentation Mode Updater
+  // Presentation Mode Updater (clutter-free obsidian broadcast stage)
+  const clutterMeshes: Array<Mesh | null | undefined> = [
+    skyDome,
+    accessRoad,
+    mergedCity,
+    mergedExteriorShell,
+    mergedFacade,
+    mergedRoof,
+    mergedFlood,
+    mergedBowl,
+    concourseFascia,
+    tunnelArch,
+    tunnelGlow,
+    mergedDugouts,
+    mergedLed,
+  ];
+
   const applyPresentationMode = (mode: StadiumPresentationMode) => {
     currentMode = mode;
     const cfg = STADIUM_PRESENTATION_CONFIGS[mode];
@@ -1435,20 +1497,28 @@ export function buildMaydanArena(params: {
     fillLight.intensity = cfg.fillLightIntensity;
     rimLight.intensity = cfg.rimLightIntensity;
 
+    // Suppress exterior stadium, crowd, billboard, city, and tunnel clutter for clean sightlines
+    for (const clutter of clutterMeshes) {
+      if (clutter && !clutter.isDisposed()) {
+        clutter.isVisible = false;
+      }
+    }
+
     facadeMat.emissiveColor = new Color3(
       0.95 * cfg.facadeEmissiveIntensity,
       0.72 * cfg.facadeEmissiveIntensity,
       0.25 * cfg.facadeEmissiveIntensity
     );
+    const floodBoost = cfg.floodlightEmissiveIntensity;
     floodMat.emissiveColor = new Color3(
-      cfg.floodlightEmissiveIntensity,
-      0.95 * cfg.floodlightEmissiveIntensity,
-      0.8 * cfg.floodlightEmissiveIntensity
+      floodBoost,
+      0.95 * floodBoost,
+      0.82 * floodBoost
     );
     boardMat.emissiveColor = new Color3(
-      0.85 * cfg.ledBoardEmissiveIntensity,
-      0.72 * cfg.ledBoardEmissiveIntensity,
-      0.25 * cfg.ledBoardEmissiveIntensity
+      0.95 * cfg.ledBoardEmissiveIntensity,
+      0.80 * cfg.ledBoardEmissiveIntensity,
+      0.28 * cfg.ledBoardEmissiveIntensity
     );
     crowdMat.emissiveColor = new Color3(
       0.24 * cfg.crowdVisibilityAlpha,
@@ -1460,18 +1530,17 @@ export function buildMaydanArena(params: {
       0.34 * cfg.crowdVisibilityAlpha,
       0.08 * cfg.crowdVisibilityAlpha
     );
-    skyDome.isVisible = mode === 'cinematic';
     drawTurfTexture(turfTex, cfg.tacticalGridAlpha, currentFieldDims);
   };
 
   const applyPerformancePreset = (preset: PerformanceQualityPreset) => {
     currentPreset = preset;
-    const b = getStadiumDetailBudgets(preset);
+    // Keep exterior roof and skyDome suppressed so clutter never pops back in on preset switches
     if (mergedRoof) {
-      mergedRoof.isVisible = b.showRoofTrusses || preset === 'android-mobile';
+      mergedRoof.isVisible = false;
     }
     if (skyDome) {
-      skyDome.isVisible = b.showSkyDome && currentMode === 'cinematic';
+      skyDome.isVisible = false;
     }
     const aniso = preset === 'high' ? 8 : preset === 'balanced' ? 4 : 2;
     turfTex.anisotropicFilteringLevel = aniso;
@@ -1485,6 +1554,54 @@ export function buildMaydanArena(params: {
     rebuildDynamicGoalsAndFlags(currentFieldDims);
   };
 
+  const triggerGoalNetRipple = (hitX: number, hitY: number, hitZ: number, intensity = 1.0) => {
+    rippleActive = true;
+    rippleTimeSec = 0;
+    rippleIntensity = Math.max(0.25, Math.min(1.6, intensity));
+    rippleHitX = Number.isFinite(hitX) ? hitX : 0;
+    rippleHitY = Math.max(0.15, Number.isFinite(hitY) ? hitY : 1.0);
+    rippleHitZ = Number.isFinite(hitZ) ? hitZ : currentFieldDims.goalLineZM;
+    ripplePushZSign = rippleHitZ >= 0 ? 1 : -1;
+  };
+
+  const stepGoalNetRipple = (dtSec: number) => {
+    if (!rippleActive || !dynamicNetsMesh || dynamicNetsMesh.isDisposed() || !netRestPositions || !netAnimPositions) {
+      return;
+    }
+    rippleTimeSec += Math.max(0, Math.min(0.1, dtSec));
+    const decay = Math.exp(-3.2 * rippleTimeSec);
+    if (decay < 0.015 || rippleTimeSec > 1.8) {
+      rippleActive = false;
+      netAnimPositions.set(netRestPositions);
+      dynamicNetsMesh.updateVerticesData('position', netAnimPositions);
+      return;
+    }
+    const wavePhase = rippleTimeSec * 18.0;
+    const goalLineZ = currentFieldDims.goalLineZM;
+    const goalHeight = currentFieldDims.goalHeightM;
+    for (let i = 0; i < netRestPositions.length; i += 3) {
+      const rx = netRestPositions[i]!;
+      const ry = netRestPositions[i + 1]!;
+      const rz = netRestPositions[i + 2]!;
+      // Only displace the struck goal end, anchored to frame posts/crossbar/turf
+      if (Math.sign(rz) !== ripplePushZSign || ry <= 0.05 || ry >= goalHeight - 0.04) {
+        netAnimPositions[i] = rx;
+        netAnimPositions[i + 1] = ry;
+        netAnimPositions[i + 2] = rz;
+        continue;
+      }
+      const dist = Math.hypot(rx - rippleHitX, ry - rippleHitY, rz - rippleHitZ);
+      const spatial = Math.exp(-dist * dist * 0.42);
+      const depthFactor = Math.min(1, Math.max(0, (Math.abs(rz) - goalLineZ) / Math.max(0.2, currentFieldDims.goalDepthM)));
+      const osc = Math.sin(wavePhase - dist * 3.4) * 0.35 + 0.65;
+      const disp = 0.46 * rippleIntensity * decay * spatial * depthFactor * osc;
+      netAnimPositions[i] = rx;
+      netAnimPositions[i + 1] = ry + disp * 0.14;
+      netAnimPositions[i + 2] = rz + ripplePushZSign * disp;
+    }
+    dynamicNetsMesh.updateVerticesData('position', netAnimPositions);
+  };
+
   rebuildDynamicGoalsAndFlags(currentFieldDims);
   applyPresentationMode(currentMode);
   applyPerformancePreset(currentPreset);
@@ -1495,6 +1612,8 @@ export function buildMaydanArena(params: {
     setPresentationMode: applyPresentationMode,
     setPerformancePreset: applyPerformancePreset,
     setFieldDimensions: applyFieldDimensions,
+    triggerGoalNetRipple,
+    stepGoalNetRipple,
     getArenaStats: () => ({
       stadiumMeshes:
         ownedMeshes.filter((m) => !m.isDisposed()).length +

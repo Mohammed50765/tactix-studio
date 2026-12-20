@@ -6,6 +6,7 @@ import { loadGlbCharacterFromFile } from './characterAssetLoader';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { assertHumanPlayerModeActive } from './modeArchitecture';
 import { buildCustomMatchFormatScenario, MATCH_FORMAT_PRESETS } from './matchFormats';
+import { computeIncomingBallLaunch, IncomingBallKind, MOTION_LAB_ACTION_BY_ID } from './motionLabActions';
 import { MovementController } from './movementController';
 import { buildPerformanceSnapshot, fillFootIkActorPriorityOrder, PERFORMANCE_PRESETS } from './performanceProfiles';
 import { exportHumanMotion3DVideo, Human3DExportResult } from './productionExporter';
@@ -16,24 +17,38 @@ import {
   stepScenarioSubstep,
 } from './scenarioTimeline';
 import { SceneManager } from './sceneManager';
-import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+import {
+  consumeFixedTimestepAccumulator,
+  FIXED_SIM_DT_SEC,
+  sanitizeSimulationDeltaSeconds,
+} from './simulationTime';
+import { resetTeamCoopMemoryState } from './teamCooperationMath';
 import { getTacticalScenarioById } from './tacticalScenarioCatalog';
 import { FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import {
   compileSceneGraphToScenario,
+  DirectorLanguage,
+  evaluateSceneGraphTacticalOverlaysAtTime,
   TacticalSceneGraph,
 } from './director/sceneGraph';
+import { build7v7_231BuildUpEpisode } from './director/referenceEpisodes';
+import { build7v7_231MasterShowcaseEpisode } from './director/masterShowcaseEpisode';
+import { buildViralReelEpisodeById, ViralReelEpisodeId } from './director/viralReelsEpisodes';
+import { DebugOverlayFlags, MotionDebugOverlays } from './debugOverlays';
+import { TacticalPitchOverlays } from './tacticalPitchOverlays';
 import {
   AnimationControllerState,
   CameraPresetId,
   EngineDiagnosticsSnapshot,
   FootballDrillId,
+  FootballOneShotState,
   FootIKDiagnostics,
   LocomotionInputState,
   MatchFormatId,
   MAYDAN_3D_PITCH_BOUNDS,
   MaydanProductionMode,
   PerformanceQualityPreset,
+  PlayerRole,
   ProductionViewportAspect,
   StadiumPresentationMode,
   TacticalScenarioDefinition,
@@ -56,6 +71,8 @@ export interface HumanMotionEngineStateSnapshot {
   homeFormation: string;
   awayFormation: string;
   pitchDimensionsLabel: string;
+  primaryActorRole: PlayerRole;
+  debugOverlays: DebugOverlayFlags;
 }
 
 export class HumanMotionEngine {
@@ -96,6 +113,11 @@ export class HumanMotionEngine {
   private loadGeneration = 0;
   private disposed = false;
   private activeSceneGraph: TacticalSceneGraph | null = null;
+  private debugOverlays: MotionDebugOverlays | null = null;
+  private tacticalPitchOverlays: TacticalPitchOverlays | null = null;
+  private lastGoalRippleLatched = false;
+  private readonly spotlightActorIdSet = new Set<string>();
+  private simTimeAccumulatorSec = 0;
   private aspectResizeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly coopState = createScenarioCoopRuntimeState();
 
@@ -137,7 +159,12 @@ export class HumanMotionEngine {
       });
 
       const backend = this.sceneManager.getBackendDescription();
+      this.debugOverlays = new MotionDebugOverlays(this.sceneManager.scene);
+      this.tacticalPitchOverlays = new TacticalPitchOverlays(this.sceneManager.scene);
       this.diagnostics.setBackendInfo(backend.backend, backend.webglSupported);
+      this.ballEngine.setDiagnosticLogger((msg) => {
+        this.diagnostics.log('warn', 'BallContact', msg);
+      });
       this.diagnostics.log('info', 'SceneManager', `Initialized ${backend.backend}`);
 
       void this.loadScenario('single-player-lab');
@@ -182,32 +209,71 @@ export class HumanMotionEngine {
     const fired = this.ballEngine.notifyAnimationContactEvent(actorId, this.collectBallProxies());
     if (fired && !this.isReconstructingTimeline) {
       const ball = this.ballEngine.getState();
+      this.debugOverlays?.notifyContact(ball.x, ball.y, ball.z);
       this.diagnostics.log('info', 'BallContact', `${actorId}: ${ball.lastEventLabel}`);
     }
   }
 
   private computeCameraFocusPoint(): { x: number; z: number } {
+    const ball = this.ballEngine.getState();
+    const safeBallX = Number.isFinite(ball.x) ? ball.x : 0;
+    const safeBallZ = Number.isFinite(ball.z) ? ball.z : 0;
+    const safePoint = (x: number, z: number) => ({
+      x: Number.isFinite(x) ? x : safeBallX,
+      z: Number.isFinite(z) ? z : safeBallZ,
+    });
+
     if (this.focusActorId === 'ball') {
-      const b = this.ballEngine.getState();
-      return { x: b.x, z: b.z };
+      const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId;
+      const anchorActor = anchorActorId
+        ? this.actors.find((a) => a.id === anchorActorId) ?? null
+        : null;
+      if (anchorActor) {
+        const st = anchorActor.getAgentState();
+        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+      }
+      return { x: safeBallX, z: safeBallZ };
     }
     if (this.focusActorId === 'centroid' && this.actors.length > 0) {
+      const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId;
+      const anchorActor = anchorActorId
+        ? this.actors.find((a) => a.id === anchorActorId) ?? null
+        : null;
+      if (anchorActor) {
+        const st = anchorActor.getAgentState();
+        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+      }
       let sx = 0;
       let sz = 0;
+      let count = 0;
       for (const a of this.actors) {
-        sx += a.getAgentState().x;
-        sz += a.getAgentState().z;
+        const st = a.getAgentState();
+        if (Number.isFinite(st.x) && Number.isFinite(st.z)) {
+          sx += st.x;
+          sz += st.z;
+          count += 1;
+        }
       }
-      return { x: sx / this.actors.length, z: sz / this.actors.length };
+      if (count > 0) {
+        return safePoint(safeBallX * 0.7 + (sx / count) * 0.3, safeBallZ * 0.7 + (sz / count) * 0.3);
+      }
+      return { x: safeBallX, z: safeBallZ };
     }
     const targetActor =
       this.actors.find((a) => a.id === this.focusActorId) ?? this.getPrimaryActor();
     if (targetActor) {
       const st = targetActor.getAgentState();
-      return { x: st.x, z: st.z };
+      if (
+        this.cameraPreset === 'broadcast' ||
+        this.cameraPreset === 'follow' ||
+        this.cameraPreset === 'touchline'
+      ) {
+        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+      }
+      return safePoint(st.x, st.z);
     }
     const loc = this.movementController.getSnapshot();
-    return { x: loc.x, z: loc.z };
+    return safePoint(loc.x, loc.z);
   }
 
   private tickFrame(rawDtSec: number): void {
@@ -226,55 +292,71 @@ export class HumanMotionEngine {
     const activeScenario = this.scenarioEngine.getScenario();
     const isSinglePlayerLab = activeScenario.id === 'single-player-lab';
     const activeBounds = activeScenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
+    const activeGoalDims = activeScenario.goalDimensions;
+    this.ballEngine.setGoalDimensions(activeGoalDims);
 
     if (isSinglePlayerLab) {
-      // Single-player interactive lab (WASD / pitch click / 9-stage validation drill)
-      const loc = this.movementController.step(simDtSec, null, null);
+      // Single-player interactive lab stepped on the exact same fixed 60Hz grid as export/multi-player
       const primary = this.getPrimaryActor();
-      if (primary) {
-        primary.syncExternalLocomotion({
-          x: loc.x,
-          z: loc.z,
-          vx: loc.vx,
-          vz: loc.vz,
-          speedMps: loc.speedMps,
-          headingDeg: loc.headingDeg,
-          turnRateDegPerSec: loc.turnRateDegPerSec,
-          locomotionState: loc.locomotionState,
-        });
-        primary.animationController.setTargetLocomotionState(loc.locomotionState);
-        primary.updateAnimationOnly(simDtSec, this.paused);
+      if (!this.paused && simDtSec > 0) {
+        const fixedPlan = consumeFixedTimestepAccumulator(
+          this.scenarioStepAccumulator,
+          simDtSec,
+          FIXED_SIM_DT_SEC,
+          0.25
+        );
+        this.scenarioStepAccumulator = fixedPlan.nextAccumulatorSec;
+        for (let stepIdx = 0; stepIdx < fixedPlan.steps; stepIdx++) {
+          const loc = this.movementController.step(FIXED_SIM_DT_SEC, null, null);
+          if (primary) {
+            primary.syncExternalLocomotion({
+              x: loc.x,
+              z: loc.z,
+              vx: loc.vx,
+              vz: loc.vz,
+              speedMps: loc.speedMps,
+              headingDeg: loc.headingDeg,
+              turnRateDegPerSec: loc.turnRateDegPerSec,
+              locomotionState: loc.locomotionState,
+            });
+            primary.animationController.setTargetLocomotionState(loc.locomotionState);
+            primary.updateAnimationOnly(FIXED_SIM_DT_SEC, false);
+          }
+          this.normTimeMap.clear();
+          for (const actor of this.actors) {
+            this.normTimeMap.set(actor.id, actor.getBallContactNormalizedTime());
+          }
+          const ballAfterStep = this.ballEngine.step(
+            FIXED_SIM_DT_SEC,
+            this.collectBallProxies(),
+            this.normTimeMap,
+            this.sceneManager.ballNode,
+            false,
+            (receiverId) => {
+              const receiver = this.actors.find((a) => a.id === receiverId);
+              receiver?.triggerProceduralReceiveCue(0.36);
+            },
+            activeBounds,
+            this.sceneManager.ballShadowDisc,
+            activeGoalDims
+          );
+          if (primary) {
+            primary.updateAwareness([], ballAfterStep, FIXED_SIM_DT_SEC);
+          }
+        }
       }
       this.sceneManager.setWaypointMarker(this.movementController.getWaypoint());
-      // Step authoritative shared Ball Interaction Engine synchronized with active clip contact markers
-      this.normTimeMap.clear();
-      for (const actor of this.actors) {
-        this.normTimeMap.set(actor.id, actor.getBallContactNormalizedTime());
-      }
-      const ballAfterStep = this.ballEngine.step(
-        simDtSec,
-        this.collectBallProxies(),
-        this.normTimeMap,
-        this.sceneManager.ballNode,
-        this.paused,
-        (receiverId) => {
-          const receiver = this.actors.find((a) => a.id === receiverId);
-          receiver?.triggerProceduralReceiveCue(0.36);
-        },
-        activeBounds,
-        this.sceneManager.ballShadowDisc
-      );
-      if (primary && !this.paused && simDtSec > 0) {
-        primary.updateAwareness([], ballAfterStep, simDtSec);
-      }
     } else {
       // Multi-player reusable tactical scenario execution on deterministic 60Hz simulation grid
       this.sceneManager.setWaypointMarker(null);
       if (!this.paused && simDtSec > 0) {
-        this.scenarioStepAccumulator = Math.min(
-          0.25,
-          this.scenarioStepAccumulator + simDtSec
+        const fixedPlan = consumeFixedTimestepAccumulator(
+          this.scenarioStepAccumulator,
+          simDtSec,
+          FIXED_SCENARIO_STEP_DT_SEC,
+          0.25
         );
+        this.scenarioStepAccumulator = fixedPlan.nextAccumulatorSec;
         const timelineCtx = {
           scenarioEngine: this.scenarioEngine,
           actors: this.actors,
@@ -282,28 +364,25 @@ export class HumanMotionEngine {
           ballNode: this.sceneManager.ballNode,
           ballShadowDisc: this.sceneManager.ballShadowDisc,
           bounds: activeBounds,
+          goalDimensions: activeGoalDims,
           coopState: this.coopState,
           normTimeMap: this.normTimeMap,
-          onCameraCue: (cue: { preset: CameraPresetId; focusActorId?: string }) => {
+          onCameraCue: (cue: { preset: CameraPresetId; focusActorId?: string; transition?: 'cut' | 'smooth' }) => {
             this.focusActorId = cue.focusActorId ?? 'centroid';
             this.cameraPreset = cue.preset;
             this.sceneManager?.setCameraPreset(
               this.cameraPreset,
               this.computeCameraFocusPoint(),
-              true
+              cue.transition !== 'cut'
             );
           },
         };
 
-        while (this.scenarioStepAccumulator >= FIXED_SCENARIO_STEP_DT_SEC - 1e-9) {
+        for (let stepIdx = 0; stepIdx < fixedPlan.steps; stepIdx++) {
           stepScenarioSubstep(timelineCtx, FIXED_SCENARIO_STEP_DT_SEC, {
             allowLoop: true,
             deterministicReplay: false,
           });
-          this.scenarioStepAccumulator = Math.max(
-            0,
-            this.scenarioStepAccumulator - FIXED_SCENARIO_STEP_DT_SEC
-          );
         }
       }
     }
@@ -429,11 +508,73 @@ export class HumanMotionEngine {
    * Skips per-frame solving while paused (unless rendering a deterministic export frame) so
    * frozen poses never drift or accumulate rotations.
    */
+  private syncBroadcastEffectsAndBadges(scenarioTimeSec: number, ballState: { fsmState?: string; x: number; y: number; z: number }): void {
+    const graph = this.activeSceneGraph;
+    let isFreezeBeat = false;
+    let isRewindBeat = false;
+
+    if (graph) {
+      const activeBeat =
+        graph.beats.find((b) => scenarioTimeSec >= b.startSec && scenarioTimeSec < b.endSec) ??
+        (graph.beats.length > 0 && scenarioTimeSec >= graph.durationSec ? graph.beats[graph.beats.length - 1] : null);
+      if (activeBeat) {
+        const bid = activeBeat.id.toLowerCase();
+        isFreezeBeat = bid.includes('freeze');
+        isRewindBeat = bid.includes('rewind') || bid.includes('reset');
+      }
+
+      // Declutter Reels/Episodes view: show ground ring & overhead badge ONLY on spotlighted actors
+      this.spotlightActorIdSet.clear();
+      const activeOverlays = evaluateSceneGraphTacticalOverlaysAtTime(graph, scenarioTimeSec);
+      for (let i = 0; i < activeOverlays.length; i++) {
+        const ov = activeOverlays[i]!;
+        if (ov.kind === 'ring') {
+          this.spotlightActorIdSet.add(ov.actorId);
+        }
+      }
+      for (const actor of this.actors) {
+        const isSpotlighted = this.spotlightActorIdSet.has(actor.id);
+        actor.setBadgeVisibility({
+          showRing: isSpotlighted,
+          showOverheadPlate: isSpotlighted,
+        });
+      }
+    } else {
+      for (const actor of this.actors) {
+        actor.setBadgeVisibility({
+          showRing: true,
+          showOverheadPlate: this.actors.length <= 2,
+        });
+      }
+    }
+
+    this.sceneManager?.setRewindEffectWeight(isRewindBeat ? 0.72 : 0.0);
+
+    // Wire GOAL event to elastic goal-net ripple + camera impact micro-shake & 5% FOV punch
+    if (ballState.fsmState === 'GOAL') {
+      if (!this.lastGoalRippleLatched) {
+        this.lastGoalRippleLatched = true;
+        this.sceneManager?.triggerGoalNetRipple(ballState.x, ballState.y, ballState.z, 1.15);
+        this.sceneManager?.triggerImpactShake(0.18);
+      }
+    } else {
+      this.lastGoalRippleLatched = false;
+    }
+
+    this.tacticalPitchOverlays?.update({
+      graph,
+      scenarioTimeSec,
+      actors: this.actors,
+      freezeSpotlightActive: isFreezeBeat,
+    });
+  }
+
   private tickPostAnimationIK(dtSec: number): void {
     if (this.disposed || this.actors.length === 0) return;
     const ballState = this.ballEngine.getState();
     if (this.paused && !this.isExportingVideo) {
       for (const actor of this.actors) actor.applyFootballMotionPose(ballState);
+      this.syncBroadcastEffectsAndBadges(this.scenarioEngine.getCurrentTimeSec(), ballState);
       return;
     }
     const maxIk = this.footIkEnabled ? PERFORMANCE_PRESETS[this.performancePreset].maxIkActors : 0;
@@ -462,6 +603,20 @@ export class HumanMotionEngine {
         actor.solveFootIKPostAnimation(ikStepDt, ballPos);
       }
     }
+    if (!this.paused || this.isExportingVideo) {
+      this.simTimeAccumulatorSec += ikStepDt;
+    }
+    if (this.debugOverlays) {
+      const focusActor =
+        this.actors.find((a) => a.id === this.focusActorId) ?? this.getPrimaryActor();
+      this.debugOverlays.update({
+        focusActor,
+        ball: ballState,
+        dtSec: this.paused ? 0 : dtSec,
+        simTimeSec: this.simTimeAccumulatorSec,
+      });
+    }
+    this.syncBroadcastEffectsAndBadges(this.scenarioEngine.getCurrentTimeSec(), ballState);
   }
 
   private disposeAllActors(): void {
@@ -489,6 +644,7 @@ export class HumanMotionEngine {
   public async loadScenario(scenarioId: string): Promise<void> {
     if (!this.sceneManager || this.disposed || this.isExportingVideo) return;
     this.activeSceneGraph = null;
+    this.tacticalPitchOverlays?.hideAll();
     const scenario = this.scenarioEngine.loadScenario(scenarioId);
     await this.hydrateLoadedScenario(scenario);
   }
@@ -518,6 +674,7 @@ export class HumanMotionEngine {
     }
 
     this.activeSceneGraph = null;
+    this.tacticalPitchOverlays?.hideAll();
     const def = buildCustomMatchFormatScenario({
       format,
       homeFormation: resolvedHome,
@@ -535,9 +692,41 @@ export class HumanMotionEngine {
     if (!this.sceneManager || this.disposed || this.isExportingVideo) return;
     this.activeSceneGraph = graph;
     this.aspectMode = graph.aspect;
+    this.sceneManager.setAspectMode(graph.aspect);
     const compiled = compileSceneGraphToScenario(graph);
     const scenario = this.scenarioEngine.loadScenarioDefinition(compiled);
     await this.hydrateLoadedScenario(scenario);
+  }
+
+  public async loadReferenceEpisode7v7(language: DirectorLanguage = 'ar'): Promise<void> {
+    const graph = build7v7_231BuildUpEpisode({
+      language,
+      aspect: this.aspectMode,
+    });
+    await this.loadSceneGraph(graph);
+  }
+
+  public async loadMasterShowcase7v7(language: DirectorLanguage = 'ar'): Promise<void> {
+    const graph = build7v7_231MasterShowcaseEpisode({
+      language,
+      aspect: this.aspectMode,
+    });
+    await this.loadSceneGraph(graph);
+  }
+
+  public async loadViralEpisode(
+    episodeId: ViralReelEpisodeId,
+    language: DirectorLanguage = 'ar'
+  ): Promise<void> {
+    const graph = buildViralReelEpisodeById(episodeId, {
+      language,
+      aspect: '9:16',
+    });
+    await this.loadSceneGraph(graph);
+  }
+
+  public cancelExport(): void {
+    this.exportAbortController?.abort();
   }
 
   public getActiveSceneGraph(): TacticalSceneGraph | null {
@@ -620,9 +809,11 @@ export class HumanMotionEngine {
 
     const bounds = scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
     this.sceneManager.setFieldDimensions(bounds, scenario.goalDimensions);
+    this.ballEngine.setGoalDimensions(scenario.goalDimensions);
 
     this.scenarioStepAccumulator = 0;
     this.coopState.commandLockUntilByActor.clear();
+    resetTeamCoopMemoryState(this.coopState.coopMemory);
     this.coopState.lastPasserId = null;
     this.coopState.lastPassTimeSec = -99;
     this.ballEngine.reset(
@@ -632,6 +823,7 @@ export class HumanMotionEngine {
       this.sceneManager.ballNode,
       this.sceneManager.ballShadowDisc
     );
+    this.debugOverlays?.resetBallTrail();
 
     if (!isMulti) {
       this.movementController.reset();
@@ -756,6 +948,7 @@ export class HumanMotionEngine {
           ballNode: this.sceneManager?.ballNode ?? null,
           ballShadowDisc: this.sceneManager?.ballShadowDisc ?? null,
           bounds: scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS,
+          goalDimensions: scenario.goalDimensions,
           coopState: this.coopState,
           normTimeMap: this.normTimeMap,
           onCameraCue: (cue) => {
@@ -784,6 +977,11 @@ export class HumanMotionEngine {
       }
 
       this.syncFootIkBudgetAndDiagnostics(true);
+      this.tacticalPitchOverlays?.update({
+        graph: this.activeSceneGraph,
+        scenarioTimeSec: this.scenarioEngine.getCurrentTimeSec(),
+        actors: this.actors,
+      });
       this.refreshDiagnosticsSnapshot();
     } finally {
       this.isReconstructingTimeline = false;
@@ -808,6 +1006,7 @@ export class HumanMotionEngine {
 
   public setAspectMode(aspect: ProductionViewportAspect): void {
     this.aspectMode = aspect;
+    this.sceneManager?.setAspectMode(aspect, this.computeCameraFocusPoint());
     this.emitState(true);
     if (this.aspectResizeTimer !== null) {
       clearTimeout(this.aspectResizeTimer);
@@ -901,14 +1100,56 @@ export class HumanMotionEngine {
     this.emitState(true);
   }
 
+  public launchIncomingBall(kind: IncomingBallKind = 'ground', flightTimeSec?: number): void {
+    const primary = this.getPrimaryActor();
+    if (!primary) return;
+    const st = primary.getAgentState();
+    const scenario = this.scenarioEngine.getScenario();
+    const launch = computeIncomingBallLaunch({
+      actorX: st.x,
+      actorZ: st.z,
+      actorHeadingDeg: st.headingDeg,
+      kind,
+      flightTimeSec,
+      bounds: scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS,
+    });
+    this.ballEngine.launchBall({
+      ...launch,
+      ballNode: this.sceneManager?.ballNode ?? null,
+      ballShadowDisc: this.sceneManager?.ballShadowDisc ?? null,
+    });
+    this.diagnostics.log('info', 'BallFeed', `${launch.label} launched toward ${primary.id}`);
+    this.emitState(true);
+  }
+
   public triggerAction(
-    action: 'kick' | 'pass' | 'receive',
-    skipGroupPlayback = false
+    action: FootballOneShotState,
+    skipGroupPlayback = false,
+    options?: { autoFeedBall?: boolean }
   ): void {
     const primary = this.getPrimaryActor();
     if (!primary) return;
 
+    const spec = MOTION_LAB_ACTION_BY_ID[action];
     const st = primary.getAgentState();
+    const isLegacyKickPassReceive = action === 'kick' || action === 'pass' || action === 'receive';
+
+    if (options?.autoFeedBall && spec?.incomingBall) {
+      const scenario = this.scenarioEngine.getScenario();
+      const launch = computeIncomingBallLaunch({
+        actorX: st.x,
+        actorZ: st.z,
+        actorHeadingDeg: st.headingDeg,
+        kind: spec.incomingBall,
+        bounds: scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS,
+      });
+      this.ballEngine.launchBall({
+        ...launch,
+        ballNode: this.sceneManager?.ballNode ?? null,
+        ballShadowDisc: this.sceneManager?.ballShadowDisc ?? null,
+      });
+    }
+
     const ballState = this.ballEngine.getState();
     const preferredFoot = selectPreferredStrikeFoot(
       st.headingDeg,
@@ -927,13 +1168,18 @@ export class HumanMotionEngine {
     if (action === 'receive') {
       primary.triggerProceduralReceiveCue(Math.max(0.36, triggerInfo.durationSec));
     }
-    const ballActionType = action === 'kick' ? 'shoot' : action === 'pass' ? 'pass' : 'receive';
     this.ballEngine.queueContactAction({
       actorId: primary.id,
-      actionType: ballActionType,
-      powerMps: action === 'kick' ? 21.5 : 13.5,
-      loftMps: action === 'kick' ? 3.5 : 0.35,
-      curveSpin: action === 'kick' ? (triggerInfo.foot === 'left' ? -1.8 : 1.8) : 0,
+      actionType: spec?.ballActionType ?? (action === 'kick' ? 'shoot' : action === 'pass' ? 'pass' : 'receive'),
+      animationState: isLegacyKickPassReceive ? undefined : action,
+      powerMps: spec?.powerMps ?? (action === 'kick' ? 21.5 : 13.5),
+      loftMps: spec?.loftMps ?? (action === 'kick' ? 3.5 : 0.35),
+      curveSpin:
+        action === 'kick'
+          ? triggerInfo.foot === 'left'
+            ? -1.8
+            : 1.8
+          : (spec?.curveSpin ?? 0),
       strikeFoot: triggerInfo.foot,
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
       fallbackDurationSec: triggerInfo.durationSec,
@@ -941,8 +1187,74 @@ export class HumanMotionEngine {
     this.diagnostics.log(
       'info',
       'Action',
-      `Queued "${action}" (${triggerInfo.foot}, ${triggerInfo.clipName ?? 'clip'}) · contact @${triggerInfo.contactNormalizedTime.toFixed(2)}`
+      `Queued "${action}" [${spec?.provenance ?? 'mocap'}] (${triggerInfo.foot}, ${triggerInfo.clipName ?? 'procedural-layer'}) · contact @${triggerInfo.contactNormalizedTime.toFixed(2)}`
     );
+    this.emitState(true);
+  }
+
+  public triggerLoftedPass(): void {
+    const primary = this.getPrimaryActor();
+    if (!primary) return;
+    const st = primary.getAgentState();
+    const ballState = this.ballEngine.getState();
+    const preferredFoot = selectPreferredStrikeFoot(
+      st.headingDeg,
+      st.x,
+      st.z,
+      undefined,
+      undefined,
+      ballState.x,
+      ballState.z
+    );
+    const triggerInfo = primary.animationController.triggerOneShot('pass', false, preferredFoot);
+    this.ballEngine.queueContactAction({
+      actorId: primary.id,
+      actionType: 'pass',
+      powerMps: 16.5,
+      loftMps: 5.8,
+      curveSpin: triggerInfo.foot === 'left' ? -1.1 : 1.1,
+      strikeFoot: triggerInfo.foot,
+      contactNormalizedTime: triggerInfo.contactNormalizedTime,
+      fallbackDurationSec: triggerInfo.durationSec,
+    });
+    this.diagnostics.log('info', 'Action', `Queued lofted pass (${triggerInfo.foot}, loft 5.8m/s)`);
+    this.emitState(true);
+  }
+
+  public triggerVolley(): void {
+    this.launchIncomingBall('high', 0.44);
+    this.triggerAction('kick', false, { autoFeedBall: false });
+  }
+
+  public stopPrimaryActor(): void {
+    this.movementController.setVirtualInput({
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      sprint: false,
+      walk: false,
+      jockey: false,
+      targetWaypoint: null,
+    });
+    this.sceneManager?.setWaypointMarker(null);
+    this.diagnostics.log('info', 'Movement', 'Stop / brake command applied');
+    this.emitState(true);
+  }
+
+  public setPrimaryActorRole(role: PlayerRole): void {
+    const primary = this.getPrimaryActor();
+    if (!primary) return;
+    const isMulti = this.actors.length > 1;
+    primary.setRole(role, isMulti);
+    this.diagnostics.log('info', 'Role', `Switched primary athlete role to "${role}"`);
+    this.refreshDiagnosticsSnapshot();
+    this.emitState(true);
+  }
+
+  public setDebugOverlays(patch: Partial<DebugOverlayFlags>): void {
+    if (!this.debugOverlays) return;
+    this.debugOverlays.setFlags(patch);
     this.emitState(true);
   }
 
@@ -977,6 +1289,7 @@ export class HumanMotionEngine {
           onProgress?: (percent: number, phase: string) => void;
           durationSec?: number;
           fps?: 30 | 60;
+          aspect?: ProductionViewportAspect;
           audioBuffer?: AudioBuffer | null;
           renderOverlay?: (
             ctx: CanvasRenderingContext2D,
@@ -1001,13 +1314,21 @@ export class HumanMotionEngine {
     const scenario = this.scenarioEngine.getScenario();
     const isSinglePlayerLab = scenario.id === 'single-player-lab';
     const requestedDuration = opts.durationSec ?? scenario.durationSec ?? 6;
-    const durationSec = Math.min(40, Math.max(1, requestedDuration));
+    const durationSec = Math.min(70, Math.max(1, requestedDuration));
     const exportFps: 30 | 60 = opts.fps ?? 30;
+    const exportAspect: ProductionViewportAspect = opts.aspect ?? this.aspectMode;
+
+    // Cancel any pending debounced resize timer before synchronizing export canvas aspect
+    if (this.aspectResizeTimer !== null) {
+      clearTimeout(this.aspectResizeTimer);
+      this.aspectResizeTimer = null;
+    }
 
     // Snapshot complete preview state so BOTH completion and failure restore cleanly
     const savedPreview = {
       paused: this.paused,
       timeScale: this.timeScale,
+      aspectMode: this.aspectMode,
       scenarioTimeSec: this.scenarioEngine.getCurrentTimeSec(),
       focusActorId: this.focusActorId,
       cameraPreset: this.cameraPreset,
@@ -1021,6 +1342,9 @@ export class HumanMotionEngine {
     this.isExportingVideo = true;
     this.isReconstructingTimeline = true;
     this.scenarioStepAccumulator = 0;
+    this.aspectMode = exportAspect;
+    this.sceneManager.setAspectMode(exportAspect, this.computeCameraFocusPoint());
+    this.sceneManager.engine.resize();
     this.sceneManager.suspendLiveRenderLoop();
 
     // Freeze live Babylon animation groups so scene.render() never advances wall-clock time
@@ -1046,15 +1370,16 @@ export class HumanMotionEngine {
         ballNode: this.sceneManager.ballNode,
         ballShadowDisc: this.sceneManager.ballShadowDisc,
         bounds: exportBounds,
+        goalDimensions: scenario.goalDimensions,
         coopState: this.coopState,
         normTimeMap: this.normTimeMap,
-        onCameraCue: (cue: { preset: CameraPresetId; focusActorId?: string }) => {
+        onCameraCue: (cue: { preset: CameraPresetId; focusActorId?: string; transition?: 'cut' | 'smooth' }) => {
           this.focusActorId = cue.focusActorId ?? 'centroid';
           this.cameraPreset = cue.preset;
           this.sceneManager?.setCameraPreset(
             this.cameraPreset,
             this.computeCameraFocusPoint(),
-            true
+            cue.transition !== 'cut'
           );
         },
       };
@@ -1130,7 +1455,8 @@ export class HumanMotionEngine {
             receiver?.triggerProceduralReceiveCue(0.36);
           },
           exportBounds,
-          this.sceneManager?.ballShadowDisc ?? null
+          this.sceneManager?.ballShadowDisc ?? null,
+          scenario.goalDimensions
         );
         if (primary && stepDt > 0) {
           primary.updateAwareness([], ballAfterStep, stepDt);
@@ -1139,14 +1465,20 @@ export class HumanMotionEngine {
 
       const result = await exportHumanMotion3DVideo({
         canvas: this.canvas,
-        aspect: this.aspectMode,
+        aspect: exportAspect,
         durationSec,
         fps: exportFps,
-        filenameBase: `maydan-3d-${scenario.id}-${this.aspectMode.replace(':', 'x')}`,
+        filenameBase: `maydan-3d-${scenario.id}-${exportAspect.replace(':', 'x')}`,
         audioBuffer: opts.audioBuffer ?? null,
         signal: exportAbortController.signal,
         renderOverlay: opts.renderOverlay,
         onProgress: opts.onProgress,
+        beforeExportSync: (exportW, exportH) => {
+          if (!this.sceneManager || this.disposed) return;
+          this.sceneManager.setAspectMode(exportAspect, this.computeCameraFocusPoint());
+          this.sceneManager.setSizeForExport(exportW, exportH);
+          this.sceneManager.renderExportFrame(0);
+        },
         onFallback: () => resetDeterministicExportBaseline(),
         renderFrameAtTime: (frameIndex, frameTimeSec, frameDtSec) => {
           if (!this.sceneManager || this.disposed) return;
@@ -1193,8 +1525,13 @@ export class HumanMotionEngine {
             actor.syncAnchorTransform();
             actor.animationController.syncAnimationGroupsToState(true);
           }
-          const ball = this.ballEngine.getState();
-          this.sceneManager.ballNode.position.set(ball.x, ball.y, ball.z);
+          // Commit exact ball world position, rolling + Magnus spin rotation, and shadow disc
+          this.ballEngine.syncBallVisualTransform(
+            this.sceneManager.ballNode,
+            frameDtSec,
+            frameIndex > 0 && frameDtSec > 0,
+            this.sceneManager.ballShadowDisc
+          );
 
           // Render exact deterministic frame (triggers scene.animate at paused targetFrame + Foot IK)
           this.sceneManager.renderExportFrame(frameDtSec);
@@ -1248,6 +1585,7 @@ export class HumanMotionEngine {
               ballNode: this.sceneManager.ballNode,
               ballShadowDisc: this.sceneManager.ballShadowDisc,
               bounds: exportBounds,
+              goalDimensions: scenario.goalDimensions,
               coopState: this.coopState,
               normTimeMap: this.normTimeMap,
             },
@@ -1256,8 +1594,11 @@ export class HumanMotionEngine {
           );
         }
 
+        this.aspectMode = savedPreview.aspectMode;
         this.focusActorId = savedPreview.focusActorId;
         this.cameraPreset = savedPreview.cameraPreset;
+        this.sceneManager.setAspectMode(savedPreview.aspectMode);
+        this.sceneManager.restoreSizeAfterExport();
         this.sceneManager.restoreCameraSnapshot(savedPreview.cameraSnap);
         this.syncFootIkBudgetAndDiagnostics(true);
         this.refreshDiagnosticsSnapshot();
@@ -1304,6 +1645,8 @@ export class HumanMotionEngine {
       homeFormation: scenario.homeFormation ?? preset.defaultHomeFormation,
       awayFormation: scenario.awayFormation ?? preset.defaultAwayFormation,
       pitchDimensionsLabel: `${widthLabel}×${lengthLabel}m`,
+      primaryActorRole: this.getPrimaryActor()?.role ?? 'CM',
+      debugOverlays: this.debugOverlays?.getFlags() ?? { skeleton: false, ik: false, ballTrail: false },
     };
   }
 
@@ -1339,6 +1682,10 @@ export class HumanMotionEngine {
       this.movementController.detachKeyboard(window);
     }
     this.fallbackAnimationController.dispose();
+    this.debugOverlays?.dispose();
+    this.debugOverlays = null;
+    this.tacticalPitchOverlays?.dispose();
+    this.tacticalPitchOverlays = null;
     this.disposeAllActors();
     this.sceneManager?.dispose();
     this.sceneManager = null;

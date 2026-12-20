@@ -11,11 +11,12 @@ import {
 } from './athleteReactionMath';
 import { BallActorProxy } from './ballPhysicsMath';
 import { loadDefaultSkinnedHumanoid } from './characterAssetLoader';
-import { createPlayerTacticalBadge } from './characterRegistry';
+import { createPlayerTacticalBadge, retintActorKitMaterials } from './characterRegistry';
 import { RuntimeFootIKSolver } from './footIkSolver';
 import { FootballMotionLayer } from './footballMotionLayer';
 import { ActorAgentState, stepActorAgentLocomotion } from './locomotionMath';
 import { createProceduralFootballerRig, LoadedCharacterRig } from './proceduralFootballRig';
+import { shouldReleaseBothFeetForAction } from './motionLabActions';
 import { sanitizeSimulationDeltaSeconds } from './simulationTime';
 import {
   ActorSummarySnapshot,
@@ -46,7 +47,7 @@ export class CharacterActor {
   public readonly label: string;
   public readonly jerseyNumber: number;
   public readonly team: TeamSide;
-  public readonly role: PlayerRole;
+  public role: PlayerRole;
 
   public readonly anchorNode: TransformNode;
   public readonly animationController = new AnimationController();
@@ -54,7 +55,7 @@ export class CharacterActor {
   private readonly footballMotionLayer = new FootballMotionLayer();
 
   private rig: LoadedCharacterRig | null = null;
-  private badge: { dispose: () => void } | null = null;
+  private badge: { setVisibility?: (showRing: boolean, showOverheadPlate: boolean) => void; dispose: () => void } | null = null;
   private agentState: ActorAgentState;
   private awarenessState: AthleteAwarenessState = createInitialAthleteAwarenessState();
   private unsubContact: (() => void) | null = null;
@@ -62,6 +63,7 @@ export class CharacterActor {
   private receiveCushionTimerSec = 0;
   private receiveCushionDurationSec = 0.36;
   private goalkeeperReady = false;
+  private fallbackStridePhase = 0;
   private readonly tmpOneShotState: ReturnType<AnimationController['getActiveOneShotState']> = {
     state: null,
     foot: 'right',
@@ -92,6 +94,7 @@ export class CharacterActor {
     ballPos: { x: number; y: number; z: number } | null;
     receiveCushionWeight: number;
     isShielding: boolean;
+    releaseBothFeet?: boolean;
     stepoverCue: { foot: 'left' | 'right'; liftProgress: number } | null;
     awareness: {
       headYawDeg: number;
@@ -221,6 +224,7 @@ export class CharacterActor {
       const seqTag = (CharacterActor.nextInstanceSeq++).toString(36);
       const rig = await loadDefaultSkinnedHumanoid(this.scene, shadowGenerator, {
         team: this.team,
+        role: this.role,
         instanceTag: `${this.id}_${seqTag}`,
         includeCmuMocap: true,
       });
@@ -301,6 +305,7 @@ export class CharacterActor {
     this.awarenessState = createInitialAthleteAwarenessState();
     this.receiveCushionTimerSec = 0;
     this.goalkeeperReady = false;
+    this.fallbackStridePhase = 0;
     this.footballMotionLayer.restore();
     this.syncAnchorTransform();
     this.footIkSolver.resetState(this.rig?.skeletons[0] ?? null);
@@ -403,15 +408,16 @@ export class CharacterActor {
     turnRateDegPerSec: number;
     locomotionState: ActorAgentState['locomotionState'];
   }): void {
+    const safeNum = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
     this.agentState = {
       ...this.agentState,
-      x: params.x,
-      z: params.z,
-      vx: params.vx,
-      vz: params.vz,
-      speedMps: params.speedMps,
-      headingDeg: params.headingDeg,
-      turnRateDegPerSec: params.turnRateDegPerSec,
+      x: safeNum(params.x, this.agentState.x),
+      z: safeNum(params.z, this.agentState.z),
+      vx: safeNum(params.vx, 0),
+      vz: safeNum(params.vz, 0),
+      speedMps: Math.max(0, safeNum(params.speedMps, 0)),
+      headingDeg: safeNum(params.headingDeg, this.agentState.headingDeg),
+      turnRateDegPerSec: safeNum(params.turnRateDegPerSec, 0),
       locomotionState: params.locomotionState,
     };
     this.syncAnchorTransform();
@@ -433,6 +439,9 @@ export class CharacterActor {
         bounds,
         this.awarenessState.locomotionUrgencyScale
       );
+      if (this.agentState.speedMps > 0.1) {
+        this.fallbackStridePhase = (this.fallbackStridePhase + (this.agentState.speedMps * dt) / 2.2) % 1;
+      }
       this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
       this.animationController.update(dt, this.agentState.speedMps);
     }
@@ -458,6 +467,9 @@ export class CharacterActor {
       bounds,
       this.awarenessState.locomotionUrgencyScale
     );
+    if (this.agentState.speedMps > 0.1) {
+      this.fallbackStridePhase = (this.fallbackStridePhase + (this.agentState.speedMps * dt) / 2.2) % 1;
+    }
     this.animationController.setTargetLocomotionState(this.agentState.locomotionState, true);
     this.animationController.update(dt, this.agentState.speedMps, {
       deterministicReplay: true,
@@ -486,10 +498,17 @@ export class CharacterActor {
   }
 
   public syncAnchorTransform(): void {
-    this.anchorNode.position.x = this.agentState.x;
-    this.anchorNode.position.z = this.agentState.z;
+    const safeX = Number.isFinite(this.agentState.x) ? this.agentState.x : 0;
+    const safeZ = Number.isFinite(this.agentState.z) ? this.agentState.z : 0;
+    const safeHeadingDeg = Number.isFinite(this.agentState.headingDeg) ? this.agentState.headingDeg : 0;
+    this.agentState.x = safeX;
+    this.agentState.z = safeZ;
+    this.agentState.headingDeg = safeHeadingDeg;
+    this.anchorNode.position.x = safeX;
+    this.anchorNode.position.y = 0;
+    this.anchorNode.position.z = safeZ;
     Quaternion.RotationYawPitchRollToRef(
-      (this.agentState.headingDeg * Math.PI) / 180,
+      (safeHeadingDeg * Math.PI) / 180,
       0,
       0,
       this.tmpHeadingQuat
@@ -502,15 +521,52 @@ export class CharacterActor {
   }
 
   public applySeparationPosition(x: number, z: number, vx?: number, vz?: number): void {
-    this.agentState.x = x;
-    this.agentState.z = z;
+    const safeX = Number.isFinite(x) ? x : this.agentState.x;
+    const safeZ = Number.isFinite(z) ? z : this.agentState.z;
+    const sepDx = safeX - this.agentState.x;
+    const sepDz = safeZ - this.agentState.z;
+    this.agentState.x = safeX;
+    this.agentState.z = safeZ;
     if (vx !== undefined && vz !== undefined) {
-      this.agentState.vx = vx;
-      this.agentState.vz = vz;
-      this.agentState.speedMps = Math.hypot(vx, vz);
+      const prevSpeed = Math.max(0.5, this.agentState.speedMps);
+      const rawVx = Number.isFinite(vx) ? vx : 0;
+      const rawVz = Number.isFinite(vz) ? vz : 0;
+      const rawSpeed = Math.hypot(rawVx, rawVz);
+      // Damp separation velocity impulse so contact never creates a 1-frame speed spike or jolt
+      const maxAllowedSpeed = Math.min(8.4, prevSpeed + 1.8);
+      const scale = rawSpeed > maxAllowedSpeed && rawSpeed > 1e-4 ? maxAllowedSpeed / rawSpeed : 1.0;
+      this.agentState.vx = rawVx * scale;
+      this.agentState.vz = rawVz * scale;
+      this.agentState.speedMps = rawSpeed * scale;
+
+      const curLoc = this.agentState.locomotionState;
+      const isSpecialStance =
+        curLoc === 'jockey' || curLoc === 'backward' || curLoc === 'shield';
+      if (!isSpecialStance) {
+        const nextLoc =
+          this.agentState.speedMps < 0.25
+            ? 'idle'
+            : this.agentState.speedMps < 2.1
+              ? 'walk'
+              : this.agentState.speedMps < 5.0
+                ? 'jog'
+                : 'sprint';
+        if (nextLoc !== curLoc) {
+          this.agentState.locomotionState = nextLoc;
+          this.animationController.setTargetLocomotionState(nextLoc, true);
+        }
+      }
     }
-    this.anchorNode.position.x = x;
-    this.anchorNode.position.z = z;
+    this.anchorNode.position.x = safeX;
+    this.anchorNode.position.y = 0;
+    this.anchorNode.position.z = safeZ;
+    if (Math.hypot(sepDx, sepDz) > 0.002) {
+      this.footIkSolver.reanchorLocksAfterSeparation(sepDx, sepDz);
+    }
+  }
+
+  public setBadgeVisibility(options: { showRing: boolean; showOverheadPlate: boolean }): void {
+    this.badge?.setVisibility?.(options.showRing, options.showOverheadPlate);
   }
 
   public restorePreIKPose(): void {
@@ -519,6 +575,28 @@ export class CharacterActor {
 
   public setGoalkeeperReady(ready: boolean): void {
     this.goalkeeperReady = this.role === 'GK' && ready;
+  }
+
+  public setRole(role: PlayerRole, showOverheadBadge: boolean): void {
+    this.role = role;
+    if (role !== 'GK') {
+      this.goalkeeperReady = false;
+    } else {
+      this.goalkeeperReady = true;
+    }
+    if (this.rig) {
+      retintActorKitMaterials(this.rig.meshes, this.team, role);
+    }
+    this.badge?.dispose();
+    this.badge = createPlayerTacticalBadge({
+      scene: this.scene,
+      parent: this.anchorNode,
+      actorId: this.id,
+      jerseyNumber: this.jerseyNumber,
+      role: this.role,
+      team: this.team,
+      showOverheadBadge,
+    });
   }
 
   /** Uses the action's own clock when a full skinned rig needs the procedural goalkeeper/defender pose overlay. */
@@ -608,6 +686,7 @@ export class CharacterActor {
     this.tmpActionContext.ballPos = ballPos ?? null;
     this.tmpActionContext.receiveCushionWeight = this.getReceiveCushionWeight();
     this.tmpActionContext.isShielding = this.agentState.isShielding;
+    this.tmpActionContext.releaseBothFeet = shouldReleaseBothFeetForAction(oneShot.state);
 
     return this.footIkSolver.solvePostAnimation({
       dtSec,
@@ -643,7 +722,8 @@ export class CharacterActor {
     proxy.isShielding = this.agentState.isShielding;
     proxy.isIntercepting = this.agentState.isIntercepting;
     proxy.dribbleStyle = this.agentState.dribbleStyle ?? null;
-    proxy.stridePhase = this.animationController.getActiveNormalizedTime();
+    const animPhase = this.animationController.getActiveNormalizedTime();
+    proxy.stridePhase = animPhase > 0 ? animPhase : this.fallbackStridePhase;
     proxy.activeAction = oneShot.state;
     proxy.strikeFoot = oneShot.foot;
     proxy.actionNormalizedTime = oneShot.normalizedTime;

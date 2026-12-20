@@ -56,6 +56,19 @@ const pose = (pitchDeg = 0, yawDeg = 0, rollDeg = 0): FootballPoseEuler => ({
   yawDeg: clamp(yawDeg, -28, 28),
   rollDeg: clamp(rollDeg, -28, 28),
 });
+/** Expanded anatomically-safe limits for explicit full-body one-shot actions (dives, tackles, headers, GK overhead reach). */
+const actionPose = (
+  pitchDeg = 0,
+  yawDeg = 0,
+  rollDeg = 0,
+  maxPitch = 95,
+  maxYaw = 55,
+  maxRoll = 80
+): FootballPoseEuler => ({
+  pitchDeg: clamp(pitchDeg, -maxPitch, maxPitch),
+  yawDeg: clamp(yawDeg, -maxYaw, maxYaw),
+  rollDeg: clamp(rollDeg, -maxRoll, maxRoll),
+});
 
 /**
  * Compact additive football-specific body language layered over retargeted locomotion.
@@ -81,20 +94,45 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const actionEnvelope = Math.sin(actionProgress * Math.PI);
   const offsets: FootballPoseOffsets = {};
 
-  // Running posture is deliberately additive and restrained so it does not fight the source clip.
-  offsets.Hips = pose(run * 1.5, turn * -2.2, turn * -2.5);
-  offsets.Spine = pose(run * 3.0, turn * -3.2, turn * -1.4);
-  offsets.Spine1 = pose(run * 1.5, turn * 2.0, turn * 1.2);
-  offsets.Spine2 = pose(run * 0.7, turn * 1.4, turn * 0.7);
+  // Dynamic athletic running posture: pelvis/thoracic counter-rotation, sprint lean / brake lean-back, lively counter-arm drive.
+  const isBrakingState = input.locomotionState === 'brake';
+  const spinePitchBase = isBrakingState ? -5.8 : run * 5.6;
+  const pelvisYawCounter = -run * 4.5 * stride + turn * -3.8;
+  const spineYawCounter = run * 4.2 * stride + turn * -5.2;
+  offsets.Hips = pose(isBrakingState ? -1.8 : run * 2.6, pelvisYawCounter, turn * -4.8);
+  offsets.Spine = pose(spinePitchBase, spineYawCounter, turn * -2.2);
+  offsets.Spine1 = pose(isBrakingState ? -2.2 : run * 2.4, run * 2.2 * stride + turn * 3.0, turn * 1.8);
+  offsets.Spine2 = pose(run * 1.0, turn * 2.0, turn * 1.1);
 
-  offsets.LeftArm = pose(-run * 5.5 * stride, 0, -run * 1.5);
-  offsets.RightArm = pose(-run * 5.5 * counterStride, 0, run * 1.5);
-  offsets.LeftForeArm = pose(-run * 2.5, 0, 0);
-  offsets.RightForeArm = pose(-run * 2.5, 0, 0);
-  offsets.LeftShoulder = pose(0, 0, -run * 1.8);
-  offsets.RightShoulder = pose(0, 0, run * 1.8);
-  offsets.LeftHand = pose(run * 3, 0, -run * 1.5);
-  offsets.RightHand = pose(run * 3, 0, run * 1.5);
+  offsets.LeftArm = pose(-run * 13.5 * stride, 0, -run * 3.2);
+  offsets.RightArm = pose(-run * 13.5 * counterStride, 0, run * 3.2);
+  offsets.LeftForeArm = pose(-run * 9.5 - run * 4.0 * stride, 0, 0);
+  offsets.RightForeArm = pose(-run * 9.5 - run * 4.0 * counterStride, 0, 0);
+  offsets.LeftShoulder = pose(0, 0, -run * 2.8);
+  offsets.RightShoulder = pose(0, 0, run * 2.8);
+  offsets.LeftHand = pose(run * 4.5, 0, -run * 1.8);
+  offsets.RightHand = pose(run * 4.5, 0, run * 1.8);
+
+  // Athletic ready stance near zero speed (10-14° knee flexion, 6-8° forward torso lean, 20-28° elbow bend, subtle breathing)
+  const readyWeight = (1 - smoothstep(0.08, 1.05, speed)) * (input.activeAction ? 0.15 : 1.0);
+  if (readyWeight > 0.01 && input.role !== 'GK') {
+    const breath = Math.sin(phaseRad * 1.5);
+    const leanDeg = 6.8 + breath * 0.6;
+    const kneeDeg = 12.0 + breath * 0.8;
+    const elbowDeg = 24.0 + breath * 1.2;
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2.4 * readyWeight, offsets.Hips?.yawDeg ?? 0, offsets.Hips?.rollDeg ?? 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + leanDeg * readyWeight, offsets.Spine?.yawDeg ?? 0, (offsets.Spine?.rollDeg ?? 0) + breath * 0.5 * readyWeight);
+    offsets.LeftUpLeg = pose(5.5 * readyWeight, 0, -2.5 * readyWeight);
+    offsets.RightUpLeg = pose(5.5 * readyWeight, 0, 2.5 * readyWeight);
+    offsets.LeftLeg = pose(kneeDeg * readyWeight, 0, 0);
+    offsets.RightLeg = pose(kneeDeg * readyWeight, 0, 0);
+    offsets.LeftFoot = pose(-4.5 * readyWeight, 0, 0);
+    offsets.RightFoot = pose(-4.5 * readyWeight, 0, 0);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 6.0 * readyWeight, 0, -5.5 * readyWeight);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 6.0 * readyWeight, 0, 5.5 * readyWeight);
+    offsets.LeftForeArm = pose((offsets.LeftForeArm?.pitchDeg ?? 0) - elbowDeg * readyWeight, 0, -2.5 * readyWeight);
+    offsets.RightForeArm = pose((offsets.RightForeArm?.pitchDeg ?? 0) - elbowDeg * readyWeight, 0, 2.5 * readyWeight);
+  }
 
   // Role-aware football body language: every position keeps a distinct athletic intention.
   if (input.role === 'GK') {
@@ -103,19 +141,19 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       input.activeAction === 'goalkeeper_dive_right' ||
       input.activeAction === 'goalkeeper_claim' ||
       input.activeAction === 'goalkeeper_punch';
-    const ready = input.goalkeeperReady ? 1 : speed < 0.25 && !keeperActionActive ? 0.72 : 0.08;
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4.5 * ready, 0, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5.5 * ready, 0, 0);
-    offsets.LeftUpLeg = pose(5 * ready, 0, -8 * ready);
-    offsets.RightUpLeg = pose(5 * ready, 0, 8 * ready);
-    offsets.LeftLeg = pose(13 * ready, 0, 0);
-    offsets.RightLeg = pose(13 * ready, 0, 0);
-    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 18 * ready, 0, -14 * ready);
-    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 18 * ready, 0, 14 * ready);
-    offsets.LeftForeArm = pose(-22 * ready, 0, -5 * ready);
-    offsets.RightForeArm = pose(-22 * ready, 0, 5 * ready);
-    offsets.LeftHand = pose(5 * ready, 0, -4 * ready);
-    offsets.RightHand = pose(5 * ready, 0, 4 * ready);
+    const ready = input.goalkeeperReady ? 1 : speed < 0.25 && !keeperActionActive ? 0.78 : 0.08;
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 7.5 * ready, 0, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 8.5 * ready, 0, 0);
+    offsets.LeftUpLeg = pose(9 * ready, 0, -11 * ready);
+    offsets.RightUpLeg = pose(9 * ready, 0, 11 * ready);
+    offsets.LeftLeg = pose(18 * ready, 0, 0);
+    offsets.RightLeg = pose(18 * ready, 0, 0);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 24 * ready, 0, -18 * ready);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 24 * ready, 0, 18 * ready);
+    offsets.LeftForeArm = pose(-28 * ready, 0, -8 * ready);
+    offsets.RightForeArm = pose(-28 * ready, 0, 8 * ready);
+    offsets.LeftHand = pose(6 * ready, 0, -5 * ready);
+    offsets.RightHand = pose(6 * ready, 0, 5 * ready);
   } else if (input.role === 'CB' || input.role === 'RB' || input.role === 'LB' || input.role === 'CDM') {
     // Defensive roles stay compact and side-on to scan lanes and protect the central channel.
     const openSide = input.role === 'LB' ? -1 : input.role === 'RB' ? 1 : 0;
@@ -132,25 +170,25 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 1.2, 0, 1.5);
   } else if (input.role === 'RW' || input.role === 'LW') {
     const flank = input.role === 'RW' ? 1 : -1;
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 1.2, 0, flank * run * 1.8);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 2.2, 0, -flank * run * 2.4);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 1.2, offsets.Hips?.yawDeg ?? 0, (offsets.Hips?.rollDeg ?? 0) + flank * run * 1.8);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 2.2, offsets.Spine?.yawDeg ?? 0, (offsets.Spine?.rollDeg ?? 0) - flank * run * 2.4);
     offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - run * 1.2, 0, -flank * 2);
     offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - run * 1.2, 0, flank * 2);
   } else if (input.role === 'ST') {
-    // Striker acceleration posture: forward intent with compact arms and a stable pelvis.
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 2.4, 0, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 3.2, 0, 0);
+    // Striker acceleration posture: forward intent with compact arms while preserving stride counter-twist.
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + run * 2.4, offsets.Hips?.yawDeg ?? 0, offsets.Hips?.rollDeg ?? 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + run * 3.2, offsets.Spine?.yawDeg ?? 0, offsets.Spine?.rollDeg ?? 0);
     offsets.LeftForeArm = pose((offsets.LeftForeArm?.pitchDeg ?? 0) - run * 1.5, 0, -1.5);
     offsets.RightForeArm = pose((offsets.RightForeArm?.pitchDeg ?? 0) - run * 1.5, 0, 1.5);
   }
 
-  // Every hard change of heading uses a small opposing trunk counter-rotation and planted-foot roll.
+  // Every hard change of heading uses crisp opposing trunk counter-rotation, banking roll, and planted-foot edge.
   if (Math.abs(turn) > 0.08) {
-    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, -turn * 2.8, -turn * 1.6);
-    offsets.Spine = pose(offsets.Spine?.pitchDeg ?? 0, turn * 4.2, turn * 2.1);
-    offsets.Spine1 = pose(offsets.Spine1?.pitchDeg ?? 0, turn * 1.8, turn * 0.8);
-    offsets.LeftFoot = pose(0, 0, turn > 0 ? -turn * 2.8 : -turn * 1.2);
-    offsets.RightFoot = pose(0, 0, turn < 0 ? -turn * 2.8 : -turn * 1.2);
+    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, -turn * 4.2, -turn * 4.6);
+    offsets.Spine = pose(offsets.Spine?.pitchDeg ?? 0, turn * 6.5, turn * 4.0);
+    offsets.Spine1 = pose(offsets.Spine1?.pitchDeg ?? 0, turn * 2.8, turn * 1.6);
+    offsets.LeftFoot = pose(0, 0, turn > 0 ? -turn * 3.8 : -turn * 1.6);
+    offsets.RightFoot = pose(0, 0, turn < 0 ? -turn * 3.8 : -turn * 1.6);
   }
 
   // Tactical defensive base: low centre of mass, open hips, soft knees and balanced arms.
@@ -194,14 +232,14 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     }
   }
 
-  // Shielding turns the trunk away from the ball while keeping both arms available for balance.
+  // Shielding turns hips/trunk away from the defender while widening elbows and arms for balance.
   if (input.isShielding || input.dribbleStyle === 'shield-carry') {
-    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, -side * 4.5, offsets.Hips?.rollDeg ?? 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3, -side * 7.5, 0);
-    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 5, -side * 2, -18);
-    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 5, -side * 2, 18);
-    offsets.LeftForeArm = pose(-18, 0, -5);
-    offsets.RightForeArm = pose(-18, 0, 5);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 1.8, -side * 6.5, offsets.Hips?.rollDeg ?? 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3.8, -side * 9.5, 0);
+    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 7, -side * 2.5, -22);
+    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 7, -side * 2.5, 22);
+    offsets.LeftForeArm = pose(-24, 0, -7);
+    offsets.RightForeArm = pose(-24, 0, 7);
   }
 
   // Close-control and skill moves add foot rhythm and full-body deception without teleporting joints.
@@ -340,176 +378,221 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   // They are additive on full mocap rigs and a full procedural fallback when no authored clip exists.
   if (input.activeAction === 'goalkeeper_dive_left' || input.activeAction === 'goalkeeper_dive_right') {
     const diveSide = input.activeAction === 'goalkeeper_dive_left' ? -1 : 1;
-    const launch = smoothstep(0.02, 0.28, actionProgress);
-    const reach = launch * (1 - smoothstep(0.62, 0.8, actionProgress));
-    const brace = smoothstep(0.56, 0.7, actionProgress) * (1 - smoothstep(0.9, 0.99, actionProgress));
-    const recovery = smoothstep(0.66, 0.94, actionProgress) * (1 - smoothstep(0.97, 1, actionProgress));
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 8 * reach + 4 * recovery, 0, diveSide * (23 * reach + 5 * brace));
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 5 * reach - 7 * brace + 3 * recovery, -diveSide * 4 * reach, -diveSide * (17 * reach + 4 * brace));
-    offsets.Spine1 = pose(2 * reach - 4 * brace + 2 * recovery, -diveSide * 3 * reach, -diveSide * 9 * reach);
-    offsets.LeftArm = pose(-24 * reach + 15 * brace, 0, diveSide < 0 ? -42 * reach - 5 * brace : -14 * reach);
-    offsets.RightArm = pose(-24 * reach + 15 * brace, 0, diveSide > 0 ? 42 * reach + 5 * brace : 14 * reach);
-    offsets.LeftForeArm = pose(-28 * reach + 24 * brace, 0, diveSide < 0 ? -14 * reach : -4 * brace);
-    offsets.RightForeArm = pose(-28 * reach + 24 * brace, 0, diveSide > 0 ? 14 * reach : 4 * brace);
-    offsets.LeftHand = pose(-8 * reach + 12 * brace, 0, diveSide < 0 ? -12 * reach : -3 * brace);
-    offsets.RightHand = pose(-8 * reach + 12 * brace, 0, diveSide > 0 ? 12 * reach : 3 * brace);
-    offsets.LeftUpLeg = pose(8 * reach + 12 * recovery, 0, -diveSide * 10 * reach);
-    offsets.RightUpLeg = pose(-6 * reach + 18 * recovery, 0, diveSide * 7 * reach);
-    offsets.LeftLeg = pose(15 * reach + 32 * recovery, 0, 0);
-    offsets.RightLeg = pose(8 * reach + 24 * recovery, 0, 0);
-    offsets.LeftFoot = pose(-12 * reach + 5 * recovery, 0, 0);
-    offsets.RightFoot = pose(-8 * reach + 5 * recovery, 0, 0);
-    offsets.Neck = pose(-3 * reach - 4 * brace + 2 * recovery, diveSide * 2 * reach, 0);
-    offsets.Head = pose(-5 * reach + 2 * recovery, -diveSide * 3 * reach, 0);
+    // Explosive launch, extended horizontal stretch across the goal mouth, soft landing brace & quick get-up.
+    const launch = smoothstep(0.0, 0.22, actionProgress);
+    const reach = launch * (1 - smoothstep(0.64, 0.84, actionProgress));
+    const brace = smoothstep(0.58, 0.74, actionProgress) * (1 - smoothstep(0.92, 0.99, actionProgress));
+    const recovery = smoothstep(0.7, 0.95, actionProgress) * (1 - smoothstep(0.97, 1, actionProgress));
+    offsets.Hips = actionPose(
+      (offsets.Hips?.pitchDeg ?? 0) + 10 * reach + 8 * recovery,
+      diveSide * 6 * reach,
+      diveSide * (78 * reach + 18 * brace)
+    );
+    // Align Spine & Spine1 WITH the horizontal dive roll (do NOT cancel Hips roll!)
+    offsets.Spine = actionPose(
+      (offsets.Spine?.pitchDeg ?? 0) + 6 * reach - 8 * brace + 6 * recovery,
+      -diveSide * 10 * reach,
+      diveSide * (12 * reach + 4 * brace)
+    );
+    offsets.Spine1 = actionPose(
+      3 * reach - 5 * brace + 3 * recovery,
+      -diveSide * 6 * reach,
+      diveSide * 6 * reach
+    );
+    offsets.LeftArm = actionPose(
+      diveSide < 0 ? -108 * reach + 16 * brace : -82 * reach + 18 * brace,
+      0,
+      diveSide < 0 ? -78 * reach - 8 * brace : -18 * reach
+    );
+    offsets.RightArm = actionPose(
+      diveSide > 0 ? -108 * reach + 16 * brace : -82 * reach + 18 * brace,
+      0,
+      diveSide > 0 ? 78 * reach + 8 * brace : 18 * reach
+    );
+    offsets.LeftForeArm = actionPose(-8 * reach + 30 * brace, 0, diveSide < 0 ? -10 * reach : -6 * brace);
+    offsets.RightForeArm = actionPose(-8 * reach + 30 * brace, 0, diveSide > 0 ? 10 * reach : 6 * brace);
+    offsets.LeftHand = actionPose(-14 * reach + 14 * brace, 0, diveSide < 0 ? -16 * reach : -4 * brace);
+    offsets.RightHand = actionPose(-14 * reach + 14 * brace, 0, diveSide > 0 ? 16 * reach : 4 * brace);
+    // Scissor leg extension: upper trail leg straight, lead hip slightly bent for athletic flight balance
+    offsets.LeftUpLeg = actionPose((diveSide < 0 ? -22 : 28) * reach + 18 * recovery, 0, -diveSide * 14 * reach);
+    offsets.RightUpLeg = actionPose((diveSide > 0 ? -22 : 28) * reach + 24 * recovery, 0, diveSide * 12 * reach);
+    offsets.LeftLeg = actionPose((diveSide < 0 ? 8 : 48) * reach + 42 * recovery, 0, 0);
+    offsets.RightLeg = actionPose((diveSide > 0 ? 8 : 48) * reach + 32 * recovery, 0, 0);
+    offsets.LeftFoot = actionPose(-20 * reach + 6 * recovery, 0, 0);
+    offsets.RightFoot = actionPose(-16 * reach + 6 * recovery, 0, 0);
+    offsets.Neck = actionPose(-10 * reach - 5 * brace + 3 * recovery, diveSide * 10 * reach, -diveSide * 12 * reach);
+    offsets.Head = actionPose(-12 * reach + 3 * recovery, -diveSide * 12 * reach, -diveSide * 18 * reach);
   } else if (input.activeAction === 'goalkeeper_claim') {
     const reach = Math.sin(actionProgress * Math.PI);
-    const lift = smoothstep(0.04, 0.46, actionProgress) * (1 - smoothstep(0.7, 1, actionProgress));
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 3 * reach, 0, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) - 10 * lift, 0, 0);
-    offsets.LeftArm = pose(-42 * lift, 0, -17 * lift);
-    offsets.RightArm = pose(-42 * lift, 0, 17 * lift);
-    offsets.LeftForeArm = pose(-42 * lift, 0, -4 * lift);
-    offsets.RightForeArm = pose(-42 * lift, 0, 4 * lift);
-    offsets.LeftHand = pose(18 * lift, 0, 0);
-    offsets.RightHand = pose(18 * lift, 0, 0);
-    offsets.LeftUpLeg = pose(4 * reach, 0, -7 * reach);
-    offsets.RightUpLeg = pose(4 * reach, 0, 7 * reach);
-    offsets.LeftLeg = pose(10 * reach, 0, 0);
-    offsets.RightLeg = pose(10 * reach, 0, 0);
+    const lift = smoothstep(0.04, 0.44, actionProgress) * (1 - smoothstep(0.7, 1, actionProgress));
+    offsets.Hips = actionPose((offsets.Hips?.pitchDeg ?? 0) + 4 * reach, 0, 0);
+    offsets.Spine = actionPose((offsets.Spine?.pitchDeg ?? 0) - 16 * lift, 0, 0);
+    offsets.Spine1 = actionPose(-8 * lift, 0, 0);
+    offsets.LeftArm = actionPose(-76 * lift, 0, -18 * lift);
+    offsets.RightArm = actionPose(-76 * lift, 0, 18 * lift);
+    offsets.LeftForeArm = actionPose(-32 * lift, 0, -6 * lift);
+    offsets.RightForeArm = actionPose(-32 * lift, 0, 6 * lift);
+    offsets.LeftHand = actionPose(22 * lift, 0, 0);
+    offsets.RightHand = actionPose(22 * lift, 0, 0);
+    offsets.LeftUpLeg = actionPose(12 * reach, 0, -9 * reach);
+    offsets.RightUpLeg = actionPose(12 * reach, 0, 9 * reach);
+    offsets.LeftLeg = actionPose(22 * reach, 0, 0);
+    offsets.RightLeg = actionPose(22 * reach, 0, 0);
   } else if (input.activeAction === 'goalkeeper_punch') {
     const punch = Math.sin(actionProgress * Math.PI);
-    const lift = smoothstep(0.02, 0.42, actionProgress) * (1 - smoothstep(0.74, 1, actionProgress));
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) - 5 * lift, 0, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) - 14 * lift, 0, 0);
-    offsets.LeftArm = pose(-52 * lift, 0, -20 * lift);
-    offsets.RightArm = pose(-52 * lift, 0, 20 * lift);
-    offsets.LeftForeArm = pose(-20 * lift, 0, -6 * lift);
-    offsets.RightForeArm = pose(-20 * lift, 0, 6 * lift);
-    offsets.LeftHand = pose(-10 * punch, 0, 0);
-    offsets.RightHand = pose(-10 * punch, 0, 0);
-    offsets.LeftUpLeg = pose(-5 * lift, 0, -4 * lift);
-    offsets.RightUpLeg = pose(-5 * lift, 0, 4 * lift);
+    const lift = smoothstep(0.02, 0.4, actionProgress) * (1 - smoothstep(0.74, 1, actionProgress));
+    offsets.Hips = actionPose((offsets.Hips?.pitchDeg ?? 0) - 8 * lift, 0, 0);
+    offsets.Spine = actionPose((offsets.Spine?.pitchDeg ?? 0) - 20 * lift, 0, 0);
+    offsets.Spine1 = actionPose(-10 * lift, 0, 0);
+    offsets.LeftArm = actionPose(-88 * lift, 0, -16 * lift);
+    offsets.RightArm = actionPose(-88 * lift, 0, 16 * lift);
+    offsets.LeftForeArm = actionPose(-18 * lift, 0, -6 * lift);
+    offsets.RightForeArm = actionPose(-18 * lift, 0, 6 * lift);
+    offsets.LeftHand = actionPose(-14 * punch, 0, 0);
+    offsets.RightHand = actionPose(-14 * punch, 0, 0);
+    offsets.LeftUpLeg = actionPose(-8 * lift, 0, -6 * lift);
+    offsets.RightUpLeg = actionPose(28 * lift, 0, 6 * lift);
+    offsets.RightLeg = actionPose(42 * lift, 0, 0);
   } else if (input.activeAction === 'defender_block') {
     const block = Math.sin(actionProgress * Math.PI);
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 4 * block, -side * 5 * block, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 7 * block, side * 8 * block, -side * 5 * block);
-    offsets.LeftArm = pose(-22 * block, 0, -side * 18 * block);
-    offsets.RightArm = pose(-22 * block, 0, side * 18 * block);
-    offsets.LeftForeArm = pose(-18 * block, 0, 0);
-    offsets.RightForeArm = pose(-18 * block, 0, 0);
-    offsets.LeftUpLeg = pose(side > 0 ? 18 * block : 5 * block, 0, -side * 8 * block);
-    offsets.RightUpLeg = pose(side < 0 ? 18 * block : 5 * block, 0, side * 8 * block);
-    offsets.LeftLeg = pose(18 * block, 0, 0);
-    offsets.RightLeg = pose(18 * block, 0, 0);
-    offsets.LeftFoot = pose(-10 * block, 0, 0);
-    offsets.RightFoot = pose(-10 * block, 0, 0);
+    offsets.Hips = actionPose((offsets.Hips?.pitchDeg ?? 0) + 6 * block, -side * 8 * block, 0);
+    offsets.Spine = actionPose((offsets.Spine?.pitchDeg ?? 0) + 12 * block, side * 12 * block, -side * 8 * block);
+    offsets.LeftArm = actionPose(-28 * block, 0, -side * 24 * block);
+    offsets.RightArm = actionPose(-28 * block, 0, side * 24 * block);
+    offsets.LeftForeArm = actionPose(-24 * block, 0, 0);
+    offsets.RightForeArm = actionPose(-24 * block, 0, 0);
+    offsets.LeftUpLeg = actionPose(side > 0 ? 32 * block : 8 * block, 0, -side * 12 * block);
+    offsets.RightUpLeg = actionPose(side < 0 ? 32 * block : 8 * block, 0, side * 12 * block);
+    offsets.LeftLeg = actionPose(28 * block, 0, 0);
+    offsets.RightLeg = actionPose(28 * block, 0, 0);
+    offsets.LeftFoot = actionPose(-14 * block, 0, 0);
+    offsets.RightFoot = actionPose(-14 * block, 0, 0);
   } else if (input.activeAction === 'defender_tackle_left' || input.activeAction === 'defender_tackle_right') {
     const tackleSide = input.activeAction === 'defender_tackle_left' ? -1 : 1;
-    const launch = smoothstep(0.02, 0.3, actionProgress);
-    const sweep = launch * (1 - smoothstep(0.6, 0.74, actionProgress));
+    const launch = smoothstep(0.02, 0.28, actionProgress);
+    const sweep = launch * (1 - smoothstep(0.6, 0.76, actionProgress));
     const brace = smoothstep(0.54, 0.68, actionProgress) * (1 - smoothstep(0.9, 0.99, actionProgress));
     const recovery = smoothstep(0.64, 0.94, actionProgress) * (1 - smoothstep(0.97, 1, actionProgress));
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 11 * sweep + 3 * recovery, tackleSide * (5 * sweep + 2 * brace), tackleSide * (20 * sweep + 5 * brace));
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 8 * sweep - 8 * brace + 3 * recovery, -tackleSide * 4 * sweep, tackleSide * (14 * sweep + 4 * brace));
-    offsets.Spine1 = pose(3 * sweep - 5 * brace + 2 * recovery, -tackleSide * 2 * sweep, tackleSide * 8 * sweep);
-    offsets.LeftUpLeg = pose((tackleSide < 0 ? -35 : 14) * sweep + (tackleSide < 0 ? 18 : 32) * recovery, 0, -tackleSide * 10 * sweep);
-    offsets.RightUpLeg = pose((tackleSide > 0 ? -35 : 14) * sweep + (tackleSide > 0 ? 18 : 32) * recovery, 0, tackleSide * 10 * sweep);
-    offsets.LeftLeg = pose((tackleSide < 0 ? 8 : 30) * sweep + (tackleSide < 0 ? 24 : 52) * recovery, 0, 0);
-    offsets.RightLeg = pose((tackleSide > 0 ? 8 : 30) * sweep + (tackleSide > 0 ? 24 : 52) * recovery, 0, 0);
-    offsets.LeftFoot = pose((tackleSide < 0 ? -24 : 6) * sweep + 8 * recovery, 0, 0);
-    offsets.RightFoot = pose((tackleSide > 0 ? -24 : 6) * sweep + 8 * recovery, 0, 0);
-    offsets.LeftArm = pose(-18 * sweep + 18 * brace, 0, -tackleSide * (24 * sweep + 5 * brace));
-    offsets.RightArm = pose(-18 * sweep + 18 * brace, 0, tackleSide * (24 * sweep + 5 * brace));
-    offsets.LeftForeArm = pose(-12 * sweep + 26 * brace, 0, -4 * sweep);
-    offsets.RightForeArm = pose(-12 * sweep + 26 * brace, 0, 4 * sweep);
-    offsets.LeftHand = pose(12 * brace, 0, -tackleSide * 4 * brace);
-    offsets.RightHand = pose(12 * brace, 0, tackleSide * 4 * brace);
-    offsets.Neck = pose(-3 * sweep - 5 * brace + 2 * recovery, 0, 0);
-    offsets.Head = pose(-5 * sweep + 2 * recovery, -tackleSide * 3 * sweep, 0);
+    offsets.Hips = actionPose((offsets.Hips?.pitchDeg ?? 0) + 18 * sweep + 5 * recovery, tackleSide * (12 * sweep + 4 * brace), tackleSide * (42 * sweep + 12 * brace));
+    offsets.Spine = actionPose((offsets.Spine?.pitchDeg ?? 0) + 12 * sweep - 12 * brace + 5 * recovery, -tackleSide * 8 * sweep, tackleSide * (20 * sweep + 6 * brace));
+    offsets.Spine1 = actionPose(5 * sweep - 8 * brace + 3 * recovery, -tackleSide * 4 * sweep, tackleSide * 12 * sweep);
+    offsets.LeftUpLeg = actionPose((tackleSide < 0 ? -58 : 26) * sweep + (tackleSide < 0 ? 22 : 36) * recovery, 0, -tackleSide * 16 * sweep);
+    offsets.RightUpLeg = actionPose((tackleSide > 0 ? -58 : 26) * sweep + (tackleSide > 0 ? 22 : 36) * recovery, 0, tackleSide * 16 * sweep);
+    offsets.LeftLeg = actionPose((tackleSide < 0 ? 8 : 52) * sweep + (tackleSide < 0 ? 28 : 58) * recovery, 0, 0);
+    offsets.RightLeg = actionPose((tackleSide > 0 ? 8 : 52) * sweep + (tackleSide > 0 ? 28 : 58) * recovery, 0, 0);
+    offsets.LeftFoot = actionPose((tackleSide < 0 ? -34 : 10) * sweep + 10 * recovery, 0, 0);
+    offsets.RightFoot = actionPose((tackleSide > 0 ? -34 : 10) * sweep + 10 * recovery, 0, 0);
+    offsets.LeftArm = actionPose(-24 * sweep + 26 * brace, 0, -tackleSide * (36 * sweep + 10 * brace));
+    offsets.RightArm = actionPose(-24 * sweep + 26 * brace, 0, tackleSide * (36 * sweep + 10 * brace));
+    offsets.LeftForeArm = actionPose(-18 * sweep + 34 * brace, 0, -6 * sweep);
+    offsets.RightForeArm = actionPose(-18 * sweep + 34 * brace, 0, 6 * sweep);
+    offsets.LeftHand = actionPose(16 * brace, 0, -tackleSide * 6 * brace);
+    offsets.RightHand = actionPose(16 * brace, 0, tackleSide * 6 * brace);
+    offsets.Neck = actionPose(-5 * sweep - 8 * brace + 3 * recovery, 0, 0);
+    offsets.Head = actionPose(-8 * sweep + 3 * recovery, -tackleSide * 5 * sweep, 0);
   } else if (input.activeAction === 'defender_clear') {
     const load = 1 - smoothstep(0.12, 0.48, actionProgress);
     const strike = Math.sin(Math.PI * smoothstep(0.28, 0.76, actionProgress));
     const recovery = smoothstep(0.72, 1, actionProgress);
-    offsets.Hips = pose(5 + 3 * load - 2 * recovery, -strikeSign * 4 * strike, -strikeSign * 3 * strike);
-    offsets.Spine = pose(7 + 4 * load + 3 * strike - 5 * recovery, strikeSign * 7 * strike, -strikeSign * 5 * strike);
-    offsets.Spine1 = pose(2 + 2 * strike, strikeSign * 3 * strike, -strikeSign * 2 * strike);
-    offsets.LeftArm = pose(-12 + 8 * strike, 0, -16 * strike);
-    offsets.RightArm = pose(-12 + 8 * strike, 0, 16 * strike);
+    offsets.Hips = actionPose(7 + 4 * load - 3 * recovery, -strikeSign * 8 * strike, -strikeSign * 6 * strike);
+    offsets.Spine = actionPose(9 + 6 * load + 4 * strike - 6 * recovery, strikeSign * 12 * strike, -strikeSign * 8 * strike);
+    offsets.Spine1 = actionPose(3 + 3 * strike, strikeSign * 5 * strike, -strikeSign * 3 * strike);
+    offsets.LeftArm = actionPose(-18 + 12 * strike, 0, -24 * strike);
+    offsets.RightArm = actionPose(-18 + 12 * strike, 0, 24 * strike);
     if (input.strikeFoot === 'left') {
-      offsets.RightUpLeg = pose(-5 * load + 4 * recovery, 0, 0);
-      offsets.LeftUpLeg = pose(17 * strike + 8 * recovery, 0, -4 * strike);
-      offsets.LeftLeg = pose(24 * strike + 12 * recovery, 0, 0);
-      offsets.LeftFoot = pose(-13 * strike, 0, 0);
+      offsets.RightUpLeg = actionPose(-8 * load + 6 * recovery, 0, 0);
+      offsets.LeftUpLeg = actionPose(-34 * load + 46 * strike + 10 * recovery, 0, -6 * strike);
+      offsets.LeftLeg = actionPose(44 * load + 18 * strike + 14 * recovery, 0, 0);
+      offsets.LeftFoot = actionPose(-20 * strike, 0, 0);
     } else {
-      offsets.LeftUpLeg = pose(-5 * load + 4 * recovery, 0, 0);
-      offsets.RightUpLeg = pose(17 * strike + 8 * recovery, 0, 4 * strike);
-      offsets.RightLeg = pose(24 * strike + 12 * recovery, 0, 0);
-      offsets.RightFoot = pose(-13 * strike, 0, 0);
+      offsets.LeftUpLeg = actionPose(-8 * load + 6 * recovery, 0, 0);
+      offsets.RightUpLeg = actionPose(-34 * load + 46 * strike + 10 * recovery, 0, 6 * strike);
+      offsets.RightLeg = actionPose(44 * load + 18 * strike + 14 * recovery, 0, 0);
+      offsets.RightFoot = actionPose(-20 * strike, 0, 0);
     }
   } else if (input.activeAction === 'header') {
-    const crouch = 1 - smoothstep(0.12, 0.38, actionProgress);
+    const crouch = 1 - smoothstep(0.12, 0.36, actionProgress);
     const jump = Math.sin(Math.PI * smoothstep(0.18, 0.82, actionProgress));
-    const impact = Math.exp(-Math.pow((actionProgress - 0.56) / 0.13, 2));
+    const impact = Math.exp(-Math.pow((actionProgress - 0.56) / 0.12, 2));
     const land = smoothstep(0.7, 1, actionProgress);
-    offsets.Hips = pose(5 * crouch - 2 * jump + 3 * land, 0, -side * 2 * jump);
-    offsets.Spine = pose(-8 * jump + 10 * impact + 4 * land, side * 3 * jump, 0);
-    offsets.Spine1 = pose(-4 * jump + 7 * impact + 2 * land, side * 2 * jump, 0);
-    offsets.Spine2 = pose(-2 * jump + 4 * impact, side * jump, 0);
-    offsets.Neck = pose(8 * jump - 18 * impact + 4 * land, -side * 2 * impact, 0);
-    offsets.Head = pose(5 * jump - 24 * impact + 3 * land, -side * 3 * impact, 0);
-    offsets.LeftUpLeg = pose(-12 * crouch + 18 * jump + 8 * land, 0, -4 * jump);
-    offsets.RightUpLeg = pose(-12 * crouch + 18 * jump + 8 * land, 0, 4 * jump);
-    offsets.LeftLeg = pose(22 * crouch - 18 * jump + 26 * land, 0, 0);
-    offsets.RightLeg = pose(22 * crouch - 18 * jump + 26 * land, 0, 0);
-    offsets.LeftArm = pose(-18 * jump, 0, -24 * jump);
-    offsets.RightArm = pose(-18 * jump, 0, 24 * jump);
-    offsets.LeftForeArm = pose(-12 * jump, 0, -8 * jump);
-    offsets.RightForeArm = pose(-12 * jump, 0, 8 * jump);
+    offsets.Hips = actionPose(8 * crouch - 4 * jump + 5 * land, 0, -side * 3 * jump);
+    offsets.Spine = actionPose(-16 * jump + 18 * impact + 6 * land, side * 5 * jump, 0);
+    offsets.Spine1 = actionPose(-9 * jump + 12 * impact + 3 * land, side * 3 * jump, 0);
+    offsets.Spine2 = actionPose(-4 * jump + 8 * impact, side * 2 * jump, 0);
+    offsets.Neck = actionPose(12 * jump - 26 * impact + 6 * land, -side * 4 * impact, 0);
+    offsets.Head = actionPose(10 * jump - 34 * impact + 4 * land, -side * 6 * impact, 0);
+    offsets.LeftUpLeg = actionPose(-24 * crouch + 24 * jump + 14 * land, 0, -6 * jump);
+    offsets.RightUpLeg = actionPose(-24 * crouch + 24 * jump + 14 * land, 0, 6 * jump);
+    offsets.LeftLeg = actionPose(36 * crouch - 16 * jump + 38 * land, 0, 0);
+    offsets.RightLeg = actionPose(36 * crouch - 16 * jump + 38 * land, 0, 0);
+    offsets.LeftArm = actionPose(-28 * jump, 0, -38 * jump);
+    offsets.RightArm = actionPose(-28 * jump, 0, 38 * jump);
+    offsets.LeftForeArm = actionPose(-18 * jump, 0, -10 * jump);
+    offsets.RightForeArm = actionPose(-18 * jump, 0, 10 * jump);
   } else if (input.activeAction === 'defender_intercept') {
     const step = Math.sin(actionProgress * Math.PI);
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 5 * step, side * 2 * step, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 7 * step, -side * 3 * step, 0);
-    offsets.LeftUpLeg = pose(14 * step, 0, -side * 4 * step);
-    offsets.RightUpLeg = pose(14 * step, 0, side * 4 * step);
-    offsets.LeftLeg = pose(18 * step, 0, 0);
-    offsets.RightLeg = pose(18 * step, 0, 0);
-    offsets.LeftArm = pose(-12 * step, 0, -10 * step);
-    offsets.RightArm = pose(-12 * step, 0, 10 * step);
+    offsets.Hips = actionPose((offsets.Hips?.pitchDeg ?? 0) + 7 * step, side * 4 * step, 0);
+    offsets.Spine = actionPose((offsets.Spine?.pitchDeg ?? 0) + 10 * step, -side * 5 * step, 0);
+    offsets.LeftUpLeg = actionPose(22 * step, 0, -side * 6 * step);
+    offsets.RightUpLeg = actionPose(22 * step, 0, side * 6 * step);
+    offsets.LeftLeg = actionPose(26 * step, 0, 0);
+    offsets.RightLeg = actionPose(26 * step, 0, 0);
+    offsets.LeftArm = actionPose(-16 * step, 0, -16 * step);
+    offsets.RightArm = actionPose(-16 * step, 0, 16 * step);
   }
 
-  // One-shot actions complement the source mocap with controlled counter-balance only.
+  // One-shot actions complement the source mocap with hip-drop anticipation and opposite-arm counterbalance.
   if (input.activeAction === 'kick' || input.activeAction === 'pass') {
     const preparation = 1 - smoothstep(0.16, 0.5, actionProgress);
     const followThrough = smoothstep(0.58, 0.94, actionProgress);
     const counter = strikeSign * actionEnvelope;
-    offsets.Hips = pose(offsets.Hips?.pitchDeg ?? 0, -counter * 3.2, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 2.2 * actionEnvelope, counter * 4.2, -counter * 2.2);
-    offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 4 * preparation + 3 * followThrough, 0, -7 * counter);
-    offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 4 * preparation + 3 * followThrough, 0, 7 * counter);
     const passScale = input.activeAction === 'pass' ? 0.72 : 1;
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + passScale * 1.4 * actionEnvelope, -counter * 3.2, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + passScale * 2.2 * actionEnvelope, counter * 4.2, -counter * 2.2);
+    // Plant-side opposite arm extends outward for crisp biomechanical counterbalance during driven strikes
+    const leftIsBalanceArm = input.strikeFoot === 'right';
+    const rightIsBalanceArm = input.strikeFoot === 'left';
+    offsets.Hips = pose(
+      (offsets.Hips?.pitchDeg ?? 0) + passScale * (2.2 * preparation + 1.4 * actionEnvelope),
+      -counter * 4.2,
+      -counter * 2.0 * preparation
+    );
+    offsets.Spine = pose(
+      (offsets.Spine?.pitchDeg ?? 0) + passScale * 2.8 * actionEnvelope,
+      counter * 5.2,
+      -counter * 3.0
+    );
+    offsets.LeftArm = pose(
+      (offsets.LeftArm?.pitchDeg ?? 0) - (leftIsBalanceArm ? 11.5 : 4.5) * passScale * preparation + 3 * followThrough,
+      0,
+      leftIsBalanceArm ? -16 * passScale * actionEnvelope : -6 * Math.abs(counter)
+    );
+    offsets.RightArm = pose(
+      (offsets.RightArm?.pitchDeg ?? 0) - (rightIsBalanceArm ? 11.5 : 4.5) * passScale * preparation + 3 * followThrough,
+      0,
+      rightIsBalanceArm ? 16 * passScale * actionEnvelope : 6 * Math.abs(counter)
+    );
     if (input.strikeFoot === 'left') {
       offsets.RightUpLeg = pose(-3.5 * preparation, 0, 0);
       offsets.RightFoot = pose(2.5 * passScale * followThrough, 0, 0);
-      offsets.LeftToeBase = pose(4 * passScale * followThrough, 0, 0);
+      offsets.LeftToeBase = pose(4.5 * passScale * followThrough, 0, 0);
     } else {
       offsets.LeftUpLeg = pose(-3.5 * preparation, 0, 0);
       offsets.LeftFoot = pose(2.5 * passScale * followThrough, 0, 0);
-      offsets.RightToeBase = pose(4 * passScale * followThrough, 0, 0);
+      offsets.RightToeBase = pose(4.5 * passScale * followThrough, 0, 0);
     }
   } else if (input.activeAction === 'receive') {
     const cushion = actionEnvelope;
-    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 2.5 * cushion, -side * 3 * cushion, 0);
-    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 3.5 * cushion, side * 4 * cushion, 0);
-    offsets.LeftArm = pose(-7 * cushion, 0, -10 * cushion);
-    offsets.RightArm = pose(-7 * cushion, 0, 10 * cushion);
+    offsets.Hips = pose((offsets.Hips?.pitchDeg ?? 0) + 3.2 * cushion, -side * 3.8 * cushion, 0);
+    offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 4.2 * cushion, side * 4.8 * cushion, 0);
+    offsets.LeftArm = pose(-8 * cushion, 0, -12 * cushion);
+    offsets.RightArm = pose(-8 * cushion, 0, 12 * cushion);
     if (input.strikeFoot === 'left') {
-      offsets.LeftUpLeg = pose(8 * cushion, 0, 0);
-      offsets.LeftFoot = pose(-6 * cushion, 0, 0);
+      offsets.LeftUpLeg = pose(9 * cushion, 0, 0);
+      offsets.LeftLeg = pose(11 * cushion, 0, 0);
+      offsets.LeftFoot = pose(-9 * cushion, 0, 0);
     } else {
-      offsets.RightUpLeg = pose(8 * cushion, 0, 0);
-      offsets.RightFoot = pose(-6 * cushion, 0, 0);
+      offsets.RightUpLeg = pose(9 * cushion, 0, 0);
+      offsets.RightLeg = pose(11 * cushion, 0, 0);
+      offsets.RightFoot = pose(-9 * cushion, 0, 0);
     }
   }
 
@@ -570,37 +653,39 @@ export function computeFootballRootOffset(input: FootballMotionInput): { x: numb
 
   if (input.activeAction === 'goalkeeper_dive_left' || input.activeAction === 'goalkeeper_dive_right') {
     const sign = input.activeAction === 'goalkeeper_dive_left' ? -1 : 1;
-    const pushUp = smoothstep(0.62, 0.82, progress) * (1 - smoothstep(0.9, 1, progress));
+    const diveLaunch = smoothstep(0.0, 0.22, progress);
+    const diveReach = diveLaunch * (1 - smoothstep(0.72, 0.96, progress));
+    const pushUp = smoothstep(0.66, 0.84, progress) * (1 - smoothstep(0.92, 1, progress));
     return {
-      x: sign * (0.78 * reach + 0.06 * pushUp),
-      y: -0.34 * reach + 0.065 * pushUp,
-      z: 0.18 * reach + 0.035 * pushUp,
+      x: sign * (1.42 * diveReach + 0.08 * pushUp),
+      y: -0.56 * diveReach + 0.1 * pushUp,
+      z: 0.28 * diveReach + 0.04 * pushUp,
     };
   }
   if (input.activeAction === 'defender_tackle_left' || input.activeAction === 'defender_tackle_right') {
     const sign = input.activeAction === 'defender_tackle_left' ? -1 : 1;
     const pushUp = smoothstep(0.58, 0.8, progress) * (1 - smoothstep(0.9, 1, progress));
     return {
-      x: sign * (0.62 * reach + 0.055 * pushUp),
-      y: -0.28 * reach + 0.085 * pushUp,
-      z: 0.25 * reach + 0.04 * pushUp,
+      x: sign * (0.82 * reach + 0.06 * pushUp),
+      y: -0.42 * reach + 0.1 * pushUp,
+      z: 0.42 * reach + 0.05 * pushUp,
     };
   }
   if (input.activeAction === 'header') {
     const jump = Math.sin(Math.PI * smoothstep(0.18, 0.82, progress));
     const landing = smoothstep(0.72, 1, progress);
-    return { x: 0, y: 0.38 * jump - 0.025 * landing, z: 0.045 * jump };
+    return { x: 0, y: 0.56 * jump - 0.03 * landing, z: 0.08 * jump };
   }
   if (input.activeAction === 'goalkeeper_claim') {
     const arc = Math.sin(progress * Math.PI);
-    return { x: side * 0.08 * arc, y: 0.12 * arc, z: 0.08 * arc };
+    return { x: side * 0.08 * arc, y: 0.18 * arc, z: 0.08 * arc };
   }
   if (input.activeAction === 'goalkeeper_punch') {
     const arc = Math.sin(progress * Math.PI);
-    return { x: side * 0.06 * arc, y: 0.2 * arc, z: 0.06 * arc };
+    return { x: side * 0.06 * arc, y: 0.28 * arc, z: 0.08 * arc };
   }
   if (input.activeAction === 'defender_block') {
-    return { x: side * 0.08 * reach, y: -0.08 * reach, z: 0.06 * reach };
+    return { x: side * 0.1 * reach, y: -0.11 * reach, z: 0.08 * reach };
   }
   return { x: 0, y: 0, z: 0 };
 }

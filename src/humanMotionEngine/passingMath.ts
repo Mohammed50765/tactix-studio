@@ -1,5 +1,12 @@
 import { BALL_RADIUS_M, clampToPitchBounds } from './locomotionMath';
-import { MAYDAN_3D_PITCH_BOUNDS, PassLoftType, PitchZoneBounds } from './types';
+import { getGoalMouthBounds } from './stadiumSpec';
+import {
+  GoalDimensionsSpec,
+  MAYDAN_3D_PITCH_BOUNDS,
+  PassLoftType,
+  PitchZoneBounds,
+  TeamSide,
+} from './types';
 
 export interface BallisticPassInput {
   fromX: number;
@@ -29,6 +36,29 @@ export interface BallisticPassSolution {
   flightDurationSec: number;
   estimatedApexM: number;
   passLoftType: PassLoftType;
+}
+
+export interface GoalShotInput {
+  fromX: number;
+  fromZ: number;
+  shooterTeam: TeamSide;
+  targetX?: number;
+  targetY?: number;
+  explicitPowerMps?: number;
+  explicitLoftMps?: number;
+  explicitCurveSpin?: number;
+  bounds?: PitchZoneBounds;
+  goalDimensions?: GoalDimensionsSpec;
+}
+
+export interface GoalShotSolution {
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  powerMps: number;
+  loftMps: number;
+  curveSpin: number;
+  flightDurationSec: number;
 }
 
 const GRAVITY_MPS2 = 9.81;
@@ -110,9 +140,23 @@ export function isLoftedPassType(type?: PassLoftType): boolean {
 }
 
 /**
- * Closed-form + drag-compensated 3D ballistic pass solver supporting ground passes,
+ * Exact distance travelled in time T under exponential drag dv/dt = -k*v:
+ *   D = v0 * (1 - exp(-k * T)) / k
+ * Inverted for launch speed:
+ *   v0 = D * k / (1 - exp(-k * T))
+ */
+export function solveDragCompensatedSpeed(distM: number, flightSec: number, dragCoeff: number): number {
+  const safeDist = Math.max(0.1, distM);
+  const safeT = Math.max(0.08, flightSec);
+  if (dragCoeff <= 1e-4) return safeDist / safeT;
+  const factor = (1 - Math.exp(-dragCoeff * safeT)) / dragCoeff;
+  return safeDist / Math.max(0.08, factor);
+}
+
+/**
+ * Closed-form + exact drag-compensated 3D ballistic pass solver supporting ground passes,
  * one-touch layoffs, weighted through-balls, lofted chips, cross-field switches, and
- * penalty-area crosses with dynamic moving-receiver lead targeting.
+ * penalty-area crosses with dynamic moving-receiver intercept prediction.
  */
 export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolution {
   const bounds = resolveSafePitchBounds(input.bounds);
@@ -156,7 +200,7 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
   const lofted = isLoftedPassType(passLoftType) || (input.desiredApexM !== undefined && Number.isFinite(input.desiredApexM) && input.desiredApexM > 0.65);
 
   let loftMps = safeExplicitLoftMps ?? 0.22;
-  let estFlightSec = Math.max(0.25, Math.min(1.6, initialDist / 13.5));
+  let estFlightSec = Math.max(0.24, Math.min(1.8, initialDist / 12.0));
 
   if (lofted) {
     const netRiseM = Math.max(0.45, apexM - BALL_RADIUS_M);
@@ -169,20 +213,28 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
   } else {
     loftMps =
       safeExplicitLoftMps ??
-      (passLoftType === 'ground-long' ? 0.55 : passLoftType === 'ground-medium' ? 0.25 : 0.14);
+      (passLoftType === 'ground-long' ? 0.42 : passLoftType === 'ground-medium' ? 0.18 : 0.12);
+    // Choose comfortable target arrival time scaled to distance so arrival speed is cleanly controllable
+    const avgGroundSpeed =
+      passLoftType === 'ground-long'
+        ? 14.5
+        : passLoftType === 'one-touch' || passLoftType === 'wall-pass'
+          ? 12.2
+          : 11.8;
+    estFlightSec = Math.max(0.22, Math.min(1.75, initialDist / avgGroundSpeed));
   }
 
-  // Moving-receiver lead prediction (2 fixed-point passes for accurate intercept convergence)
+  // Moving-receiver intercept prediction (3 fixed-point passes for sub-decimeter convergence)
   let leadX = baseTargetX;
   let leadZ = baseTargetZ;
   if (receiver) {
     const leadWeight =
       passLoftType === 'through-ball' || passLoftType === 'loft-through'
-        ? 0.92
+        ? 0.96
         : passLoftType === 'one-touch' || passLoftType === 'wall-pass'
-          ? 0.68
-          : 0.78;
-    for (let iter = 0; iter < 2; iter++) {
+          ? 0.72
+          : 0.85;
+    for (let iter = 0; iter < 3; iter++) {
       const clamped = clampToPitchBounds(
         receiver.x + receiver.vx * estFlightSec * leadWeight,
         receiver.z + receiver.vz * estFlightSec * leadWeight,
@@ -192,9 +244,9 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
       leadZ = clamped.z;
       if (!lofted) {
         const d = Math.hypot(leadX - from.x, leadZ - from.z);
-        const speedGuess =
-          passLoftType === 'ground-long' ? 18.5 : passLoftType === 'one-touch' ? 13.5 : 14.5;
-        estFlightSec = Math.max(0.22, Math.min(1.5, d / speedGuess));
+        const avgGroundSpeed =
+          passLoftType === 'ground-long' ? 14.5 : passLoftType === 'one-touch' ? 12.2 : 11.8;
+        estFlightSec = Math.max(0.22, Math.min(1.75, d / avgGroundSpeed));
       }
     }
   } else {
@@ -212,15 +264,25 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
   if (!hasExplicitPower) {
     if (lofted) {
       // Exact exponential air-drag distance integral: D = v0 * (1 - e^{-k T}) / k
-      const dragFactor = (1 - Math.exp(-AIR_DRAG_COEFF * estFlightSec)) / AIR_DRAG_COEFF;
-      powerMps = Math.max(7.2, Math.min(27.5, finalDist / Math.max(0.25, dragFactor)));
+      powerMps = Math.max(6.8, Math.min(28.0, solveDragCompensatedSpeed(finalDist, estFlightSec, AIR_DRAG_COEFF)));
     } else {
-      // Ground pass rolls under turf drag: choose snappy speed with safe residual arrival energy (~3.5-5 m/s)
-      const arrivalResidual = passLoftType === 'through-ball' ? 2.4 : 4.2;
-      const neededStartSpeed = finalDist * TURF_DRAG_COEFF * 0.72 + arrivalResidual;
+      // Exact exponential turf-drag compensation so ball arrives precisely at (leadX, leadZ) at T=estFlightSec
+      const exactStartSpeed = solveDragCompensatedSpeed(finalDist, estFlightSec, TURF_DRAG_COEFF);
       const minFloor =
-        passLoftType === 'ground-short' || passLoftType === 'one-touch' ? 9.5 : 12.0;
-      powerMps = Math.max(minFloor, Math.min(24.5, neededStartSpeed));
+        passLoftType === 'ground-short' || passLoftType === 'one-touch' ? 9.2 : 12.0;
+      powerMps = Math.max(minFloor, Math.min(24.5, exactStartSpeed));
+      // Re-solve flight time consistent with clamped power if minFloor/max kicked in
+      const maxReach = powerMps / TURF_DRAG_COEFF;
+      if (finalDist < maxReach * 0.96) {
+        estFlightSec = -Math.log(1 - (finalDist * TURF_DRAG_COEFF) / powerMps) / TURF_DRAG_COEFF;
+      }
+    }
+  } else if (powerMps > 1) {
+    // Keep flightDurationSec physically consistent with caller-provided explicitPowerMps
+    const dragCoeff = lofted ? AIR_DRAG_COEFF : TURF_DRAG_COEFF;
+    const maxReach = powerMps / dragCoeff;
+    if (finalDist < maxReach * 0.96) {
+      estFlightSec = -Math.log(1 - (finalDist * dragCoeff) / powerMps) / dragCoeff;
     }
   }
 
@@ -230,9 +292,9 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     : 0;
   if (!hasExplicitCurveSpin) {
     if (passLoftType === 'loft-cross') {
-      curveSpin = from.x >= 0 ? -3.4 : 3.4;
+      curveSpin = from.x >= 0 ? -1.4 : 1.4;
     } else if (passLoftType === 'loft-switch') {
-      curveSpin = from.x >= 0 ? -2.1 : 2.1;
+      curveSpin = from.x >= 0 ? -0.9 : 0.9;
     }
   }
 
@@ -247,3 +309,68 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     passLoftType,
   };
 }
+
+/**
+ * Deterministic goal-bound shot solver aiming strictly inside valid goal-mouth bounds
+ * from `stadiumSpec.ts` / active `GoalDimensionsSpec` with exact vertical gravity compensation.
+ */
+export function solveGoalShot(input: GoalShotInput): GoalShotSolution {
+  const bounds = resolveSafePitchBounds(input.bounds);
+  const defendingTeam: TeamSide = input.shooterTeam === 'home' ? 'away' : 'home';
+  const goalMouth = getGoalMouthBounds(defendingTeam, bounds, input.goalDimensions);
+  const marginX = Math.min(0.45, goalMouth.halfWidthM * 0.2);
+  const maxSafeX = Math.max(0.25, goalMouth.halfWidthM - marginX);
+  const minSafeY = BALL_RADIUS_M + 0.18;
+  const maxSafeY = Math.max(minSafeY + 0.2, goalMouth.heightM - 0.35);
+
+  const fromX = finiteOr(input.fromX, 0);
+  const fromZ = finiteOr(input.fromZ, 0);
+
+  // Pick clean corner-biased target inside valid goal mouth bounds
+  const rawTargetX = input.targetX !== undefined && Number.isFinite(input.targetX)
+    ? input.targetX
+    : (fromX >= 0 ? -maxSafeX * 0.52 : maxSafeX * 0.52);
+  const targetX = clampFinite(rawTargetX, -maxSafeX, maxSafeX);
+  const targetY = clampFinite(finiteOr(input.targetY, Math.min(1.15, maxSafeY)), minSafeY, maxSafeY);
+  const targetZ = goalMouth.goalLineZ + goalMouth.outwardSignZ * 0.05;
+
+  const distM = Math.max(1.0, Math.hypot(targetX - fromX, targetZ - fromZ));
+  const powerMps = clampFinite(
+    finiteOr(input.explicitPowerMps, distM > 14 ? 24.0 : 21.0),
+    12.0,
+    30.0
+  );
+
+  // Solve approximate flight time under aerodynamic drag to compute exact vertical loft
+  const maxReach = powerMps / AIR_DRAG_COEFF;
+  const ratio = Math.min(0.95, (distM * AIR_DRAG_COEFF) / Math.max(1, powerMps));
+  const flightDurationSec = distM < maxReach
+    ? clampFinite(-Math.log(1 - ratio) / AIR_DRAG_COEFF, 0.08, 2.2)
+    : clampFinite(distM / Math.max(10, powerMps), 0.08, 2.2);
+
+  // vy required so y(T) = BALL_RADIUS_M + vy*T - 0.5*g*T^2 = targetY
+  const computedLoftMps =
+    (targetY - BALL_RADIUS_M + 0.5 * GRAVITY_MPS2 * flightDurationSec * flightDurationSec) /
+    flightDurationSec;
+  const loftMps = clampFinite(
+    computedLoftMps,
+    0.4,
+    Math.min(MAX_PASS_LOFT_MPS, Math.max(1.2, (goalMouth.heightM + 0.4) / Math.max(0.25, flightDurationSec)))
+  );
+
+  // Preserve explicit R2/finesse spin up to MAX_PASS_CURVE_SPIN so curved shots visibly bend around the keeper
+  const curveSpin = input.explicitCurveSpin !== undefined && Number.isFinite(input.explicitCurveSpin)
+    ? clampFinite(input.explicitCurveSpin, -MAX_PASS_CURVE_SPIN, MAX_PASS_CURVE_SPIN)
+    : 0;
+
+  return {
+    targetX: Number(targetX.toFixed(3)),
+    targetY: Number(targetY.toFixed(3)),
+    targetZ: Number(targetZ.toFixed(3)),
+    powerMps: Number(powerMps.toFixed(2)),
+    loftMps: Number(loftMps.toFixed(2)),
+    curveSpin: Number(curveSpin.toFixed(2)),
+    flightDurationSec: Number(flightDurationSec.toFixed(3)),
+  };
+}
+

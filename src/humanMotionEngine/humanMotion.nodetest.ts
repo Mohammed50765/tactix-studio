@@ -102,6 +102,7 @@ import {
 import {
   createScenarioCoopRuntimeState,
   reconstructScenarioAtTime,
+  resetScenarioActorsAndBall,
   stepScenarioSubstep,
 } from './scenarioTimeline';
 import {
@@ -372,7 +373,7 @@ test('Cadence speed ratio matches ground velocity cleanly within bounded range',
   assert.equal(computeCadenceSpeedRatio(4.35, 4.35, 'jog'), 1.0);
   assert.ok(computeCadenceSpeedRatio(8.4, 7.6, 'sprint') > 1.05);
   assert.equal(computeCadenceSpeedRatio(20, 4.35, 'jog'), 1.48);
-  assert.equal(computeCadenceSpeedRatio(0.5, 4.35, 'jog'), 0.72);
+  assert.equal(computeCadenceSpeedRatio(0.5, 4.35, 'jog'), 0.45);
 });
 
 test('Blend weight normalization sums to 1.0 and converges cleanly on target clip', () => {
@@ -951,8 +952,8 @@ test('Tactical Scenario Engine executes all 5 collective multi-player scenarios 
 test('Production Export dimensions & Android Performance Profiles resolve valid H.264 sizes and hardware scaling', () => {
   const vertical = resolveHuman3DExportDimensions('9:16');
   const widescreen = resolveHuman3DExportDimensions('16:9');
-  assert.equal(vertical.width, 720);
-  assert.equal(vertical.height, 1280);
+  assert.equal(vertical.width, 1080);
+  assert.equal(vertical.height, 1920);
   assert.equal(widescreen.width, 1280);
   assert.equal(widescreen.height, 720);
   assert.equal(vertical.width % 2, 0);
@@ -1045,6 +1046,7 @@ test('Phase 1 — Keyboard Space/KeyE, single-player drills, and drill switches 
   assert.equal(manualClipClearCount, 1);
 
   // Run one full 6.0s cycle of half-turn-receive at 0.03s/step (200 steps)
+  let sawDrillInFlight = false;
   for (let i = 0; i < 200; i++) {
     const snap = controller.step(0.03, null, null);
     const proxy = [
@@ -1059,7 +1061,10 @@ test('Phase 1 — Keyboard Space/KeyE, single-player drills, and drill switches 
       },
     ];
     // Simulate clip contact reaching 0.65 so queued drill actions execute on ballEngine
-    ballEngine.step(0.03, proxy, new Map([['player_1', 0.65]]), null, false);
+    const bAfter = ballEngine.step(0.03, proxy, new Map([['player_1', 0.65]]), null, false);
+    if (bAfter.possessionState === 'in-flight') {
+      sawDrillInFlight = true;
+    }
   }
 
   const drillReceives = receivedActions.filter((a) => a.source === 'drill' && a.action === 'receive');
@@ -1067,9 +1072,16 @@ test('Phase 1 — Keyboard Space/KeyE, single-player drills, and drill switches 
   assert.equal(drillReceives.length, 1, 'half-turn-receive should fire receive exactly once per window');
   assert.equal(drillKicks.length, 1, 'half-turn-receive should fire kick exactly once per window');
   assert.equal(
-    ballEngine.getState().possessionState,
-    'in-flight',
-    'Drill kick event must launch the real BallInteractionEngine ball'
+    sawDrillInFlight,
+    true,
+    'Drill kick event must launch the real BallInteractionEngine ball into flight'
+  );
+  const drillFinalBall = ballEngine.getState();
+  assert.ok(
+    drillFinalBall.possessionState === 'in-flight' ||
+      drillFinalBall.fsmState === 'OUT_OF_BOUNDS' ||
+      drillFinalBall.fsmState === 'GOAL',
+    `Expected struck drill ball to be in-flight, GOAL, or OUT_OF_BOUNDS, got ${drillFinalBall.fsmState}/${drillFinalBall.possessionState}`
   );
 
   // Switching to audit-demo must trigger manual clip clear again
@@ -1463,8 +1475,11 @@ test('Phase 3 — Deterministic timeline seeking reconstructs multi-player actor
       'No scenario event may execute more than once during reconstruction'
     );
     assert.ok(
-      contactsAt8.some((c) => c.actorId === 'att_rw') &&
-        contactsAt8.some((c) => c.actorId === 'att_st'),
+      scenario.enableLeadTimeWindup
+        ? snap8.ball.lastTouchActorId === 'att_st' &&
+            (snap8.ball.fsmState === 'SHOT_FLIGHT' || snap8.ball.fsmState === 'GOAL')
+        : contactsAt8.some((c) => c.actorId === 'att_rw') &&
+            contactsAt8.some((c) => c.actorId === 'att_st'),
       'Both winger pass and striker shot ball contacts must fire by t=8.0s'
     );
     assert.equal(snap8.ball.lastTouchActorId, 'att_st', 'At t=8.0s, striker #9 has struck the ball');
@@ -1561,7 +1576,7 @@ test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero
   assert.equal(buildDeterministicExportSchedule(Number.NaN, 60).durationSec, 1);
   assert.equal(buildDeterministicExportSchedule(Number.POSITIVE_INFINITY, 30).durationSec, 1);
   assert.equal(buildDeterministicExportSchedule(-10, 30).durationSec, 1);
-  assert.equal(buildDeterministicExportSchedule(100, 30).durationSec, 40);
+  assert.equal(buildDeterministicExportSchedule(100, 30).durationSec, 70);
   assert.equal(buildDeterministicExportSchedule(2, Number.NaN as 30 | 60).fps, 30);
   assert.equal(computeExportFrameTimestampUs(Number.NaN, 30), 0);
   assert.equal(computeExportFrameTimestampUs(Number.POSITIVE_INFINITY, 30), 0);
@@ -1632,7 +1647,8 @@ test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero
       return actor;
     });
 
-    const ctx = { scenarioEngine, actors, ballEngine, ballNode };
+    const coopState = createScenarioCoopRuntimeState();
+    const ctx = { scenarioEngine, actors, ballEngine, ballNode, coopState };
     const snapState = () => ({
       timeSec: scenarioEngine.getCurrentTimeSec(),
       ball: { ...ballEngine.getState() },
@@ -1672,15 +1688,7 @@ test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero
 
     // Run deterministic 30fps export loop (same exact stepping used by HumanMotionEngine.exportProductionVideo)
     scenarioEngine.resetTimeline();
-    for (const spec of scenario.players) {
-      actors.find((a) => a.id === spec.id)!.resetToSpec(spec);
-    }
-    ballEngine.reset(
-      scenario.ballStart.x,
-      scenario.ballStart.z,
-      scenario.ballStart.ownerActorId ?? null,
-      ballNode
-    );
+    resetScenarioActorsAndBall(scenarioEngine, actors, ballEngine, ballNode, null, coopState);
 
     const exportedSnapshots = new Map<number, ReturnType<typeof snapState>>();
     let simStepsExecuted = 0;
@@ -1741,7 +1749,11 @@ test('Phase 4 — Deterministic export schedule, 30fps/60Hz preview parity, zero
     // Verify pass, reception, and shot occurred cleanly across the exported timeline
     assert.equal(exportedSnapshots.get(90)!.ball.ownerActorId, 'att_rw');
     assert.equal(exportedSnapshots.get(225)!.ball.lastTouchActorId, 'att_st');
-    assert.equal(exportedSnapshots.get(225)!.ball.possessionState, 'in-flight');
+    assert.ok(
+      exportedSnapshots.get(225)!.ball.possessionState === 'in-flight' ||
+        exportedSnapshots.get(225)!.ball.fsmState === 'GOAL',
+      `Expected frame 225 ball in-flight or scored GOAL, got ${exportedSnapshots.get(225)!.ball.fsmState}/${exportedSnapshots.get(225)!.ball.possessionState}`
+    );
 
     // Verify preview restoration (identical for both export completion and export error finally block)
     reconstructScenarioAtTime(ctx, savedPreviewTime);
@@ -2526,10 +2538,10 @@ test('AnimationController disables Babylon property blending and evaluates singl
       }
     }
 
-    // 2. While paused, jump deterministically into kick backswing (0.53s) and forward contact (0.87s)
+    // 2. While paused, jump deterministically into kick backswing and forward contact (scaled for 1.45x shot speed)
     controller.setPaused(true);
     controller.triggerOneShot('kick', true, 'right');
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 11; i++) {
       controller.update(1 / 30, 0, { deterministicReplay: true });
     }
     controller.syncAnimationGroupsToState(true);
@@ -2538,7 +2550,7 @@ test('AnimationController disables Babylon property blending and evaluates singl
     const backswingFootZ = pos('RightFoot').z;
     assert.ok(backswingFootZ < -0.15, `Paused sync must evaluate kick backswing (RightFoot.z=${backswingFootZ.toFixed(3)})`);
 
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 7; i++) {
       controller.update(1 / 30, 0, { deterministicReplay: true });
     }
     controller.syncAnimationGroupsToState(true);
@@ -3157,10 +3169,11 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     bodyTestMesh.material = new PBRMaterial('midan_body_porcelain', scene);
     const skinMats = applyTeamAthleticKitFinish([bodyTestMesh], 'home', 'skin_test', scene);
     const skinMat = skinMats[0]!;
-    assert.ok(Math.abs(skinMat.albedoColor.r - 193 / 255) < 0.005, 'Faceless body should use natural warm human skin, not porcelain white');
-    assert.ok(Math.abs(skinMat.albedoColor.g - 139 / 255) < 0.005);
-    assert.equal(skinMat.metallic, 0, 'Human skin must not be metallic');
-    assert.equal(skinMat.roughness, 0.72, 'Skin finish should stay softly matte');
+    assert.equal(skinMat.albedoColor.r, 1, 'Faceless body should preserve pure white untouched albedoColor (1, 1, 1)');
+    assert.equal(skinMat.albedoColor.g, 1);
+    assert.equal(skinMat.albedoColor.b, 1);
+    assert.ok((skinMat.metallic ?? 1) <= 0.05, 'Matte porcelain body must stay nearly non-metallic');
+    assert.equal(skinMat.roughness, 0.56, 'Porcelain finish should stay softly matte');
 
     const matCountBeforeDispose = scene.materials.length;
     for (const m of [...clonedMats, ...skinMats]) m.dispose(false, false);

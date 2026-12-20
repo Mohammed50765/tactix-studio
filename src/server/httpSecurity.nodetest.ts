@@ -3,11 +3,15 @@ import express from 'express';
 import test from 'node:test';
 import type { NextFunction, Request, Response as ExpressResponse } from 'express';
 import {
+  ALLOWED_GEMINI_TEXT_MODELS,
+  ALLOWED_GEMINI_TTS_MODELS,
   createInMemoryRateLimiter,
+  createModelCooldownRegistry,
   isAllowedPlayerImageUrl,
   readResponseBytesLimited,
   normalizeGeminiApiKeys,
   hasOversizedTextFields,
+  resolveAllowedModel,
 } from './httpSecurity';
 
 function runLimiter(
@@ -226,4 +230,43 @@ test('API rate limiting runs before JSON body parsing', async () => {
     server.closeAllConnections();
     await closed;
   }
+});
+
+test('model allowlists reject unknown models and allow documented Gemini models', () => {
+  assert.deepEqual(
+    resolveAllowedModel('', ALLOWED_GEMINI_TEXT_MODELS, 'gemini-3.5-flash-lite'),
+    { ok: true, model: 'gemini-3.5-flash-lite' }
+  );
+  assert.deepEqual(
+    resolveAllowedModel('gemini-4-hydrogen', ALLOWED_GEMINI_TEXT_MODELS, 'gemini-3.5-flash-lite'),
+    { ok: true, model: 'gemini-4-hydrogen' }
+  );
+  assert.deepEqual(
+    resolveAllowedModel('evil/model', ALLOWED_GEMINI_TEXT_MODELS, 'gemini-3.5-flash-lite'),
+    { ok: false, rejected: 'evil/model' }
+  );
+  assert.deepEqual(
+    resolveAllowedModel('gemini-3.8-flash-tts', ALLOWED_GEMINI_TTS_MODELS, 'gemini-3.8-flash-lite-tts'),
+    { ok: true, model: 'gemini-3.8-flash-tts' }
+  );
+  assert.deepEqual(
+    resolveAllowedModel('arbitrary-model', ALLOWED_GEMINI_TTS_MODELS, 'gemini-3.8-flash-lite-tts'),
+    { ok: false, rejected: 'arbitrary-model' }
+  );
+});
+
+test('shared model cooldown registry skips cooling models until expiry or clear', () => {
+  let nowMs = 1_000;
+  const registry = createModelCooldownRegistry(() => nowMs);
+  registry.markCooldown('model-a', 5_000);
+  assert.equal(registry.isCoolingDown('model-a'), true);
+  assert.deepEqual(registry.filterAvailable(['model-a', 'model-b']), ['model-b']);
+
+  nowMs = 6_001;
+  assert.equal(registry.isCoolingDown('model-a'), false);
+  assert.deepEqual(registry.filterAvailable(['model-a', 'model-b']), ['model-a', 'model-b']);
+
+  registry.markCooldown('model-b', 10_000);
+  registry.clear('model-b');
+  assert.equal(registry.isCoolingDown('model-b'), false);
 });

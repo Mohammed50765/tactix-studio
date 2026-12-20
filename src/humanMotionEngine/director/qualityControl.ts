@@ -58,8 +58,10 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
   metrics: QualityControlReport['metrics'];
 } {
   const issues: QualityControlIssue[] = [];
-  const halfW = MAYDAN_3D_PITCH_BOUNDS.halfWidthM - 0.8;
-  const halfL = MAYDAN_3D_PITCH_BOUNDS.halfLengthM - 0.8;
+  const compiled = compileSceneGraphToScenario(graph);
+  const activeBounds = compiled.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
+  const halfW = activeBounds.halfWidthM - 0.8;
+  const halfL = activeBounds.halfLengthM - 0.8;
 
   // 1. Tactical completeness & bounds
   if (!Number.isFinite(graph.durationSec) || graph.durationSec < 2 || graph.durationSec > 45) {
@@ -203,7 +205,6 @@ function runSingleQualityAudit(graph: TacticalSceneGraph): {
   }
 
   // 3. Deterministic 60Hz Ball Contact & Possession Continuity simulation check
-  const compiled = compileSceneGraphToScenario(graph);
   const engine = new NullEngine();
   const scene = new Scene(engine);
   let minPairDist = Number.POSITIVE_INFINITY;
@@ -383,8 +384,9 @@ function repairSceneGraphOnce(
   graph: TacticalSceneGraph,
   issues: QualityControlIssue[]
 ): { repaired: TacticalSceneGraph; applied: string[] } {
-  const halfW = MAYDAN_3D_PITCH_BOUNDS.halfWidthM - 1.0;
-  const halfL = MAYDAN_3D_PITCH_BOUNDS.halfLengthM - 1.0;
+  const activeBounds = compileSceneGraphToScenario(graph).pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
+  const halfW = activeBounds.halfWidthM - 1.0;
+  const halfL = activeBounds.halfLengthM - 1.0;
   const applied: string[] = [];
 
   const safeDurationSec = Number.isFinite(graph.durationSec)

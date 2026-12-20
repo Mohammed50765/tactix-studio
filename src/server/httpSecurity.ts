@@ -232,3 +232,60 @@ export function hasOversizedTextFields(payload: unknown, maxChars = 50_000): boo
   }
   return false;
 }
+
+export const ALLOWED_GEMINI_TEXT_MODELS = new Set<string>([
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+]);
+
+export const ALLOWED_GEMINI_TTS_MODELS = new Set<string>([
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-2.5-flash-preview-tts',
+]);
+
+/** Validates requested model name against a strict allowlist (empty uses fallback). */
+export function resolveAllowedModel(
+  requested: unknown,
+  allowed: ReadonlySet<string>,
+  fallback: string
+): { ok: true; model: string } | { ok: false; rejected: string } {
+  if (typeof requested !== 'string' || !requested.trim()) {
+    return { ok: true, model: fallback };
+  }
+  const trimmed = requested.trim();
+  if (allowed.has(trimmed)) {
+    return { ok: true, model: trimmed };
+  }
+  return { ok: false, rejected: trimmed };
+}
+
+/** Shared in-memory cooldown tracker across Gemini text/TTS endpoints. */
+export function createModelCooldownRegistry(now: () => number = Date.now) {
+  const untilByModel = new Map<string, number>();
+
+  return {
+    isCoolingDown(modelName: string): boolean {
+      const until = untilByModel.get(modelName) ?? 0;
+      if (until <= now()) {
+        if (until > 0) untilByModel.delete(modelName);
+        return false;
+      }
+      return true;
+    },
+    markCooldown(modelName: string, durationMs: number): void {
+      const safeMs = Math.max(1_000, Math.floor(durationMs));
+      untilByModel.set(modelName, now() + safeMs);
+    },
+    clear(modelName: string): void {
+      untilByModel.delete(modelName);
+    },
+    filterAvailable<T extends string>(candidates: readonly T[]): T[] {
+      return candidates.filter((m) => !this.isCoolingDown(m));
+    },
+  };
+}
+

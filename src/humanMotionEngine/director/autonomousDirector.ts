@@ -1,4 +1,5 @@
 import { CMU_SOCCER_KICK_CONTACT_DELAY_SEC } from '../animationLibrary';
+import { resolveArenaFieldDimensions } from '../stadiumSpec';
 import { AnalyzedRoleSpec, FootballProductionPlan, TacticalConceptId } from './footballIntelligence';
 import {
   createSceneGraphPlayer,
@@ -553,7 +554,8 @@ export function buildAutonomousSceneGraph(plan: FootballProductionPlan): Tactica
     if (defender && shooter && sceneBeat) {
       const attacksNegativeZ = Math.cos((shooter.startHeadingDeg * Math.PI) / 180) < 0;
       const targetX = goalkeeper?.startX ?? 0;
-      const targetZ = attacksNegativeZ ? -28.5 : 28.5;
+      const goalLineZ = Math.max(10, resolveArenaFieldDimensions().pitchLengthM * 0.5 - 0.7);
+      const targetZ = attacksNegativeZ ? -goalLineZ : goalLineZ;
       const metadata = inferActionExecutionMetadata({ type: 'shoot', pace: 'jog' });
       actions.push({
         id: `scripted_block_shot_${scriptedBlock.beat.beatOrder}`,

@@ -1,6 +1,9 @@
 import {
   CameraPresetId,
+  GoalDimensionsSpec,
+  MatchFormatId,
   MAYDAN_3D_PITCH_BOUNDS,
+  PitchZoneBounds,
   PlayerRole,
   ProductionViewportAspect,
   ScenarioCameraCue,
@@ -13,7 +16,7 @@ import {
 
 export type DirectorLanguage = 'ar' | 'en';
 export type ActionExecutionSource = 'mocap-clip' | 'animation-library' | 'hybrid-clip' | 'procedural-approx';
-export type OverlayTone = 'gold' | 'crimson' | 'emerald' | 'neutral';
+export type OverlayTone = 'gold' | 'crimson' | 'emerald' | 'white' | 'neutral';
 export type OverlayPosition = 'top' | 'bottom' | 'center-low';
 
 export interface SceneGraphPlayerNode extends ScenarioPlayerSpec {
@@ -74,6 +77,50 @@ export interface SceneGraphAudioCue {
   gain: number;
 }
 
+export type SceneGraphTacticalOverlay =
+  | {
+      id: string;
+      kind: 'ring';
+      startSec: number;
+      endSec: number;
+      actorId: string;
+      radiusM?: number;
+      tone: OverlayTone;
+    }
+  | {
+      id: string;
+      kind: 'zone';
+      startSec: number;
+      endSec: number;
+      x: number;
+      z: number;
+      radiusXM: number;
+      radiusZM: number;
+      tone: OverlayTone;
+    }
+  | {
+      id: string;
+      kind: 'line';
+      startSec: number;
+      endSec: number;
+      fromActorId: string;
+      toActorId: string;
+      tone: OverlayTone;
+      dashed?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'arrow';
+      startSec: number;
+      endSec: number;
+      fromX?: number;
+      fromZ?: number;
+      fromActorId?: string;
+      toX: number;
+      toZ: number;
+      tone: OverlayTone;
+    };
+
 export interface TacticalSceneGraph {
   id: string;
   version: 1;
@@ -88,6 +135,11 @@ export interface TacticalSceneGraph {
   teachingObjectiveEn: string;
   homeFormation: string;
   awayFormation: string;
+  matchFormat?: MatchFormatId;
+  pitchBounds?: PitchZoneBounds;
+  goalDimensions?: GoalDimensionsSpec;
+  enableTeamCooperation?: boolean;
+  enableLeadTimeWindup?: boolean;
   durationSec: number;
   loop: boolean;
   ballStart: { x: number; y: number; z: number; ownerActorId: string | null };
@@ -96,6 +148,7 @@ export interface TacticalSceneGraph {
   actions: SceneGraphActionNode[];
   cameras: SceneGraphCameraShot[];
   overlays: SceneGraphOverlayCue[];
+  tacticalOverlays?: SceneGraphTacticalOverlay[];
   audioCues: SceneGraphAudioCue[];
 }
 
@@ -141,6 +194,9 @@ export function inferActionExecutionMetadata(
   if (cmd.type === 'header') {
     return { executionSource: 'procedural-approx', clipOrMethodLabel: 'MAYDAN Aerial Jump + Neck/Head Impact Pose + Head-Height Ball Impulse' };
   }
+  if (cmd.type === 'phase_reset') {
+    return { executionSource: 'procedural-approx', clipOrMethodLabel: 'Chapter Reset Cut' };
+  }
   if (cmd.type === 'shoot') {
     return { executionSource: 'mocap-clip', clipOrMethodLabel: 'CMU_Soccer_Kick (@0.634)' };
   }
@@ -182,9 +238,10 @@ export function inferActionExecutionMetadata(
 export function compileSceneGraphToScenario(
   graph: TacticalSceneGraph
 ): TacticalScenarioDefinition {
-  const halfW = MAYDAN_3D_PITCH_BOUNDS.halfWidthM - 0.6;
-  const halfL = MAYDAN_3D_PITCH_BOUNDS.halfLengthM - 0.6;
-  const safeDuration = Math.max(4, Math.min(40, Number(graph.durationSec.toFixed(2))));
+  const bounds = graph.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
+  const halfW = bounds.halfWidthM - 0.6;
+  const halfL = bounds.halfLengthM - 0.6;
+  const safeDuration = Math.max(4, Math.min(70, Number(graph.durationSec.toFixed(2))));
 
   const players: ScenarioPlayerSpec[] = graph.players.map((p) => ({
     id: p.id,
@@ -200,13 +257,16 @@ export function compileSceneGraphToScenario(
 
   const events: ScenarioEventCommand[] = [...graph.actions]
     .sort((a, b) => a.timeSec - b.timeSec || a.id.localeCompare(b.id))
-    .map((act) => ({
-      id: act.id,
-      timeSec: Math.max(0, Math.min(safeDuration - 0.05, Number(act.timeSec.toFixed(3)))),
-      actorId: act.actorId,
-      type: act.type,
-      targetX: act.targetX !== undefined ? clampCoord(act.targetX, halfW) : undefined,
-      targetZ: act.targetZ !== undefined ? clampCoord(act.targetZ, halfL) : undefined,
+    .map((act) => {
+      const isGoalStrike = act.type === 'shoot' || act.type === 'header';
+      const maxTargetZ = isGoalStrike ? bounds.halfLengthM + 0.5 : halfL;
+      return {
+        id: act.id,
+        timeSec: Math.max(0, Math.min(safeDuration - 0.05, Number(act.timeSec.toFixed(3)))),
+        actorId: act.actorId,
+        type: act.type,
+        targetX: act.targetX !== undefined ? clampCoord(act.targetX, halfW) : undefined,
+        targetZ: act.targetZ !== undefined ? clampCoord(act.targetZ, maxTargetZ) : undefined,
       targetActorId: act.targetActorId,
       pace: act.pace,
       facingDeg: act.facingDeg,
@@ -215,12 +275,15 @@ export function compileSceneGraphToScenario(
       curveSpin: act.curveSpin,
       foot: act.foot,
       direction: act.direction,
+      ready: act.ready,
       dribbleStyle: act.dribbleStyle,
       passLoftType: act.passLoftType,
       desiredApexM: act.desiredApexM,
+      positions: act.positions ? act.positions.map((p) => ({ ...p })) : undefined,
       noteAr: act.noteAr,
       noteEn: act.noteEn,
-    }));
+      };
+    });
 
   const sortedCameras = [...graph.cameras].sort((a, b) => a.timeSec - b.timeSec);
   const cameraCues: ScenarioCameraCue[] =
@@ -229,6 +292,7 @@ export function compileSceneGraphToScenario(
           timeSec: Math.max(0, Math.min(safeDuration, Number(c.timeSec.toFixed(3)))),
           preset: c.preset,
           focusActorId: c.focusActorId ?? 'centroid',
+          transition: c.transition,
           labelAr: c.labelAr,
           labelEn: c.labelEn,
         }))
@@ -278,6 +342,13 @@ export function compileSceneGraphToScenario(
     descriptionEn: graph.teachingObjectiveEn,
     durationSec: safeDuration,
     loop: graph.loop,
+    matchFormat: graph.matchFormat,
+    homeFormation: graph.homeFormation,
+    awayFormation: graph.awayFormation,
+    pitchBounds: graph.pitchBounds ? { ...graph.pitchBounds } : undefined,
+    goalDimensions: graph.goalDimensions ? { ...graph.goalDimensions } : undefined,
+    enableTeamCooperation: graph.enableTeamCooperation,
+    enableLeadTimeWindup: graph.enableLeadTimeWindup,
     ballStart: {
       x: clampCoord(graph.ballStart.x, halfW),
       y: Math.max(0.115, graph.ballStart.y || 0.115),
@@ -482,6 +553,26 @@ export function evaluateSceneGraphCameraAtTime(
     }
   }
   return active;
+}
+
+/**
+ * Pure deterministic 3D pitch tactical overlay filter at timestamp `tSec`.
+ * Used identically by Babylon.js live rendering and deterministic video export.
+ */
+export function evaluateSceneGraphTacticalOverlaysAtTime(
+  graph: TacticalSceneGraph | null,
+  timeSec: number
+): SceneGraphTacticalOverlay[] {
+  if (!graph?.tacticalOverlays || graph.tacticalOverlays.length === 0) return [];
+  const t = Math.max(0, Math.min(graph.durationSec, timeSec));
+  const atEnd = t >= graph.durationSec - 1e-4;
+  return graph.tacticalOverlays.filter((ov) => {
+    const afterStart = t >= ov.startSec - 1e-4;
+    const beforeEnd = atEnd
+      ? t <= ov.endSec + 1e-4 && ov.endSec >= graph.durationSec - 1e-2
+      : t < ov.endSec - 1e-4;
+    return afterStart && beforeEnd;
+  });
 }
 
 export function serializeSceneGraph(graph: TacticalSceneGraph): string {

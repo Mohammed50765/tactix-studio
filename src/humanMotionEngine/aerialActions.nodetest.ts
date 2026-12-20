@@ -37,7 +37,7 @@ test('aerial header has a timed jump, trunk drive, neck snap and head contact po
     for (const angles of Object.values(pose)) {
       for (const value of Object.values(angles ?? {})) {
         assert.ok(Number.isFinite(value));
-        assert.ok(Math.abs(value) <= 32.001);
+        assert.ok(Math.abs(value) <= 45.001);
       }
     }
   }

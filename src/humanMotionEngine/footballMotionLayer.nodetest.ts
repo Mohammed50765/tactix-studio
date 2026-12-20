@@ -8,6 +8,8 @@ import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { FootballMotionLayer } from './footballMotionLayer';
+import { resolveKitPalette } from './characterRegistry';
+import { MATCH_FORMAT_PRESETS } from './matchFormats';
 
 const baseInput: FootballMotionInput = {
   phase: 0.32,
@@ -408,4 +410,59 @@ test('FootballMotionLayer restores its baseline and does not accumulate additive
     scene.dispose();
     engine.dispose();
   }
+});
+
+test('actionPose allows realistic full-body range for GK dive, claim, punch, tackle, and header', () => {
+  const dive = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_left', actionProgress: 0.45,
+  });
+  const claim = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_claim', actionProgress: 0.45,
+  });
+  const punch = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_punch', actionProgress: 0.45,
+  });
+  const tackle = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'defender_tackle_left', actionProgress: 0.45,
+  });
+  const headerImpact = computeFootballMotionPose({
+    ...baseInput, role: 'ST', activeAction: 'header', actionProgress: 0.56,
+  });
+
+  assert.ok(Math.abs(dive.Hips?.rollDeg ?? 0) > 40, 'GK dive hips must roll well past legacy 28° clamp');
+  assert.ok(Math.abs(dive.LeftArm?.pitchDeg ?? 0) > 55, 'GK dive reach arm must extend past legacy 32° clamp');
+  assert.ok(Math.abs(claim.LeftArm?.pitchDeg ?? 0) > 60, 'GK claim arms must reach overhead past legacy 32° clamp');
+  assert.ok(Math.abs(punch.RightArm?.pitchDeg ?? 0) > 70, 'GK punch arms must extend overhead');
+  assert.ok(Math.abs(tackle.LeftUpLeg?.pitchDeg ?? 0) > 45, 'Sliding tackle lead leg must sweep past legacy 32° clamp');
+  assert.ok(Math.abs(headerImpact.Head?.pitchDeg ?? 0) > 15, 'Header impact must produce clear head strike snap');
+
+  const headerRootPeak = computeFootballRootOffset({
+    ...baseInput, role: 'ST', activeAction: 'header', actionProgress: 0.5,
+  });
+  assert.ok(headerRootPeak.y >= 0.35, 'Header must produce a visible airborne jump');
+
+  for (const act of ['goalkeeper_dive_left', 'goalkeeper_claim', 'goalkeeper_punch', 'defender_tackle_right', 'header'] as const) {
+    const p = computeFootballMotionPose({ ...baseInput, activeAction: act, actionProgress: 0.48 });
+    for (const [bone, angles] of Object.entries(p)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${act} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 95.001, `${act} ${bone}.${axis} exceeded anatomical safety bound`);
+      }
+    }
+  }
+});
+
+test('GK kit palette differentiates from outfield kits and 7v7 2-2-2 formation is complete', () => {
+  const homeOut = resolveKitPalette('home', 'CM');
+  const homeGk = resolveKitPalette('home', 'GK');
+  const awayOut = resolveKitPalette('away', 'ST');
+  const awayGk = resolveKitPalette('away', 'GK');
+
+  assert.notEqual(homeGk.bodyHex, homeOut.bodyHex, 'Home GK must use distinct kit color from home outfield');
+  assert.notEqual(awayGk.bodyHex, awayOut.bodyHex, 'Away GK must use distinct kit color from away outfield');
+
+  const slots222 = MATCH_FORMAT_PRESETS['7v7'].formations['2-2-2'];
+  assert.ok(slots222, '7v7 must expose 2-2-2 formation');
+  assert.equal(slots222.length, 7, '7v7 2-2-2 formation must define 7 slots');
+  assert.equal(slots222.filter((s) => s.role === 'GK').length, 1, '7v7 2-2-2 must have exactly 1 GK');
 });

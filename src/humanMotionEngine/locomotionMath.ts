@@ -1067,7 +1067,7 @@ export function resolveActorSeparations<T extends { x: number; z: number; vx?: n
       if (dist < minSeparationM) {
         const nx = dist > 0.001 ? dx / dist : 1;
         const nz = dist > 0.001 ? dz / dist : 0;
-        const push = (minSeparationM - dist) * 0.52;
+        const push = Math.min(0.14, (minSeparationM - dist) * 0.45);
         const posA = clampToPitchBounds(a.x - nx * push, a.z - nz * push, bounds);
         const posB = clampToPitchBounds(b.x + nx * push, b.z + nz * push, bounds);
         a.x = posA.x;

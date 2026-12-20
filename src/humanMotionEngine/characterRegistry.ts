@@ -56,8 +56,8 @@ export interface TeamKitPalette {
 
 export const MAYDAN_TEAM_KITS: Record<TeamSide, TeamKitPalette> = {
   home: {
-    bodyHex: '#1A2230', // Obsidian Slate Jersey/Kit
-    accentHex: '#D4AF37', // Metallic MAYDAN Gold Trim & Joints
+    bodyHex: '#1D2330', // Lifted Broadcast Obsidian Charcoal
+    accentHex: '#F5C518', // Metallic MAYDAN Gold Trim & Joints
     ringHex: '#F5C518',
     badgeBgHex: '#0F141D',
     badgeTextHex: '#F5C518',
@@ -71,18 +71,41 @@ export const MAYDAN_TEAM_KITS: Record<TeamSide, TeamKitPalette> = {
   },
 };
 
+export const MAYDAN_GK_KITS: Record<TeamSide, TeamKitPalette> = {
+  home: {
+    bodyHex: '#117A65', // Emerald Teal Goalkeeper Kit
+    accentHex: '#F5C518', // Metallic MAYDAN Gold Trim
+    ringHex: '#2ECC71',
+    badgeBgHex: '#0A2520',
+    badgeTextHex: '#F5C518',
+  },
+  away: {
+    bodyHex: '#C87F0A', // Amber Gold Away Goalkeeper Kit
+    accentHex: '#1A2230', // Obsidian Trim
+    ringHex: '#F59E0B',
+    badgeBgHex: '#291B05',
+    badgeTextHex: '#FEF3C7',
+  },
+};
+
+export function resolveKitPalette(team: TeamSide, role?: PlayerRole): TeamKitPalette {
+  return role === 'GK' ? MAYDAN_GK_KITS[team] : MAYDAN_TEAM_KITS[team];
+}
+
 /**
  * Clones and applies team-coded athletic PBR materials so multi-player instances share base geometry
- * while keeping Home (Black/Gold MIDAN) vs Away (Deep Crimson) team differentiation and preserving
- * the smooth, naturally shaded featureless body and clean white boots across all players.
+ * while keeping Home (Black/Gold MIDAN) vs Away (Deep Crimson) team differentiation, distinct
+ * Goalkeeper kits, and the iconic matte porcelain faceless body across all players.
  */
 export function applyTeamAthleticKitFinish(
   meshes: AbstractMesh[],
   team: TeamSide,
   instanceTag: string,
-  scene: Scene
+  scene: Scene,
+  role?: PlayerRole
 ): PBRMaterial[] {
-  const kit = MAYDAN_TEAM_KITS[team];
+  const isGk = role === 'GK';
+  const kit = resolveKitPalette(team, role);
   const materialCache = new Map<string, PBRMaterial>();
 
   for (const m of meshes) {
@@ -98,42 +121,77 @@ export function applyTeamAthleticKitFinish(
       const isShorts = origName.includes('shorts_kit');
       const isSocks = origName.includes('socks_kit');
 
-      const cacheKey = `${origName}_${team}_${instanceTag}`;
+      const cacheKey = `${origName}_${team}_${isGk ? 'gk' : 'of'}_${instanceTag}`;
       let cloned = materialCache.get(cacheKey);
       if (!cloned) {
         cloned = mat.clone(cacheKey) as PBRMaterial;
         if (isPorcelainBody) {
-          // Keep the deliberately blank face, but shade the full human body with natural matte skin
-          // rather than white plastic/porcelain. Existing 2K texture detail remains intact.
-          cloned.albedoColor = Color3.FromHexString('#C18B6B');
-          cloned.metallic = 0.0;
-          cloned.roughness = 0.72;
-          cloned.specularIntensity = 0.18;
-          cloned.environmentIntensity = 0.42;
-          cloned.emissiveColor = Color3.FromHexString('#000000');
+          cloned.albedoColor = new Color3(1, 1, 1);
+          cloned.emissiveColor = Color3.Black();
+          cloned.metallic = 0.02;
+          cloned.roughness = 0.56;
+          cloned.specularIntensity = 0.32;
+          cloned.clearCoat.isEnabled = false;
+          cloned.sheen.isEnabled = false;
         } else if (isBoots) {
-          cloned.albedoColor = Color3.FromHexString('#FFFFFF');
-          cloned.metallic = 0.14;
-          cloned.roughness = 0.34;
-          cloned.emissiveColor = Color3.FromHexString('#F1F5F9').scale(0.06);
+          cloned.albedoColor = new Color3(1, 1, 1);
+          cloned.emissiveColor = Color3.Black();
+          cloned.metallic = Math.min(cloned.metallic ?? 0.35, 0.45);
+          cloned.roughness = 0.28;
+          cloned.directIntensity = 1.25;
+          cloned.sheen.isEnabled = false;
+        } else if (isGk && team === 'home') {
+          // Home Goalkeeper: distinct Emerald-Teal with crisp direct-lit readability
+          if (isJersey) {
+            cloned.albedoColor = Color3.FromHexString('#1FA88A');
+            cloned.emissiveColor = Color3.FromHexString('#0D5C4B').scale(0.35);
+          } else if (isSocks) {
+            cloned.albedoColor = Color3.FromHexString('#16856D');
+            cloned.emissiveColor = Color3.FromHexString('#0A4539').scale(0.3);
+          } else if (isShorts) {
+            cloned.albedoColor = Color3.FromHexString('#122A28');
+            cloned.emissiveColor = Color3.Black();
+          }
+          cloned.metallic = Math.min(cloned.metallic ?? 0.55, 0.55);
+          cloned.directIntensity = 1.35;
+          cloned.sheen.isEnabled = false;
+        } else if (isGk && team === 'away') {
+          // Away Goalkeeper: warm Amber-Gold with dark trim
+          if (isJersey) {
+            cloned.albedoColor = Color3.FromHexString('#F0A52B');
+            cloned.emissiveColor = Color3.FromHexString('#7A4D08').scale(0.32);
+          } else if (isSocks) {
+            cloned.albedoColor = Color3.FromHexString('#D88B14');
+            cloned.emissiveColor = Color3.FromHexString('#633C06').scale(0.28);
+          } else if (isShorts) {
+            cloned.albedoColor = Color3.FromHexString('#261F14');
+            cloned.emissiveColor = Color3.Black();
+          }
+          cloned.metallic = Math.min(cloned.metallic ?? 0.55, 0.55);
+          cloned.directIntensity = 1.35;
+          cloned.sheen.isEnabled = false;
         } else if (team === 'home') {
-          // Preserve authentic black & gold MIDAN texture colors untouched
-          cloned.albedoColor = Color3.FromHexString('#FFFFFF');
-          cloned.emissiveColor = isJersey
-            ? Color3.FromHexString('#1E1B14').scale(0.18)
-            : Color3.FromHexString('#12151C').scale(0.14);
+          // PURE UNTOUCHED 2K black-and-gold kit: pure white multiplier preserves vibrant metallic gold #F5C518
+          cloned.albedoColor = new Color3(1, 1, 1);
+          cloned.emissiveColor = Color3.Black();
+          cloned.sheen.isEnabled = false;
+          cloned.metallic = Math.min(cloned.metallic ?? 0.55, 0.55);
+          cloned.directIntensity = 1.35;
         } else {
-          // Away Crimson Kit: lift dark fabric into rich crimson while preserving crest/trim legibility
+          // Away Crimson Kit: distinct crimson team differentiation without muddy dark overrides
           if (isJersey) {
             cloned.albedoColor = Color3.FromHexString('#E65363');
-            cloned.emissiveColor = Color3.FromHexString('#6E1420').scale(0.68);
+            cloned.emissiveColor = Color3.FromHexString('#6E1420').scale(0.42);
           } else if (isSocks) {
             cloned.albedoColor = Color3.FromHexString('#D94858');
-            cloned.emissiveColor = Color3.FromHexString('#5E121D').scale(0.62);
+            cloned.emissiveColor = Color3.FromHexString('#5E121D').scale(0.38);
           } else if (isShorts) {
             cloned.albedoColor = Color3.FromHexString('#7A222E');
-            cloned.emissiveColor = Color3.FromHexString('#360D14').scale(0.55);
+            cloned.emissiveColor = Color3.FromHexString('#360D14').scale(0.32);
           }
+          cloned.metallic = Math.min(cloned.metallic ?? 0.55, 0.55);
+          cloned.directIntensity = 1.35;
+          cloned.sheen.isEnabled = false;
         }
         materialCache.set(cacheKey, cloned);
       }
@@ -146,7 +204,9 @@ export function applyTeamAthleticKitFinish(
     const isBody = origName.includes('highlimbs') || origName.includes('beta');
     if (!isJoint && !isBody) continue;
 
-    const cacheKey = isJoint ? `joint_${team}_${instanceTag}` : `body_${team}_${instanceTag}`;
+    const cacheKey = isJoint
+      ? `joint_${team}_${isGk ? 'gk' : 'of'}_${instanceTag}`
+      : `body_${team}_${isGk ? 'gk' : 'of'}_${instanceTag}`;
     let cloned = materialCache.get(cacheKey);
     if (!cloned) {
       cloned = mat.clone(cacheKey) as PBRMaterial;
@@ -174,6 +234,85 @@ export function applyTeamAthleticKitFinish(
 }
 
 /**
+ * Re-tints already-cloned MIDAN or Xbot PBR materials in place when a player's role switches
+ * (e.g., toggling GK vs outfield in Motion Lab) without allocating duplicate materials.
+ */
+export function retintActorKitMaterials(
+  meshes: AbstractMesh[],
+  team: TeamSide,
+  role: PlayerRole
+): void {
+  const isGk = role === 'GK';
+  const kit = resolveKitPalette(team, role);
+  for (const m of meshes) {
+    const mat = m.material;
+    if (!(mat instanceof PBRMaterial)) continue;
+    const lower = mat.name.toLowerCase();
+    if (lower.startsWith('midan_')) {
+      const isJersey = lower.includes('jersey_kit');
+      const isShorts = lower.includes('shorts_kit');
+      const isSocks = lower.includes('socks_kit');
+      if (!isJersey && !isShorts && !isSocks) continue;
+      if (isGk && team === 'home') {
+        if (isJersey) {
+          mat.albedoColor = Color3.FromHexString('#1FA88A');
+          mat.emissiveColor = Color3.FromHexString('#0D5C4B').scale(0.35);
+        } else if (isSocks) {
+          mat.albedoColor = Color3.FromHexString('#16856D');
+          mat.emissiveColor = Color3.FromHexString('#0A4539').scale(0.3);
+        } else {
+          mat.albedoColor = Color3.FromHexString('#122A28');
+          mat.emissiveColor = Color3.Black();
+        }
+        mat.metallic = Math.min(mat.metallic ?? 0.55, 0.55);
+        mat.directIntensity = 1.35;
+        mat.sheen.isEnabled = false;
+      } else if (isGk && team === 'away') {
+        if (isJersey) {
+          mat.albedoColor = Color3.FromHexString('#F0A52B');
+          mat.emissiveColor = Color3.FromHexString('#7A4D08').scale(0.32);
+        } else if (isSocks) {
+          mat.albedoColor = Color3.FromHexString('#D88B14');
+          mat.emissiveColor = Color3.FromHexString('#633C06').scale(0.28);
+        } else {
+          mat.albedoColor = Color3.FromHexString('#261F14');
+          mat.emissiveColor = Color3.Black();
+        }
+        mat.metallic = Math.min(mat.metallic ?? 0.55, 0.55);
+        mat.directIntensity = 1.35;
+        mat.sheen.isEnabled = false;
+      } else if (team === 'home') {
+        mat.albedoColor = new Color3(1, 1, 1);
+        mat.emissiveColor = Color3.Black();
+        mat.sheen.isEnabled = false;
+        mat.metallic = Math.min(mat.metallic ?? 0.55, 0.55);
+        mat.directIntensity = 1.35;
+      } else {
+        if (isJersey) {
+          mat.albedoColor = Color3.FromHexString('#E65363');
+          mat.emissiveColor = Color3.FromHexString('#6E1420').scale(0.42);
+        } else if (isSocks) {
+          mat.albedoColor = Color3.FromHexString('#D94858');
+          mat.emissiveColor = Color3.FromHexString('#5E121D').scale(0.38);
+        } else {
+          mat.albedoColor = Color3.FromHexString('#7A222E');
+          mat.emissiveColor = Color3.FromHexString('#360D14').scale(0.32);
+        }
+        mat.metallic = Math.min(mat.metallic ?? 0.55, 0.55);
+        mat.directIntensity = 1.35;
+        mat.sheen.isEnabled = false;
+      }
+    } else if (lower.startsWith('joint_')) {
+      mat.albedoColor = Color3.FromHexString(kit.accentHex);
+      mat.emissiveColor = Color3.FromHexString(kit.accentHex).scale(0.16);
+    } else if (lower.startsWith('body_')) {
+      mat.albedoColor = Color3.FromHexString(kit.bodyHex);
+      mat.emissiveColor = Color3.FromHexString(kit.bodyHex).scale(0.11);
+    }
+  }
+}
+
+/**
  * Creates a clean, unobtrusive tactical ground halo + jersey number/role indicator
  * attached to the player's world anchor (keeps Obsidian & Gold MAYDAN broadcast identity).
  */
@@ -188,10 +327,11 @@ export function createPlayerTacticalBadge(params: {
 }): {
   groundRing: Mesh;
   overheadPlate: Mesh | null;
+  setVisibility: (showRing: boolean, showOverheadPlate: boolean) => void;
   dispose: () => void;
 } {
   const { scene, parent, actorId, jerseyNumber, role, team, showOverheadBadge } = params;
-  const kit = MAYDAN_TEAM_KITS[team];
+  const kit = resolveKitPalette(team, role);
 
   const ring = MeshBuilder.CreateTorus(
     `actor_ring_${actorId}`,
@@ -254,6 +394,10 @@ export function createPlayerTacticalBadge(params: {
   return {
     groundRing: ring,
     overheadPlate: plate,
+    setVisibility: (showRing: boolean, showOverheadPlate: boolean) => {
+      if (!ring.isDisposed()) ring.isVisible = showRing;
+      if (plate && !plate.isDisposed()) plate.isVisible = showOverheadPlate;
+    },
     dispose: () => {
       ring.dispose();
       ringMat.dispose();

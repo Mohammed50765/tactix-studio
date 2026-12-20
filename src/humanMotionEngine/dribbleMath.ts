@@ -66,21 +66,21 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
   const rightFootTouchWindow = input.rightFootTouchWindow === true;
   const leftFootTouchWindow = input.leftFootTouchWindow === true;
   const speedFrac = Math.min(1, ownerSpeedMps / 8.4);
-  const alternatingSign = leftFootTouchWindow ? -0.14 : rightFootTouchWindow ? 0.14 : 0.08;
+  const alternatingSign = leftFootTouchWindow ? -0.07 : rightFootTouchWindow ? 0.07 : 0.03;
   const turnSign =
     turnRateDegPerSec < -14 ? -1 : turnRateDegPerSec > 14 ? 1 : 0;
 
   switch (style) {
     case 'close-control':
       return {
-        desiredAheadM: 0.62 + speedFrac * 0.24,
-        touchTriggerAheadM: 0.64 + speedFrac * 0.22,
-        cooldownSec: ownerSpeedMps > 4.8 ? 0.25 : 0.29,
-        pushMultiplier: 1.2 + 0.08 * speedFrac,
-        pushAdditiveMps: 0.62,
+        desiredAheadM: 0.48 + speedFrac * 0.08,
+        touchTriggerAheadM: 0.48 + speedFrac * 0.06,
+        cooldownSec: ownerSpeedMps > 4.8 ? 0.22 : 0.26,
+        pushMultiplier: 1.12 + 0.06 * speedFrac,
+        pushAdditiveMps: 0.46,
         sideBiasM: alternatingSign,
-        curveSpin: turnSign * 1.1,
-        maxLeashM: 1.22,
+        curveSpin: turnSign * 0.9,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Close-control L/R weave dribble',
@@ -88,14 +88,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'sprint-push':
       return {
-        desiredAheadM: 1.04 + speedFrac * 0.34,
-        touchTriggerAheadM: 0.88 + speedFrac * 0.22,
-        cooldownSec: 0.34,
-        pushMultiplier: 1.32,
-        pushAdditiveMps: 0.92,
-        sideBiasM: 0.12,
+        desiredAheadM: 0.52 + speedFrac * 0.07,
+        touchTriggerAheadM: 0.50 + speedFrac * 0.05,
+        cooldownSec: 0.24,
+        pushMultiplier: 1.18,
+        pushAdditiveMps: 0.55,
+        sideBiasM: 0.04,
         curveSpin: 0,
-        maxLeashM: 1.65,
+        maxLeashM: 0.64,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Sprint push knock-ahead',
@@ -104,14 +104,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     case 'inside-cut': {
       const cutSign = turnSign !== 0 ? turnSign : -1;
       return {
-        desiredAheadM: 0.55,
-        touchTriggerAheadM: 0.59,
-        cooldownSec: 0.17,
-        pushMultiplier: 1.14,
-        pushAdditiveMps: 0.52,
-        sideBiasM: cutSign * 0.24,
-        curveSpin: cutSign * -2.2,
-        maxLeashM: 1.05,
+        desiredAheadM: 0.47,
+        touchTriggerAheadM: 0.49,
+        cooldownSec: 0.16,
+        pushMultiplier: 1.1,
+        pushAdditiveMps: 0.42,
+        sideBiasM: cutSign * 0.11,
+        curveSpin: cutSign * -1.8,
+        maxLeashM: 0.62,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Inside-foot directional cut',
@@ -121,14 +121,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     case 'outside-cut': {
       const outSign = turnSign !== 0 ? turnSign : 1;
       return {
-        desiredAheadM: 0.72 + speedFrac * 0.18,
-        touchTriggerAheadM: 0.72,
-        cooldownSec: 0.21,
-        pushMultiplier: 1.24,
-        pushAdditiveMps: 0.68,
-        sideBiasM: outSign * 0.26,
-        curveSpin: outSign * 2.0,
-        maxLeashM: 1.24,
+        desiredAheadM: 0.5 + speedFrac * 0.06,
+        touchTriggerAheadM: 0.5,
+        cooldownSec: 0.19,
+        pushMultiplier: 1.14,
+        pushAdditiveMps: 0.48,
+        sideBiasM: outSign * 0.11,
+        curveSpin: outSign * 1.6,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Outside-boot cut & burst',
@@ -138,14 +138,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     case 'body-feint': {
       const evadeSign = nearestOpponentDistM < 4.5 ? -nearestOpponentLatSign : 1;
       return {
-        desiredAheadM: 0.66 + speedFrac * 0.16,
-        touchTriggerAheadM: 0.66,
-        cooldownSec: 0.22,
-        pushMultiplier: 1.26,
-        pushAdditiveMps: 0.72,
-        sideBiasM: evadeSign * 0.28,
-        curveSpin: evadeSign * 1.8,
-        maxLeashM: 1.22,
+        desiredAheadM: 0.49 + speedFrac * 0.06,
+        touchTriggerAheadM: 0.49,
+        cooldownSec: 0.2,
+        pushMultiplier: 1.16,
+        pushAdditiveMps: 0.5,
+        sideBiasM: evadeSign * 0.12,
+        curveSpin: evadeSign * 1.4,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Body-feint evasion dribble',
@@ -153,17 +153,16 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     }
 
     case 'stepover': {
-      // Hovering foot waves over ball, then explodes onto opposite side
       const evadeSign = nearestOpponentDistM < 5.0 ? -nearestOpponentLatSign : -1;
       return {
-        desiredAheadM: 0.62 + speedFrac * 0.2,
-        touchTriggerAheadM: 0.64,
-        cooldownSec: 0.26,
-        pushMultiplier: 1.28,
-        pushAdditiveMps: 0.78,
-        sideBiasM: evadeSign * 0.3,
-        curveSpin: evadeSign * 2.1,
-        maxLeashM: 1.28,
+        desiredAheadM: 0.49 + speedFrac * 0.06,
+        touchTriggerAheadM: 0.49,
+        cooldownSec: 0.22,
+        pushMultiplier: 1.16,
+        pushAdditiveMps: 0.52,
+        sideBiasM: evadeSign * 0.12,
+        curveSpin: evadeSign * 1.6,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Stepover fake & burst',
@@ -174,14 +173,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
       const isHesitationBeat =
         stridePhase > 0.36 && stridePhase < 0.62 && ownerSpeedMps < 3.6;
       return {
-        desiredAheadM: isHesitationBeat ? 0.48 : 0.92 + speedFrac * 0.22,
-        touchTriggerAheadM: isHesitationBeat ? 0.52 : 0.78,
-        cooldownSec: isHesitationBeat ? 0.28 : 0.24,
-        pushMultiplier: isHesitationBeat ? 0.85 : 1.34,
-        pushAdditiveMps: isHesitationBeat ? 0.18 : 0.88,
-        sideBiasM: 0.08,
+        desiredAheadM: isHesitationBeat ? 0.45 : 0.54 + speedFrac * 0.05,
+        touchTriggerAheadM: isHesitationBeat ? 0.46 : 0.52,
+        cooldownSec: isHesitationBeat ? 0.24 : 0.2,
+        pushMultiplier: isHesitationBeat ? 0.88 : 1.18,
+        pushAdditiveMps: isHesitationBeat ? 0.18 : 0.54,
+        sideBiasM: 0.04,
         curveSpin: 0,
-        maxLeashM: 1.38,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Stop-and-go hesitation dribble',
@@ -190,14 +189,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'cut-inside':
       return {
-        desiredAheadM: 0.62,
-        touchTriggerAheadM: 0.64,
-        cooldownSec: 0.19,
-        pushMultiplier: 1.18,
-        pushAdditiveMps: 0.62,
-        sideBiasM: (activeRightSide ? -1 : 1) * 0.25,
-        curveSpin: (activeRightSide ? -1 : 1) * -2.2,
-        maxLeashM: 1.16,
+        desiredAheadM: 0.48,
+        touchTriggerAheadM: 0.49,
+        cooldownSec: 0.18,
+        pushMultiplier: 1.12,
+        pushAdditiveMps: 0.46,
+        sideBiasM: (activeRightSide ? -1 : 1) * 0.11,
+        curveSpin: (activeRightSide ? -1 : 1) * -1.8,
+        maxLeashM: 0.62,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Cut inside onto shooting foot',
@@ -205,14 +204,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'cut-outside':
       return {
-        desiredAheadM: 0.78 + speedFrac * 0.22,
-        touchTriggerAheadM: 0.76,
-        cooldownSec: 0.22,
-        pushMultiplier: 1.26,
-        pushAdditiveMps: 0.74,
-        sideBiasM: (activeRightSide ? 1 : -1) * 0.24,
-        curveSpin: (activeRightSide ? 1 : -1) * 1.6,
-        maxLeashM: 1.32,
+        desiredAheadM: 0.51 + speedFrac * 0.06,
+        touchTriggerAheadM: 0.5,
+        cooldownSec: 0.2,
+        pushMultiplier: 1.16,
+        pushAdditiveMps: 0.52,
+        sideBiasM: (activeRightSide ? 1 : -1) * 0.11,
+        curveSpin: (activeRightSide ? 1 : -1) * 1.4,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Cut outside into space',
@@ -220,14 +219,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'shield-carry':
       return {
-        desiredAheadM: 0.52,
-        touchTriggerAheadM: 0.56,
-        cooldownSec: 0.18,
+        desiredAheadM: 0.46,
+        touchTriggerAheadM: 0.48,
+        cooldownSec: 0.16,
         pushMultiplier: 1.04,
-        pushAdditiveMps: 0.34,
-        sideBiasM: -nearestOpponentLatSign * 0.26,
+        pushAdditiveMps: 0.26,
+        sideBiasM: -nearestOpponentLatSign * 0.12,
         curveSpin: 0,
-        maxLeashM: 0.92,
+        maxLeashM: 0.60,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Shielded close carry',
@@ -235,14 +234,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'turn-with-ball':
       return {
-        desiredAheadM: 0.52,
-        touchTriggerAheadM: 0.56,
-        cooldownSec: 0.16,
+        desiredAheadM: 0.46,
+        touchTriggerAheadM: 0.48,
+        cooldownSec: 0.15,
         pushMultiplier: 1.06,
-        pushAdditiveMps: 0.38,
-        sideBiasM: turnSign !== 0 ? turnSign * 0.14 : -0.14,
-        curveSpin: turnSign * 1.4,
-        maxLeashM: 0.95,
+        pushAdditiveMps: 0.3,
+        sideBiasM: turnSign !== 0 ? turnSign * 0.08 : -0.08,
+        curveSpin: turnSign * 1.2,
+        maxLeashM: 0.61,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Turn & spin away with ball',
@@ -251,14 +250,14 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
     case 'beat-defender': {
       const evadeSign = nearestOpponentDistM < 5.5 ? -nearestOpponentLatSign : 1;
       return {
-        desiredAheadM: 0.86 + speedFrac * 0.22,
-        touchTriggerAheadM: 0.76,
-        cooldownSec: 0.22,
-        pushMultiplier: 1.3,
-        pushAdditiveMps: 0.82,
-        sideBiasM: evadeSign * 0.3,
-        curveSpin: evadeSign * 2.1,
-        maxLeashM: 1.38,
+        desiredAheadM: 0.52 + speedFrac * 0.06,
+        touchTriggerAheadM: 0.5,
+        cooldownSec: 0.2,
+        pushMultiplier: 1.18,
+        pushAdditiveMps: 0.55,
+        sideBiasM: evadeSign * 0.12,
+        curveSpin: evadeSign * 1.6,
+        maxLeashM: 0.63,
         isHeavyKnock: false,
         heavyTouchRecoverySec: 0,
         label: 'Beat defender 1v1',
@@ -267,16 +266,16 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'heavy-touch-recover':
       return {
-        desiredAheadM: 1.68 + speedFrac * 0.55,
-        touchTriggerAheadM: 1.1,
-        cooldownSec: 0.45,
-        pushMultiplier: 1.48,
-        pushAdditiveMps: 1.25,
-        sideBiasM: 0.06,
+        desiredAheadM: 0.54 + speedFrac * 0.05,
+        touchTriggerAheadM: 0.52,
+        cooldownSec: 0.28,
+        pushMultiplier: 1.22,
+        pushAdditiveMps: 0.62,
+        sideBiasM: 0.04,
         curveSpin: 0,
-        maxLeashM: 2.35,
-        isHeavyKnock: true,
-        heavyTouchRecoverySec: 0.58,
+        maxLeashM: 0.64,
+        isHeavyKnock: false,
+        heavyTouchRecoverySec: 0,
         label: 'Heavy knock-ahead & sprint recovery',
       };
   }

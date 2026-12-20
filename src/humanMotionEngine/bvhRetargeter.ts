@@ -309,6 +309,19 @@ export function retargetParsedBvhToSkeleton(params: {
     const rotKeys = keysByCanonical.get(item.effectiveCanonical);
     if (!srcJoint || !targetNode || !rotKeys || rotKeys.length === 0) continue;
 
+    if (spec.loop && rotKeys.length >= 8) {
+      const startQuat = rotKeys[0]!.value;
+      const seamFrames = 3;
+      const lastIdx = rotKeys.length - 1;
+      for (let k = 0; k < seamFrames; k++) {
+        const idx = lastIdx - (seamFrames - 1 - k);
+        const alpha = (k + 1) / seamFrames;
+        const curr = rotKeys[idx]!.value;
+        // Hemisphere-aligned shortest-arc slerp so loop wrap never spins 360°
+        const target = Quaternion.Dot(curr, startQuat) < 0 ? startQuat.scale(-1) : startQuat;
+        rotKeys[idx]!.value = Quaternion.Slerp(curr, target, alpha).normalize();
+      }
+    }
     const rotAnim = new Animation(
       `${groupName}_${item.effectiveCanonical}_rot`,
       'rotationQuaternion',
@@ -347,13 +360,24 @@ export function retargetParsedBvhToSkeleton(params: {
       const baseSrcY = rawSamples[0]?.y ?? 0;
       const posKeys = rawSamples.map((sample) => {
         const deltaMeters = (sample.y - baseSrcY) * cmuUnitToMeters;
-        // Clamp vertical excursion conservatively to [-0.28m, +0.28m] so character stays grounded cleanly
-        const clampedDeltaM = Math.max(-0.28, Math.min(0.28, deltaMeters));
+        // Clamp vertical excursion tightly to [-0.12m, +0.14m] so BVH dip never stacks with Foot-IK drop
+        const clampedDeltaM = Math.max(-0.12, Math.min(0.14, deltaMeters));
         return {
           frame: sample.frame,
-          value: new Vector3(restPos.x, restPos.y + clampedDeltaM / parentScaleY, restPos.z),
+          // Root-lock horizontal X/Z strictly at (0, 0) relative to anchor so one-shot clips never drift/snap
+          value: new Vector3(0, restPos.y + clampedDeltaM / parentScaleY, 0),
         };
       });
+      if (spec.loop && posKeys.length >= 8) {
+        const startPos = posKeys[0]!.value;
+        const seamFrames = 3;
+        const lastIdx = posKeys.length - 1;
+        for (let k = 0; k < seamFrames; k++) {
+          const idx = lastIdx - (seamFrames - 1 - k);
+          const alpha = (k + 1) / seamFrames;
+          posKeys[idx]!.value = Vector3.Lerp(posKeys[idx]!.value, startPos, alpha);
+        }
+      }
 
       const posAnim = new Animation(
         `${groupName}_Hips_pos`,

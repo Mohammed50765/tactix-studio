@@ -7,22 +7,35 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  FileAudio,
   Film,
   Footprints,
-  Play,
+  Loader2,
+  Mic,
   Pause,
+  PencilLine,
+  Play,
   RotateCcw,
   Upload,
+  Volume2,
+  VolumeX,
   Zap,
 } from 'lucide-react';
+import { loadStoredByokKeys } from '../../factory/aiProvider';
+import { getAppBuildInfo } from '../../factory/appBuildInfo';
 import { HumanMotionEngine, HumanMotionEngineStateSnapshot } from '../HumanMotionEngine';
 import { UNAVAILABLE_FREE_MOCAP_GAPS } from '../animationLibrary';
 import { PLAYER_WORKBENCH_DRILLS } from '../locomotionMath';
+import { IncomingBallKind, MOTION_LAB_ACTIONS, MotionLabActionGroup } from '../motionLabActions';
+import { MATCH_FORMAT_PRESETS } from '../matchFormats';
 import { PERFORMANCE_PRESETS } from '../performanceProfiles';
+import { TACTICAL_SCENARIOS } from '../tacticalScenarioCatalog';
 import {
   CameraPresetId,
   FootballDrillId,
+  MatchFormatId,
   PerformanceQualityPreset,
+  PlayerRole,
   StadiumPresentationMode,
 } from '../types';
 import {
@@ -34,75 +47,48 @@ import {
   evaluateSceneGraphOverlaysAtTime,
   TacticalSceneGraph,
 } from '../director/sceneGraph';
+import {
+  VIRAL_REEL_EPISODES,
+  ViralReelEpisodeId,
+} from '../director/viralReelsEpisodes';
+import { canStartVideoExport } from '../productionExporter';
+import {
+  AI_VOICE_OPTIONS,
+  AiVoiceName,
+  decodeUploadedVoiceoverFile,
+  DEFAULT_AI_VOICE_NAME,
+  DEFAULT_ARABIC_REEL_VOICE_STYLE_PROMPT,
+  extractEpisodeVoiceoverScript,
+  generateTtsVoiceoverBuffer,
+  resolveExportVoiceoverInput,
+  VoiceoverSyncController,
+} from '../voiceoverAudio';
 import { AutonomousDirectorPanel } from './AutonomousDirectorPanel';
 
-async function fetchSingleTtsBuffer(
-  text: string,
-  language: 'ar' | 'en'
-): Promise<AudioBuffer | null> {
-  if (!text.trim()) return null;
-  try {
-    const res = await fetch('/api/maydan/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        script: text,
-        language,
-        pace: 'natural',
-      }),
-    });
-    if (!res.ok) return null;
-    const payload = (await res.json()) as {
-      ok?: boolean;
-      pcmBase64?: string;
-      sampleRate?: number;
-    };
-    if (!payload.ok || !payload.pcmBase64) return null;
-
-    const binary = atob(payload.pcmBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const pcm16 = new Int16Array(bytes.buffer);
-    const sampleRate = payload.sampleRate ?? 24000;
-    const floatData = new Float32Array(pcm16.length);
-    for (let i = 0; i < pcm16.length; i++) {
-      floatData[i] = pcm16[i]! / 32768;
-    }
-
-    if (typeof OfflineAudioContext !== 'undefined') {
-      const offline = new OfflineAudioContext(1, floatData.length, sampleRate);
-      const buf = offline.createBuffer(1, floatData.length, sampleRate);
-      buf.getChannelData(0).set(floatData);
-      return buf;
-    }
-    const ctx = new AudioContext({ sampleRate });
-    const buf = ctx.createBuffer(1, floatData.length, sampleRate);
-    buf.getChannelData(0).set(floatData);
-    void ctx.close();
-    return buf;
-  } catch {
-    return null;
-  }
-}
-
 async function fetchDirectorBeatNarrations(
-  graph: TacticalSceneGraph
+  graph: TacticalSceneGraph,
+  voiceName: AiVoiceName
 ): Promise<Array<{ startSec: number; endSec: number; buffer: AudioBuffer }>> {
   if (typeof OfflineAudioContext === 'undefined' && typeof AudioContext === 'undefined') {
     return [];
   }
+  const geminiApiKey = (loadStoredByokKeys().gemini ?? '').trim();
   const results = await Promise.all(
     graph.beats.map(async (beat) => {
       const text = (graph.language === 'ar' ? beat.narrationAr : beat.narrationEn).trim();
       if (!text) return null;
-      const buffer = await fetchSingleTtsBuffer(text, graph.language);
-      if (!buffer) return null;
+      const res = await generateTtsVoiceoverBuffer({
+        script: text,
+        language: graph.language,
+        voiceName,
+        voiceStylePrompt: graph.language === 'ar' ? DEFAULT_ARABIC_REEL_VOICE_STYLE_PROMPT : undefined,
+        geminiApiKey,
+      });
+      if (!res.ok) return null;
       return {
         startSec: beat.startSec,
         endSec: beat.endSec,
-        buffer,
+        buffer: res.buffer,
       };
     })
   );
@@ -136,20 +122,49 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<HumanMotionEngine | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceoverUploadRef = useRef<HTMLInputElement | null>(null);
+  const voiceoverCtrlRef = useRef<VoiceoverSyncController | null>(null);
+  const lastGraphIdRef = useRef<string | null>(null);
+  const lastTimelineTimeRef = useRef<number>(0);
 
   const [snapshot, setSnapshot] = useState<HumanMotionEngineStateSnapshot | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [hasUnappliedDirectorChanges, setHasUnappliedDirectorChanges] = useState(false);
+  const [exportProgressPct, setExportProgressPct] = useState(0);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportedVideo, setExportedVideo] = useState<{
+    url: string;
+    filename: string;
+    mimeType: string;
+    formatLabel: 'MP4' | 'WEBM';
+    sizeBytes: number;
+    durationSec: number;
+    audioIncluded: boolean;
+  } | null>(null);
+  const exportedVideoUrlRef = useRef<string | null>(null);
+  const [scenariosTab, setScenariosTab] = useState<'reels' | 'formats'>('reels');
+  const [, setHasUnappliedDirectorChanges] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [walkHeld, setWalkHeld] = useState(false);
   const [sprintHeld, setSprintHeld] = useState(false);
   const [jockeyHeld, setJockeyHeld] = useState(false);
 
+  // Expressive AI Voiceover state
+  const [selectedVoice, setSelectedVoice] = useState<AiVoiceName>(DEFAULT_AI_VOICE_NAME);
+  const [voiceoverScript, setVoiceoverScript] = useState('');
+  const [showScriptEditor, setShowScriptEditor] = useState(false);
+  const [voiceoverBuffer, setVoiceoverBuffer] = useState<AudioBuffer | null>(null);
+  const [voiceoverDurationSec, setVoiceoverDurationSec] = useState<number | null>(null);
+  const [isGeneratingVoice, setIsGeneratingVoice] = useState(false);
+  const [voiceoverError, setVoiceoverError] = useState<string | null>(null);
+  const [voiceoverMuted, setVoiceoverMuted] = useState(false);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const voiceCtrl = new VoiceoverSyncController();
+    voiceoverCtrlRef.current = voiceCtrl;
     const engine = new HumanMotionEngine(canvas);
     engineRef.current = engine;
     const unsubscribe = engine.subscribe((next) => {
@@ -157,10 +172,159 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     });
     return () => {
       unsubscribe();
+      voiceCtrl.dispose();
+      voiceoverCtrlRef.current = null;
+      if (exportedVideoUrlRef.current) {
+        URL.revokeObjectURL(exportedVideoUrlRef.current);
+        exportedVideoUrlRef.current = null;
+      }
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  // Auto-populate editable voiceover script when the active episode changes
+  useEffect(() => {
+    const g = snapshot?.activeSceneGraph ?? null;
+    const nextId = g?.id ?? null;
+    if (nextId && nextId !== lastGraphIdRef.current) {
+      lastGraphIdRef.current = nextId;
+      setVoiceoverScript(extractEpisodeVoiceoverScript(g, isEn ? 'en' : 'ar'));
+    }
+  }, [snapshot?.activeSceneGraph, isEn]);
+
+  // Keep voiceover controller synced 1:1 with the 3D scene timeline (play/pause/rate/loop)
+  useEffect(() => {
+    const ctrl = voiceoverCtrlRef.current;
+    if (!ctrl || !voiceoverBuffer) return;
+    ctrl.setMuted(voiceoverMuted);
+    const t = snapshot?.diagnostics?.scenario?.currentTimeSec ?? 0;
+    const jumped =
+      t < lastTimelineTimeRef.current - 0.5 ||
+      Math.abs(t - lastTimelineTimeRef.current) > 0.8;
+    lastTimelineTimeRef.current = t;
+    ctrl.syncTimeline({
+      paused: snapshot?.paused ?? false,
+      timeSec: t,
+      timeScale: snapshot?.timeScale ?? 1,
+      forceRestart: jumped,
+    });
+  }, [
+    voiceoverBuffer,
+    voiceoverMuted,
+    snapshot?.paused,
+    snapshot?.timeScale,
+    snapshot?.diagnostics?.scenario?.currentTimeSec,
+  ]);
+
+  const handleGenerateVoiceover = async () => {
+    if (isGeneratingVoice) return;
+    const activeGraphNow = engineRef.current?.getActiveSceneGraph() ?? null;
+    const scriptToSpeak = (
+      voiceoverScript.trim() ||
+      extractEpisodeVoiceoverScript(activeGraphNow, isEn ? 'en' : 'ar')
+    ).trim();
+    if (!scriptToSpeak) {
+      setVoiceoverError(
+        isEn
+          ? 'Load an episode or enter narration script first.'
+          : 'افتح حلقة أو اكتب النص الصوتي أولاً.'
+      );
+      return;
+    }
+    setVoiceoverError(null);
+    setIsGeneratingVoice(true);
+    try {
+      const geminiApiKey = (loadStoredByokKeys().gemini ?? '').trim();
+      const res = await generateTtsVoiceoverBuffer({
+        script: scriptToSpeak,
+        voiceName: selectedVoice,
+        language: isEn ? 'en' : 'ar',
+        pace: 'natural',
+        voiceStylePrompt: isEn ? undefined : DEFAULT_ARABIC_REEL_VOICE_STYLE_PROMPT,
+        geminiApiKey,
+      });
+      if (!res.ok) {
+        setVoiceoverError(res.error);
+        return;
+      }
+      setVoiceoverScript(scriptToSpeak);
+      setVoiceoverBuffer(res.buffer);
+      setVoiceoverDurationSec(res.durationSec);
+      const ctrl = voiceoverCtrlRef.current;
+      if (ctrl) {
+        ctrl.setBuffer(res.buffer);
+        ctrl.setMuted(voiceoverMuted);
+        ctrl.setPlaybackRate(snapshot?.timeScale ?? 1);
+        if (!(snapshot?.paused ?? false)) {
+          const curTime = snapshot?.diagnostics?.scenario?.currentTimeSec ?? 0;
+          ctrl.playFrom(curTime);
+          lastTimelineTimeRef.current = curTime;
+        }
+      }
+    } finally {
+      setIsGeneratingVoice(false);
+    }
+  };
+
+  const handleVoiceoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVoiceoverError(null);
+    try {
+      const buffer = await decodeUploadedVoiceoverFile(file);
+      setVoiceoverBuffer(buffer);
+      setVoiceoverDurationSec(buffer.duration);
+      const ctrl = voiceoverCtrlRef.current;
+      if (ctrl) {
+        ctrl.setBuffer(buffer);
+        ctrl.setMuted(voiceoverMuted);
+        ctrl.setPlaybackRate(snapshot?.timeScale ?? 1);
+        if (!(snapshot?.paused ?? false)) {
+          const curTime = snapshot?.diagnostics?.scenario?.currentTimeSec ?? 0;
+          ctrl.playFrom(curTime);
+          lastTimelineTimeRef.current = curTime;
+        }
+      }
+    } catch (err) {
+      setVoiceoverError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not decode uploaded audio file.'
+            : 'تعذر قراءة ملف الصوت. استخدم صيغة MP3 أو WAV.'
+      );
+    }
+  };
+
+  const handleToggleVoiceoverMute = () => {
+    setVoiceoverMuted((prev) => {
+      const next = !prev;
+      voiceoverCtrlRef.current?.setMuted(next);
+      return next;
+    });
+  };
+
+  const handleReplayWithAudio = () => {
+    engineRef.current?.replayScenario();
+    lastTimelineTimeRef.current = 0;
+    if (voiceoverBuffer && !(snapshot?.paused ?? false)) {
+      voiceoverCtrlRef.current?.playFrom(0);
+    } else {
+      voiceoverCtrlRef.current?.stop();
+    }
+  };
+
+  const handleSeekWithAudio = (timeSec: number) => {
+    engineRef.current?.seekScenarioTo(timeSec);
+    lastTimelineTimeRef.current = timeSec;
+    if (voiceoverBuffer && !(snapshot?.paused ?? false)) {
+      voiceoverCtrlRef.current?.playFrom(timeSec);
+    } else {
+      voiceoverCtrlRef.current?.stop();
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -182,10 +346,17 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
       return { ok: false, error: isEn ? 'Export already in progress or engine unavailable.' : 'التصدير قيد التشغيل أو المحرك غير جاهز.' };
     }
     setIsExporting(true);
+    setExportError(null);
+    setExportProgressPct(0);
     setExportStatus(isEn ? 'Preparing 3D export...' : 'جاري تجهيز تصدير الفيديو 3D...');
+    voiceoverCtrlRef.current?.stop();
     try {
       let activeGraph = engineRef.current.getActiveSceneGraph();
       let audioBuffer: AudioBuffer | null = null;
+      const resolvedAudio = resolveExportVoiceoverInput({
+        customVoiceoverBuffer: voiceoverBuffer,
+        includeDirectorFallback: includeDirectorVoiceover,
+      });
 
       if (activeGraph) {
         setExportStatus(isEn ? 'Running pre-export QC...' : 'فحص الجودة قبل التصدير...');
@@ -194,50 +365,87 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           activeGraph = qc.graph;
           await engineRef.current.loadSceneGraph(activeGraph);
         }
-        const beatNarrationTracks = includeDirectorVoiceover
-          ? await fetchDirectorBeatNarrations(activeGraph)
+        const beatNarrationTracks = resolvedAudio.shouldFetchDirectorBeats
+          ? await fetchDirectorBeatNarrations(activeGraph, selectedVoice)
           : [];
         audioBuffer = await synthesizeDirectorAudioBuffer({
           graph: activeGraph,
+          narrationBuffer: resolvedAudio.narrationBuffer,
           beatNarrationTracks,
         });
+      } else if (resolvedAudio.narrationBuffer) {
+        audioBuffer = resolvedAudio.narrationBuffer;
       }
 
       const graphForRender = activeGraph;
+      const exportAspect = snapshot?.aspectMode ?? '9:16';
       const result = await engineRef.current.exportProductionVideo({
         durationSec: graphForRender?.durationSec,
+        aspect: exportAspect,
         audioBuffer,
         renderOverlay: graphForRender
           ? (ctx, width, height, frameTimeSec) =>
               renderSceneGraphOverlayOnCanvas(ctx, width, height, graphForRender, frameTimeSec)
           : undefined,
         onProgress: (pct, phase) => {
+          setExportProgressPct(Math.max(0, Math.min(100, pct)));
           setExportStatus(`${pct}% · ${phase}`);
         },
       });
+
+      // Replace previous ObjectURL safely to avoid memory leaks
+      if (exportedVideoUrlRef.current) {
+        URL.revokeObjectURL(exportedVideoUrlRef.current);
+      }
       const url = URL.createObjectURL(result.blob);
-      const a = document.createElement('a');
+      exportedVideoUrlRef.current = url;
+      const formatLabel: 'MP4' | 'WEBM' =
+        result.mimeType.includes('mp4') || result.filename.endsWith('.mp4') ? 'MP4' : 'WEBM';
+      setExportedVideo({
+        url,
+        filename: result.filename,
+        mimeType: result.mimeType,
+        formatLabel,
+        sizeBytes: result.blob.size,
+        durationSec: result.durationSec,
+        audioIncluded: result.audioIncluded,
+      });
+
+      // Best-effort automatic download (iframe/mobile users also have the direct card below)
       try {
+        const a = document.createElement('a');
         a.href = url;
         a.download = result.filename;
         a.rel = 'noopener';
         document.body.appendChild(a);
         a.click();
-      } finally {
         a.remove();
-        // Match the shared exporter policy: mobile download managers may need more time
-        // before they finish reading a large Blob URL.
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch {
+        // Iframe sandbox may block programmatic click; manual download card remains visible
       }
-      setExportStatus(`${isEn ? 'Saved' : 'تم الحفظ'}: ${result.filename} (${result.width}×${result.height})`);
+      setExportProgressPct(100);
+      setExportStatus(
+        `${isEn ? 'Ready' : 'جاهز للتحميل'}: ${result.filename} (${result.width}×${result.height})`
+      );
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : isEn ? 'Export failed.' : 'تعذر تصدير الفيديو.';
-      setExportStatus(msg);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Export failed. Please try again.'
+            : 'تعذر تصدير الفيديو. حاول مرة أخرى.';
+      setExportError(msg);
+      setExportStatus(null);
       return { ok: false, error: msg };
     } finally {
       setIsExporting(false);
     }
+  };
+
+  const handleCancelExport = () => {
+    engineRef.current?.cancelExport();
+    setExportStatus(isEn ? 'Cancelling export...' : 'جاري إلغاء التصدير...');
   };
 
   const diag = snapshot?.diagnostics;
@@ -282,8 +490,21 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-testid="hm-version-pill"
+            dir="ltr"
+            className="rounded-lg border border-white/[0.1] bg-[#12161D] px-2.5 py-1.5 text-[10px] font-mono text-[#CBD5E1]"
+          >
+            v{getAppBuildInfo().version} · {getAppBuildInfo().buildId}
+          </span>
           <span className="rounded-lg border border-[#F5C518]/35 bg-[#F5C518]/10 px-2.5 py-1.5 text-[10px] font-bold text-[#F5C518]">
-            {isEn ? 'PHASE 1 · PLAYER QUALITY' : 'المرحلة 1 · جودة اللاعب'}
+            {isMultiPlayer
+              ? isEn
+                ? 'MULTI-PLAYER SCENARIO'
+                : 'سيناريو جماعي'
+              : isEn
+                ? 'MOTION LAB · SINGLE'
+                : 'مختبر الحركة · فردي'}
           </span>
           <span className="rounded-lg border border-white/[0.08] bg-[#12161D] px-2.5 py-1.5 text-[10px] font-mono text-[#CBD5E1]">
             {actors.length} {isEn ? (actors.length === 1 ? 'ATHLETE' : 'ATHLETES') : 'لاعب'}
@@ -306,13 +527,17 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           data-aspect-mode={aspectMode}
           data-camera-preset={activeCamera}
           data-presentation-mode={presentationMode}
-          className="relative bg-[#07090D] min-h-[480px] lg:min-h-[640px] overflow-hidden border-b xl:border-b-0 xl:border-l border-white/[0.08] flex flex-col md:flex-row items-center justify-between md:justify-center gap-2 p-2 md:p-0"
+          className={`relative bg-[#07090D] min-h-[480px] lg:min-h-[640px] overflow-hidden border-b xl:border-b-0 xl:border-e border-white/[0.08] flex flex-col items-center gap-2 p-2 ${
+            aspectMode === '9:16'
+              ? 'justify-between'
+              : 'md:flex-row justify-between md:justify-center md:p-0'
+          }`}
         >
           {/* Responsive 16:9 full-bleed or centered 9:16 vertical Reels composition frame */}
           <div
             className={
               aspectMode === '9:16'
-                ? 'order-2 md:order-none relative w-[290px] sm:w-[340px] md:w-auto md:h-[calc(100%-225px)] min-h-[340px] aspect-[9/16] max-w-full rounded-xl overflow-hidden border-2 border-[#F5C518]/65 shadow-2xl md:mb-12'
+                ? 'order-2 relative w-[290px] sm:w-[330px] md:w-auto md:flex-1 md:min-h-[380px] md:max-h-[540px] aspect-[9/16] max-w-full rounded-xl overflow-hidden border-2 border-[#F5C518]/65 shadow-2xl'
                 : 'order-2 md:order-none relative w-full h-[260px] sm:h-[340px] md:h-full'
             }
           >
@@ -322,60 +547,116 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               className="w-full h-full block outline-none touch-none"
             />
 
-            {/* Synchronized Broadcast Title & Caption Preview (matches exported video burn-in) */}
+            {/* Synchronized Broadcast Title & Caption Preview (matches exported 9:16 Reels safe zones) */}
             {activeGraph && liveOverlayState && (
               <div
                 dir={activeGraph.language === 'ar' ? 'rtl' : 'ltr'}
                 data-testid="director-live-overlay"
-                className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2.5 sm:p-4 md:p-6"
+                className={`pointer-events-none absolute inset-0 flex flex-col justify-between ${
+                  aspectMode === '9:16'
+                    ? 'pl-3 pr-12 pt-6 pb-14'
+                    : 'p-2.5 sm:p-4 md:p-6'
+                }`}
               >
-                <div className="flex justify-center pt-1 md:pt-8">
-                  {liveOverlayState.topBanner && (
-                    <div className="max-w-[92%] bg-[#090B0E]/82 border border-[#F5C518]/70 rounded-xl px-3.5 py-2 text-center shadow-lg">
-                      <div className="text-xs sm:text-sm font-black text-[#F5C518]">
-                        {activeGraph.language === 'ar'
-                          ? liveOverlayState.topBanner.textAr
-                          : liveOverlayState.topBanner.textEn}
-                      </div>
-                      {(activeGraph.language === 'ar'
-                        ? liveOverlayState.topBanner.subtextAr
-                        : liveOverlayState.topBanner.subtextEn) && (
-                        <div className="text-[10px] font-semibold text-[#E2E8F0] mt-0.5">
+                <div className={`flex justify-center ${aspectMode === '9:16' ? 'pt-0.5' : 'pt-1 md:pt-8'}`}>
+                  {liveOverlayState.topBanner && (() => {
+                    const tone = liveOverlayState.topBanner.tone;
+                    const borderCls =
+                      tone === 'crimson'
+                        ? 'border-red-500/80'
+                        : tone === 'emerald'
+                          ? 'border-emerald-400/80'
+                          : tone === 'white'
+                            ? 'border-slate-100/85'
+                            : 'border-[#F5C518]/75';
+                    const textCls =
+                      tone === 'crimson'
+                        ? 'text-red-400'
+                        : tone === 'emerald'
+                          ? 'text-emerald-300'
+                          : tone === 'white'
+                            ? 'text-slate-50'
+                            : 'text-[#F5C518]';
+                    return (
+                      <div
+                        className={`max-w-[94%] bg-[#090B0E]/82 border ${borderCls} rounded-lg text-center shadow-lg ${
+                          aspectMode === '9:16' ? 'px-2.5 py-1' : 'px-3.5 py-2'
+                        }`}
+                      >
+                        <div className={`${aspectMode === '9:16' ? 'text-[10.5px] leading-tight' : 'text-xs sm:text-sm'} font-black ${textCls}`}>
                           {activeGraph.language === 'ar'
-                            ? liveOverlayState.topBanner.subtextAr
-                            : liveOverlayState.topBanner.subtextEn}
+                            ? liveOverlayState.topBanner.textAr
+                            : liveOverlayState.topBanner.textEn}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {(activeGraph.language === 'ar'
+                          ? liveOverlayState.topBanner.subtextAr
+                          : liveOverlayState.topBanner.subtextEn) && (
+                          <div className={`${aspectMode === '9:16' ? 'text-[9px] leading-tight' : 'text-[10px]'} font-semibold text-[#E2E8F0] mt-0.5`}>
+                            {activeGraph.language === 'ar'
+                              ? liveOverlayState.topBanner.subtextAr
+                              : liveOverlayState.topBanner.subtextEn}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                <div className={`flex justify-center ${aspectMode === '9:16' ? 'pb-2 md:pb-6' : 'pb-2 md:pb-24'}`}>
-                  {liveOverlayState.bottomCaption && (
-                    <div className="max-w-[94%] bg-[#090B0E]/85 border-2 border-[#F5C518]/75 rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-xl">
-                      <div className="text-xs sm:text-sm md:text-base font-black text-[#F5C518]">
-                        {activeGraph.language === 'ar'
-                          ? liveOverlayState.bottomCaption.textAr
-                          : liveOverlayState.bottomCaption.textEn}
-                      </div>
-                      {(activeGraph.language === 'ar'
-                        ? liveOverlayState.bottomCaption.subtextAr
-                        : liveOverlayState.bottomCaption.subtextEn) && (
-                        <div className="text-[11px] font-medium text-[#E2E8F0] mt-0.5">
+                <div className={`flex justify-center ${aspectMode === '9:16' ? 'pb-1' : 'pb-2 md:pb-24'}`}>
+                  {liveOverlayState.bottomCaption && (() => {
+                    const tone = liveOverlayState.bottomCaption.tone;
+                    const borderCls =
+                      tone === 'crimson'
+                        ? 'border-red-500/85'
+                        : tone === 'emerald'
+                          ? 'border-emerald-400/85'
+                          : tone === 'white'
+                            ? 'border-slate-100/90'
+                            : 'border-[#F5C518]/80';
+                    const textCls =
+                      tone === 'crimson'
+                        ? 'text-red-400'
+                        : tone === 'emerald'
+                          ? 'text-emerald-300'
+                          : tone === 'white'
+                            ? 'text-slate-50'
+                            : 'text-[#F5C518]';
+                    return (
+                      <div
+                        className={`max-w-[96%] bg-[#090B0E]/88 border ${borderCls} rounded-xl text-center shadow-xl ${
+                          aspectMode === '9:16' ? 'px-3 py-1.5' : 'border-2 px-3 py-2 sm:px-4 sm:py-2.5'
+                        }`}
+                      >
+                        <div className={`${aspectMode === '9:16' ? 'text-[12px] leading-tight' : 'text-xs sm:text-sm md:text-base'} font-black ${textCls}`}>
                           {activeGraph.language === 'ar'
-                            ? liveOverlayState.bottomCaption.subtextAr
-                            : liveOverlayState.bottomCaption.subtextEn}
+                            ? liveOverlayState.bottomCaption.textAr
+                            : liveOverlayState.bottomCaption.textEn}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {(activeGraph.language === 'ar'
+                          ? liveOverlayState.bottomCaption.subtextAr
+                          : liveOverlayState.bottomCaption.subtextEn) && (
+                          <div className={`${aspectMode === '9:16' ? 'text-[8.5px] leading-tight' : 'text-[11px]'} font-medium text-[#E2E8F0] mt-0.5`}>
+                            {activeGraph.language === 'ar'
+                              ? liveOverlayState.bottomCaption.subtextAr
+                              : liveOverlayState.bottomCaption.subtextEn}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
           </div>
 
           {/* Top Compact HUD Overlay */}
-          <div className="order-1 md:order-none w-full md:w-auto md:pointer-events-none md:absolute md:top-3 md:left-3 md:right-3 flex flex-wrap items-start justify-between gap-2">
+          <div
+            className={
+              aspectMode === '9:16'
+                ? 'order-1 w-full flex flex-wrap items-start justify-between gap-2'
+                : 'order-1 md:order-none w-full md:w-auto md:pointer-events-none md:absolute md:top-3 md:left-3 md:right-3 flex flex-wrap items-start justify-between gap-2'
+            }
+          >
             <div className="pointer-events-auto bg-[#090B0E]/85 backdrop-blur-md border border-white/[0.1] rounded-lg px-3 py-1.5 text-[11px] flex flex-wrap items-center gap-3">
               <span className="font-bold text-[#F5C518]">
                 {isMultiPlayer
@@ -489,7 +770,13 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
           </div>
 
           {/* Bottom Interactive Action & Production Timeline Bar */}
-          <div className="order-3 md:order-none w-full md:w-auto md:pointer-events-none md:absolute md:bottom-3 md:left-3 md:right-3 space-y-2">
+          <div
+            className={
+              aspectMode === '9:16'
+                ? 'order-3 w-full space-y-2'
+                : 'order-3 md:order-none w-full md:w-auto md:pointer-events-none md:absolute md:bottom-3 md:left-3 md:right-3 space-y-2'
+            }
+          >
             {/* Multi-Player Scenario Timeline & Event Markers */}
             {isMultiPlayer && scenario && (
               <div
@@ -516,7 +803,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                       key={`${m.timeSec}_${idx}`}
                       type="button"
                       data-testid={`scenario-marker-${idx}`}
-                      onClick={() => engineRef.current?.seekScenarioTo(m.timeSec)}
+                      onClick={() => handleSeekWithAudio(m.timeSec)}
                       className="px-2 py-0.5 rounded bg-[#151B25] hover:bg-[#1E2635] border border-white/[0.08] text-[10px] text-[#CBD5E1]"
                     >
                       {m.timeSec.toFixed(1)}s · {isEn ? m.labelEn : m.labelAr}
@@ -526,8 +813,41 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <div className="pointer-events-auto bg-[#090B0E]/88 backdrop-blur-md border border-white/[0.1] rounded-xl px-3 py-2 flex flex-wrap items-center gap-1.5">
+            {/* Collapsible Editable Arabic Voiceover Script Box */}
+            {showScriptEditor && (
+              <div
+                data-testid="voiceover-script-editor"
+                className="pointer-events-auto bg-[#090B0E]/92 backdrop-blur-md border border-[#F5C518]/35 rounded-xl p-2.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-bold text-[#F5C518]">
+                    {isEn ? 'Editable Voiceover Script' : 'نص التعليق الصوتي (قابل للتعديل)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptEditor(false)}
+                    className="text-[#94A3B8] hover:text-white font-bold"
+                  >
+                    {isEn ? 'Close' : 'إغلاق'}
+                  </button>
+                </div>
+                <textarea
+                  dir={isEn ? 'ltr' : 'rtl'}
+                  rows={3}
+                  value={voiceoverScript}
+                  onChange={(e) => setVoiceoverScript(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Enter the narration script to generate...'
+                      : 'اكتب أو عدّل نص التعليق الصوتي العربي هنا...'
+                  }
+                  className="w-full rounded-lg bg-[#12161D] border border-white/[0.12] focus:border-[#F5C518]/70 outline-none px-2.5 py-2 text-xs text-[#F4F5F7] resize-y"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-end justify-between gap-1.5 sm:gap-2 max-w-full">
+              <div className="pointer-events-auto max-w-full bg-[#090B0E]/88 backdrop-blur-md border border-white/[0.1] rounded-xl px-2 sm:px-3 py-1.5 sm:py-2 flex flex-wrap items-center gap-1 sm:gap-1.5">
                 {!isMultiPlayer && (
                   <>
                     <button
@@ -571,7 +891,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                 <button
                   type="button"
                   data-testid="action-reset-btn"
-                  onClick={() => engineRef.current?.replayScenario()}
+                  onClick={handleReplayWithAudio}
                   className="px-2.5 py-1.5 rounded-lg bg-[#161B24] hover:bg-[#1E2531] border border-white/[0.12] text-xs font-bold text-[#CBD5E1] inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -598,34 +918,232 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   ))}
                 </div>
 
+                {/* One-Click Expressive AI Voiceover Controls (Obsidian & Gold) */}
+                <div className="w-px h-5 bg-white/15 mx-0.5 hidden sm:block" />
+                <select
+                  aria-label={isEn ? 'AI voice preset' : 'اختيار الصوت'}
+                  data-testid="voiceover-voice-select"
+                  value={selectedVoice}
+                  onChange={(e) => setSelectedVoice(e.target.value as AiVoiceName)}
+                  className="px-2 py-1.5 rounded-lg bg-[#12161D] border border-[#F5C518]/35 text-[11px] font-bold text-[#F4F5F7] outline-none focus:border-[#F5C518]"
+                >
+                  {AI_VOICE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id} className="bg-[#0D1016] text-[#F4F5F7]">
+                      {isEn ? opt.labelEn : opt.labelAr}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="generate-voiceover-btn"
+                  disabled={isGeneratingVoice}
+                  onClick={() => void handleGenerateVoiceover()}
+                  className="px-3 py-1.5 rounded-lg bg-[#F5C518] hover:bg-[#eab308] disabled:opacity-60 disabled:cursor-wait text-[#090B0E] text-xs font-black inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  {isGeneratingVoice ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isGeneratingVoice
+                      ? isEn
+                        ? 'Generating voice...'
+                        : 'جاري توليد الصوت...'
+                      : isEn
+                        ? 'Generate Voice'
+                        : 'توليد الصوت'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="toggle-voiceover-script-btn"
+                  aria-pressed={showScriptEditor}
+                  title={isEn ? 'Edit narration script' : 'تعديل نص التعليق'}
+                  onClick={() => setShowScriptEditor((prev) => !prev)}
+                  className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 ${
+                    showScriptEditor
+                      ? 'bg-[#F5C518]/20 border-[#F5C518]/60 text-[#F5C518]'
+                      : 'bg-[#161B24] hover:bg-[#1E2531] border-white/[0.12] text-[#CBD5E1]'
+                  }`}
+                >
+                  <PencilLine className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">{isEn ? 'Script' : 'النص'}</span>
+                </button>
+                <input
+                  ref={voiceoverUploadRef}
+                  type="file"
+                  accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,.mp3,.wav,.m4a"
+                  className="hidden"
+                  onChange={(e) => void handleVoiceoverUpload(e)}
+                />
+                <button
+                  type="button"
+                  data-testid="upload-voiceover-btn"
+                  title={isEn ? 'Upload local MP3/WAV voiceover' : 'رفع ملف صوتي MP3/WAV'}
+                  onClick={() => voiceoverUploadRef.current?.click()}
+                  className="px-2 py-1.5 rounded-lg bg-[#161B24] hover:bg-[#1E2531] border border-white/[0.12] text-[11px] font-bold text-[#CBD5E1] inline-flex items-center gap-1"
+                >
+                  <FileAudio className="w-3.5 h-3.5 text-[#F5C518]" />
+                  <span className="hidden md:inline">{isEn ? 'Upload' : 'رفع صوت'}</span>
+                </button>
+                {voiceoverBuffer && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="voiceover-mute-btn"
+                      aria-pressed={voiceoverMuted}
+                      title={voiceoverMuted ? (isEn ? 'Unmute voiceover' : 'تشغيل الصوت') : isEn ? 'Mute voiceover' : 'كتم الصوت'}
+                      onClick={handleToggleVoiceoverMute}
+                      className="px-2 py-1.5 rounded-lg bg-[#161B24] hover:bg-[#1E2531] border border-white/[0.12] text-[#F5C518] inline-flex items-center"
+                    >
+                      {voiceoverMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                    <span
+                      data-testid="voiceover-ready-badge"
+                      className="px-2 py-1 rounded-lg bg-[#F5C518]/15 border border-[#F5C518]/40 text-[10px] font-mono font-bold text-[#F5C518]"
+                    >
+                      {isEn
+                        ? `Voice ready • ${(voiceoverDurationSec ?? voiceoverBuffer.duration).toFixed(1)}s`
+                        : `الصوت جاهز • ${(voiceoverDurationSec ?? voiceoverBuffer.duration).toFixed(1)}s`}
+                    </span>
+                  </>
+                )}
+
                 <button
                   type="button"
                   data-testid="export-3d-video-btn"
-                  disabled={isExporting || hasUnappliedDirectorChanges}
-                  title={
-                    hasUnappliedDirectorChanges
-                      ? isEn
-                        ? 'Apply or regenerate pending director changes before exporting.'
-                        : 'طبّق أو أعد إخراج تعديلات المخرج قبل التصدير.'
-                      : undefined
-                  }
+                  disabled={!canStartVideoExport({ isExporting, engineReady: Boolean(snapshot) })}
                   onClick={() => void handleExportVideo()}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40 border border-emerald-400/50 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45 text-[#06120D] text-xs font-black inline-flex items-center gap-1.5 shadow-sm"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isExporting ? '...' : isEn ? `Export ${aspectMode}` : `تصدير ${aspectMode}`}</span>
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  <span>
+                    {isExporting
+                      ? isEn
+                        ? `Exporting ${exportProgressPct}%`
+                        : `جاري التصدير ${exportProgressPct}%`
+                      : isEn
+                        ? `Export ${aspectMode}`
+                        : `تصدير ${aspectMode}`}
+                  </span>
                 </button>
               </div>
 
-              {exportStatus && (
-                <div
-                  data-testid="export-3d-status"
-                  className="pointer-events-auto bg-[#090B0E]/90 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-[10px] font-mono text-emerald-300"
-                >
-                  {exportStatus}
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {voiceoverError && (
+                  <div
+                    data-testid="voiceover-error-banner"
+                    className="pointer-events-auto bg-[#1B1012]/95 border border-red-500/50 rounded-lg px-2.5 py-1.5 text-[10.5px] font-bold text-red-300"
+                  >
+                    {voiceoverError}
+                  </div>
+                )}
+                {exportError && (
+                  <div
+                    data-testid="export-3d-error"
+                    className="pointer-events-auto bg-[#1B1012]/95 border border-red-500/55 rounded-lg px-2.5 py-1.5 text-[10.5px] font-bold text-red-300"
+                  >
+                    {exportError}
+                  </div>
+                )}
+              </div>
             </div>
+
+            {/* Live Export Progress Bar + Working Cancel Button */}
+            {isExporting && (
+              <div
+                data-testid="export-progress-panel"
+                className="pointer-events-auto bg-[#090B0E]/95 border border-emerald-500/45 rounded-xl px-3 py-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-emerald-300 truncate">
+                    {exportStatus ?? (isEn ? 'Rendering video...' : 'جاري تجهيز الفيديو...')}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span dir="ltr" className="font-mono font-bold text-[#F5C518]">
+                      {exportProgressPct}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="export-cancel-btn"
+                      onClick={handleCancelExport}
+                      className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[10px] font-bold text-red-300"
+                    >
+                      {isEn ? 'Cancel' : 'إلغاء'}
+                    </button>
+                  </div>
+                </div>
+                <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-150"
+                    style={{ width: `${exportProgressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Iframe-Safe Post-Export Preview & Manual Download Card */}
+            {exportedVideo && !isExporting && (
+              <div
+                data-testid="exported-video-ready-card"
+                className="pointer-events-auto bg-[#0B0F15]/96 border-2 border-[#F5C518]/65 rounded-xl p-3 space-y-2.5 shadow-2xl"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black text-[#F5C518]">
+                      {isEn ? 'Video Ready to Publish' : 'الفيديو جاهز للنشر'}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[9.5px] font-mono font-bold text-emerald-300"
+                    >
+                      {exportedVideo.formatLabel}
+                    </span>
+                    <span dir="ltr" className="text-[10px] font-mono text-[#CBD5E1]">
+                      {(exportedVideo.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {exportedVideo.durationSec.toFixed(1)}s
+                    </span>
+                    {exportedVideo.audioIncluded && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#F5C518]/15 border border-[#F5C518]/40 text-[9.5px] font-bold text-[#F5C518]">
+                        {isEn ? 'Audio included' : 'مع صوت'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={exportedVideo.url}
+                      download={exportedVideo.filename}
+                      data-testid="manual-download-video-link"
+                      className="px-3 py-1.5 rounded-lg bg-[#F5C518] hover:bg-[#eab308] text-[#090B0E] text-xs font-black inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Download Video Now' : '⬇️ تحميل الفيديو الآن'}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (exportedVideoUrlRef.current) {
+                          URL.revokeObjectURL(exportedVideoUrlRef.current);
+                          exportedVideoUrlRef.current = null;
+                        }
+                        setExportedVideo(null);
+                      }}
+                      className="px-2 py-1.5 rounded-lg bg-[#161B24] border border-white/[0.12] text-[10px] font-bold text-[#94A3B8] hover:text-white"
+                    >
+                      {isEn ? 'Close' : 'إغلاق'}
+                    </button>
+                  </div>
+                </div>
+                <video
+                  data-testid="exported-video-preview"
+                  src={exportedVideo.url}
+                  controls
+                  playsInline
+                  muted={false}
+                  className="w-full max-h-[260px] rounded-lg bg-black border border-white/[0.1]"
+                />
+              </div>
+            )}
           </div>
 
           {/* WebGL Context Lost Banner */}
@@ -666,7 +1184,272 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             </div>
           </details>
 
-          {/* Player-first workbench. Experimental match-format demonstrations remain internal until the multi-player QA gate passes. */}
+          {/* Active Scenario & Match Format Switcher — 2 Clean Tabs */}
+          <section
+            data-testid="scenario-switcher-panel"
+            className="bg-[#12161D] border border-white/[0.1] rounded-xl p-3 space-y-2.5"
+          >
+            <div className="grid grid-cols-2 gap-1 bg-[#090B0E] p-1 rounded-lg border border-white/[0.08]">
+              <button
+                type="button"
+                data-testid="tab-viral-reels"
+                aria-pressed={scenariosTab === 'reels'}
+                onClick={() => setScenariosTab('reels')}
+                className={`px-2 py-1.5 rounded-md text-[10.5px] font-black transition-colors ${
+                  scenariosTab === 'reels'
+                    ? 'bg-[#F5C518] text-[#090B0E]'
+                    : 'text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                {isEn ? '🎬 Viral Reels' : '🎬 حلقات الريلز الجاهزة'}
+              </button>
+              <button
+                type="button"
+                data-testid="tab-match-formats"
+                aria-pressed={scenariosTab === 'formats'}
+                onClick={() => setScenariosTab('formats')}
+                className={`px-2 py-1.5 rounded-md text-[10.5px] font-black transition-colors ${
+                  scenariosTab === 'formats'
+                    ? 'bg-[#F5C518] text-[#090B0E]'
+                    : 'text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                {isEn ? '⚽ Formats & Drills' : '⚽ صيغ المباريات والتدريبات'}
+              </button>
+            </div>
+
+            {scenariosTab === 'reels' ? (
+              <div className="space-y-1.5" data-testid="viral-reels-list">
+                {VIRAL_REEL_EPISODES.map((ep) => {
+                  const isActive = activeGraph?.id === ep.id;
+                  return (
+                    <button
+                      key={ep.id}
+                      type="button"
+                      data-testid={`load-viral-ep-${ep.id}`}
+                      onClick={() =>
+                        void engineRef.current?.loadViralEpisode(
+                          ep.id as ViralReelEpisodeId,
+                          isEn ? 'en' : 'ar'
+                        )
+                      }
+                      className={`w-full rounded-xl border px-3 py-2 text-start transition-colors flex items-center justify-between gap-2 ${
+                        isActive
+                          ? 'border-[#F5C518] bg-[#F5C518]/20'
+                          : 'border-[#F5C518]/40 bg-[#0D1117] hover:bg-[#F5C518]/12'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-black text-[#F5C518] truncate">
+                            {isEn ? ep.titleEn : ep.titleAr}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="shrink-0 px-1.5 py-0.5 rounded bg-[#161B24] border border-white/[0.1] text-[8.5px] font-mono text-[#E2E8F0]"
+                          >
+                            {isEn ? ep.badgeEn : ep.badgeAr}
+                          </span>
+                        </div>
+                        <div className="text-[9.5px] text-[#CBD5E1] truncate mt-0.5">
+                          {isEn ? ep.subtitleEn : ep.subtitleAr}
+                        </div>
+                      </div>
+                      <Play className="w-4 h-4 text-[#F5C518] shrink-0" />
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  data-testid="load-master-showcase-7v7-btn"
+                  onClick={() =>
+                    void engineRef.current?.loadMasterShowcase7v7(isEn ? 'en' : 'ar')
+                  }
+                  className="w-full rounded-xl border border-emerald-400/50 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-2 text-start transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-black text-emerald-300 truncate">
+                      {isEn
+                        ? '★ Master Showcase 7v7 (Full Highlights)'
+                        : '★ الحلقة الشاملة 7v7 (مرتدة · رأسية · تصدٍ)'}
+                    </div>
+                    <div className="text-[9px] text-[#CBD5E1] truncate">
+                      {isEn
+                        ? 'Counter · Freeze · Cross+Header · GK Save'
+                        : 'هدف مرتد · تجميد · عرضية+رأسية · صد الحارس'}
+                    </div>
+                  </div>
+                  <Play className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2" data-testid="match-formats-list">
+                <div className="grid grid-cols-4 gap-1" dir="ltr">
+                  <button
+                    type="button"
+                    data-testid="format-btn-single"
+                    aria-pressed={(scenario?.activeScenarioId ?? 'single-player-lab') === 'single-player-lab'}
+                    onClick={() => void engineRef.current?.loadScenario('single-player-lab')}
+                    className={`px-1.5 py-1.5 rounded-lg text-[10px] font-bold border ${
+                      (scenario?.activeScenarioId ?? 'single-player-lab') === 'single-player-lab'
+                        ? 'bg-[#F5C518] text-[#090B0E] border-[#F5C518]'
+                        : 'bg-[#090B0E] text-[#CBD5E1] border-white/[0.08] hover:border-white/25'
+                    }`}
+                  >
+                    Lab 1v1
+                  </button>
+                  {(['5v5', '6v6', '7v7'] as Array<Exclude<MatchFormatId, 'custom'>>).map((fmt) => {
+                    const isFmtActive =
+                      snapshot?.matchFormat === fmt ||
+                      scenario?.activeScenarioId === `match-${fmt}-integrated`;
+                    return (
+                      <button
+                        key={fmt}
+                        type="button"
+                        data-testid={`format-btn-${fmt}`}
+                        aria-pressed={isFmtActive}
+                        onClick={() => void engineRef.current?.loadMatchFormatScenario(fmt)}
+                        className={`px-1.5 py-1.5 rounded-lg text-[10px] font-bold border ${
+                          isFmtActive
+                            ? 'bg-[#F5C518] text-[#090B0E] border-[#F5C518]'
+                            : 'bg-[#090B0E] text-[#CBD5E1] border-white/[0.08] hover:border-white/25'
+                        }`}
+                      >
+                        {fmt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {snapshot?.matchFormat && snapshot.matchFormat !== 'custom' && (
+                  <div className="space-y-1">
+                    <div className="text-[9.5px] font-bold text-[#94A3B8]">
+                      {isEn
+                        ? `Formation (${snapshot.matchFormat}) · ${snapshot.pitchDimensionsLabel}`
+                        : `التشكيل (${snapshot.matchFormat}) · ${snapshot.pitchDimensionsLabel}`}
+                    </div>
+                    <div className="flex flex-wrap gap-1" dir="ltr">
+                      {Object.keys(MATCH_FORMAT_PRESETS[snapshot.matchFormat].formations).map((fm) => {
+                        const isActive = snapshot.homeFormation === fm;
+                        return (
+                          <button
+                            key={fm}
+                            type="button"
+                            data-testid={`formation-btn-${fm}`}
+                            aria-pressed={isActive}
+                            onClick={() =>
+                              void engineRef.current?.loadMatchFormatScenario(
+                                snapshot.matchFormat as Exclude<MatchFormatId, 'custom'>,
+                                fm,
+                                snapshot.awayFormation
+                              )
+                            }
+                            className={`px-2 py-1 rounded text-[9.5px] font-mono font-bold border ${
+                              isActive
+                                ? 'bg-[#F5C518]/20 border-[#F5C518] text-[#F5C518]'
+                                : 'bg-[#090B0E] border-white/[0.08] text-[#CBD5E1] hover:border-white/25'
+                            }`}
+                          >
+                            {fm}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <select
+                  aria-label={isEn ? 'Select Tactical Scenario' : 'اختر السيناريو التكتيكي'}
+                  data-testid="scenario-selector"
+                  value={scenario?.activeScenarioId ?? 'single-player-lab'}
+                  onChange={(e) => void engineRef.current?.loadScenario(e.target.value)}
+                  className="w-full bg-[#090B0E] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[#F4F5F7] focus:outline-none focus:border-[#F5C518]"
+                >
+                  {scenario?.activeScenarioId &&
+                    !TACTICAL_SCENARIOS.some((s) => s.id === scenario.activeScenarioId) && (
+                      <option
+                        value={scenario.activeScenarioId}
+                        className="bg-[#12161D] text-[#F5C518]"
+                      >
+                        {isEn
+                          ? `${snapshot?.matchFormat?.toUpperCase() ?? 'Custom'} Match (${snapshot?.homeFormation ?? ''} vs ${snapshot?.awayFormation ?? ''} · ${actors.length} Players)`
+                          : `مباراة ${snapshot?.matchFormat?.toUpperCase() ?? 'مخصصة'} (${snapshot?.homeFormation ?? ''} ضد ${snapshot?.awayFormation ?? ''} · ${actors.length} لاعب)`}
+                      </option>
+                    )}
+                  {TACTICAL_SCENARIOS.map((s) => {
+                    const title = isEn ? s.titleEn : s.titleAr;
+                    const alreadyHasCount = /(\(\d+|·\s*\d+)\s*(players?|لاعب)/i.test(title);
+                    return (
+                      <option key={s.id} value={s.id} className="bg-[#12161D] text-[#F4F5F7]">
+                        {alreadyHasCount ? title : `${title} (${s.players.length})`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+          </section>
+
+          {/* Compact Engine Readiness & Build Diagnostics Card */}
+          <section
+            data-testid="engine-readiness-card"
+            className="bg-[#12161D] border border-emerald-500/25 rounded-xl p-3 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[11px] font-black text-emerald-300">
+                {isEn ? 'Version & Engine Readiness' : 'الإصدار وجاهزية المحرك'}
+              </h2>
+              <span
+                dir="ltr"
+                className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#090B0E] border border-white/[0.08] text-[#CBD5E1]"
+              >
+                {diag?.fps ?? 0} FPS
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px]" dir="ltr">
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Build</div>
+                <div className="font-mono text-[#F4F5F7] truncate">{getAppBuildInfo().buildId}</div>
+              </div>
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Git SHA</div>
+                <div className="font-mono text-amber-300 truncate">
+                  {getAppBuildInfo().commitSha ?? 'N/A (no .git)'}
+                </div>
+              </div>
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Renderer</div>
+                <div className="font-mono text-[#F4F5F7] truncate">{diag?.engineBackend ?? 'Loading...'}</div>
+              </div>
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Rig / Model</div>
+                <div className="font-mono text-[#F4F5F7] truncate">
+                  {asset?.sourceType === 'skinned-humanoid'
+                    ? 'Skinned GLB'
+                    : asset?.sourceType === 'glb-import'
+                      ? 'Imported GLB'
+                      : asset?.sourceType ?? 'Loading'}
+                </div>
+              </div>
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Clips / Bones</div>
+                <div className="font-mono text-[#F4F5F7] truncate">
+                  {asset?.animationClipNames.length ?? 0} / {asset?.boneCount ?? 0}
+                </div>
+              </div>
+              <div className="bg-[#090B0E] border border-white/[0.06] rounded-lg px-2 py-1">
+                <div className="text-[9px] text-[#64748B]">Ball / Errors</div>
+                <div className="font-mono text-[#F4F5F7] truncate">
+                  {ball?.possessionState ?? '—'} ·{' '}
+                  <span className={(diag?.events ?? []).filter((e) => e.level === 'error').length > 0 ? 'text-red-400' : 'text-emerald-400'}>
+                    {(diag?.events ?? []).filter((e) => e.level === 'error').length} err
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section
             data-testid="player-motion-workbench"
             className="bg-[#12161D] border border-[#F5C518]/25 rounded-xl p-3 space-y-2.5"
@@ -674,7 +1457,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-black text-[#F5C518] inline-flex items-center gap-1.5">
                 <Footprints className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Player Motion Controls' : 'تحكم حركة اللاعب'}</span>
+                <span>{isEn ? 'MAYDAN Motion Lab' : 'مختبر حركة اللاعب'}</span>
               </h2>
               <span className="text-[10px] font-mono text-[#94A3B8]">
                 {isMultiPlayer
@@ -683,19 +1466,210 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
               </span>
             </div>
 
+            {/* Visual 3D Debug Overlay Toggles (works in both single & multi-player scenes) */}
+            <div className="space-y-1">
+              <div className="text-[9.5px] font-bold text-[#94A3B8]">
+                {isEn ? '3D Debug Overlays' : 'طبقات الفحص ثلاثية الأبعاد'}
+              </div>
+              <div className="grid grid-cols-3 gap-1" dir="ltr">
+                {(
+                  [
+                    { key: 'skeleton', label: isEn ? 'Skeleton' : 'الهيكل' },
+                    { key: 'ik', label: 'Foot IK' },
+                    { key: 'ballTrail', label: isEn ? 'Ball Trail' : 'مسار الكرة' },
+                  ] as const
+                ).map((item) => {
+                  const active = snapshot?.debugOverlays?.[item.key] ?? false;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      data-testid={`overlay-toggle-${item.key}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        engineRef.current?.setDebugOverlays({ [item.key]: !active })
+                      }
+                      className={`px-1.5 py-1 rounded text-[9.5px] font-bold border ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                          : 'bg-[#090B0E] border-white/[0.08] text-[#CBD5E1] hover:border-white/25'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {!isMultiPlayer && (
               <div
-                data-testid="player-workbench-intro"
-                className="rounded-lg border border-white/[0.06] bg-[#090B0E] px-2.5 py-2"
+                data-testid="motion-lab-actions"
+                className="space-y-2"
               >
-                <div className="text-[10px] font-black tracking-wide text-[#F5C518]">
-                  {isEn ? 'MAYDAN · HUMAN PLAYER CORE' : 'MAYDAN · أساس اللاعب البشري'}
+                {/* Live Player Role Switcher (changes kit & biomechanical posture) */}
+                <div className="space-y-1">
+                  <div className="text-[9.5px] font-bold text-[#94A3B8]">
+                    {isEn ? 'Athlete Role & Kit' : 'مركز اللاعب والطقم'}
+                  </div>
+                  <div className="grid grid-cols-6 gap-1" dir="ltr">
+                    {(['GK', 'CB', 'CDM', 'CM', 'RW', 'ST'] as PlayerRole[]).map((role) => {
+                      const active = (snapshot?.primaryActorRole ?? 'CM') === role;
+                      return (
+                        <button
+                          key={role}
+                          type="button"
+                          data-testid={`role-btn-${role}`}
+                          aria-pressed={active}
+                          onClick={() => engineRef.current?.setPrimaryActorRole(role)}
+                          className={`py-1 rounded text-[9.5px] font-mono font-bold border ${
+                            active
+                              ? role === 'GK'
+                                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
+                                : 'bg-[#F5C518] border-[#F5C518] text-[#090B0E]'
+                              : 'bg-[#090B0E] border-white/[0.08] text-[#CBD5E1] hover:border-white/25'
+                          }`}
+                        >
+                          {role}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <p className="mt-1 text-[10px] leading-relaxed text-[#94A3B8]">
-                  {isEn
-                    ? 'Focused on one athlete first: acceleration, braking, turning, dribbling, receiving, passing, shooting and stable foot contact.'
-                    : 'التركيز الآن على إتقان لاعب واحد: التسارع والفرملة والالتفاف والمراوغة والاستلام والتمرير والتسديد وثبات القدمين.'}
-                </p>
+                {(
+                  [
+                    { id: 'attack', labelAr: 'الهجوم والتحكم', labelEn: 'Attack & Control' },
+                    { id: 'aerial', labelAr: 'الكرات الهوائية', labelEn: 'Aerial' },
+                    { id: 'defense', labelAr: 'الدفاع', labelEn: 'Defense' },
+                    { id: 'goalkeeper', labelAr: 'حراسة المرمى', labelEn: 'Goalkeeper' },
+                  ] as Array<{ id: MotionLabActionGroup; labelAr: string; labelEn: string }>
+                ).map((group) => {
+                  const items = MOTION_LAB_ACTIONS.filter((a) => a.group === group.id);
+                  return (
+                    <div key={group.id} className="space-y-1">
+                      <div className="text-[10px] font-bold text-[#94A3B8]">
+                        {isEn ? group.labelEn : group.labelAr}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {items.map((action, idx) => {
+                          const isLoneLast = items.length % 2 === 1 && idx === items.length - 1;
+                          const badge =
+                            action.provenance === 'mocap'
+                              ? 'MOCAP'
+                              : action.provenance === 'hybrid'
+                                ? 'HYB'
+                                : 'PROC';
+                          return (
+                            <button
+                              key={action.id}
+                              type="button"
+                              data-testid={`motion-action-${action.id}`}
+                              onClick={() =>
+                                engineRef.current?.triggerAction(action.id, false, {
+                                  autoFeedBall: Boolean(action.incomingBall),
+                                })
+                              }
+                              className={`${isLoneLast ? 'col-span-2 ' : ''}px-2 py-1.5 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/[0.1] hover:border-[#F5C518]/50 text-[10px] font-bold text-[#F4F5F7] flex items-center justify-between gap-1 text-start`}
+                            >
+                              <span className="truncate">{isEn ? action.labelEn : action.labelAr}</span>
+                              <span
+                                dir="ltr"
+                                className={`text-[8px] font-mono px-1 rounded shrink-0 ${
+                                  badge === 'MOCAP'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : badge === 'HYB'
+                                      ? 'bg-sky-500/20 text-sky-300'
+                                      : 'bg-amber-500/20 text-amber-300'
+                                }`}
+                              >
+                                {badge}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Extra real engine skill triggers */}
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    data-testid="motion-action-lofted-pass"
+                    onClick={() => engineRef.current?.triggerLoftedPass()}
+                    className="px-2 py-1.5 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/[0.1] hover:border-[#F5C518]/50 text-[10px] font-bold text-[#F4F5F7] flex items-center justify-between gap-1 text-start"
+                  >
+                    <span className="truncate">{isEn ? 'Lofted Pass' : 'تمريرة عالية'}</span>
+                    <span dir="ltr" className="text-[8px] font-mono px-1 rounded shrink-0 bg-emerald-500/20 text-emerald-300">
+                      MOCAP
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="motion-action-volley"
+                    onClick={() => engineRef.current?.triggerVolley()}
+                    className="px-2 py-1.5 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/[0.1] hover:border-[#F5C518]/50 text-[10px] font-bold text-[#F4F5F7] flex items-center justify-between gap-1 text-start"
+                  >
+                    <span className="truncate">{isEn ? 'Volley Strike' : 'تسديدة على الطائر'}</span>
+                    <span dir="ltr" className="text-[8px] font-mono px-1 rounded shrink-0 bg-sky-500/20 text-sky-300">
+                      HYB
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="motion-action-jump-land"
+                    onClick={() => engineRef.current?.playClip('UAL_Jump_Land')}
+                    className="px-2 py-1.5 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/[0.1] hover:border-[#F5C518]/50 text-[10px] font-bold text-[#F4F5F7] flex items-center justify-between gap-1 text-start"
+                  >
+                    <span className="truncate">{isEn ? 'Jump / Land' : 'قفز وهبوط'}</span>
+                    <span dir="ltr" className="text-[8px] font-mono px-1 rounded shrink-0 bg-emerald-500/20 text-emerald-300">
+                      UAL
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="motion-action-stop"
+                    onClick={() => {
+                      setWalkHeld(false);
+                      setSprintHeld(false);
+                      setJockeyHeld(false);
+                      engineRef.current?.stopPrimaryActor();
+                    }}
+                    className="px-2 py-1.5 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/[0.1] hover:border-[#F5C518]/50 text-[10px] font-bold text-[#F4F5F7] flex items-center justify-between gap-1 text-start"
+                  >
+                    <span className="truncate">{isEn ? 'Stop / Brake' : 'توقف / فرملة'}</span>
+                    <span dir="ltr" className="text-[8px] font-mono px-1 rounded shrink-0 bg-white/10 text-[#CBD5E1]">
+                      CTRL
+                    </span>
+                  </button>
+                </div>
+
+                <div className="pt-1 border-t border-white/[0.06] space-y-1">
+                  <div className="text-[10px] font-bold text-[#94A3B8]">
+                    {isEn ? 'Ball Feed (Test Incoming Physics)' : 'إرسال كرة اختبارية'}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1" dir="ltr">
+                    {(
+                      [
+                        { kind: 'ground', label: 'Ground' },
+                        { kind: 'high', label: 'High' },
+                        { kind: 'shot-left', label: 'Shot L' },
+                        { kind: 'shot-right', label: 'Shot R' },
+                      ] as Array<{ kind: IncomingBallKind; label: string }>
+                    ).map((feed) => (
+                      <button
+                        key={feed.kind}
+                        type="button"
+                        data-testid={`ball-feed-${feed.kind}`}
+                        onClick={() => engineRef.current?.launchIncomingBall(feed.kind)}
+                        className="px-1.5 py-1 rounded bg-[#161B24] hover:bg-[#1E2531] border border-white/[0.08] text-[9px] font-bold text-[#CBD5E1]"
+                      >
+                        {feed.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

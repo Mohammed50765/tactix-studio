@@ -1,4 +1,11 @@
-import { MAYDAN_3D_PITCH_BOUNDS, PerformanceQualityPreset, StadiumPresentationMode } from './types';
+import {
+  GoalDimensionsSpec,
+  MAYDAN_3D_PITCH_BOUNDS,
+  PerformanceQualityPreset,
+  PitchZoneBounds,
+  StadiumPresentationMode,
+  TeamSide,
+} from './types';
 
 export interface MaydanArenaDimensions {
   pitchWidthM: number;
@@ -80,32 +87,32 @@ export const STADIUM_PRESENTATION_CONFIGS: Record<
 > = {
   cinematic: {
     mode: 'cinematic',
-    clearColorHex: '#060811',
-    fogDensity: 0.0019,
-    ambientIntensity: 0.72,
-    keyLightIntensity: 1.78,
-    fillLightIntensity: 0.56,
-    rimLightIntensity: 0.54,
-    facadeEmissiveIntensity: 1.0,
-    floodlightEmissiveIntensity: 1.0,
-    ledBoardEmissiveIntensity: 0.85,
-    crowdVisibilityAlpha: 1.0,
-    exteriorShellDimFactor: 1.0,
+    clearColorHex: '#090B0E',
+    fogDensity: 0.0022,
+    ambientIntensity: 0.88,
+    keyLightIntensity: 1.95,
+    fillLightIntensity: 0.65,
+    rimLightIntensity: 0.72,
+    facadeEmissiveIntensity: 0.25,
+    floodlightEmissiveIntensity: 0.2,
+    ledBoardEmissiveIntensity: 0.0,
+    crowdVisibilityAlpha: 0.18,
+    exteriorShellDimFactor: 0.0,
     tacticalGridAlpha: 0.14,
   },
   tactical: {
     mode: 'tactical',
-    clearColorHex: '#0A1019',
-    fogDensity: 0.0003,
+    clearColorHex: '#090B0E',
+    fogDensity: 0.0014,
     ambientIntensity: 1.02,
     keyLightIntensity: 1.38,
     fillLightIntensity: 0.78,
     rimLightIntensity: 0.24,
-    facadeEmissiveIntensity: 0.35,
-    floodlightEmissiveIntensity: 0.42,
-    ledBoardEmissiveIntensity: 0.42,
-    crowdVisibilityAlpha: 0.42,
-    exteriorShellDimFactor: 0.65,
+    facadeEmissiveIntensity: 0.0,
+    floodlightEmissiveIntensity: 0.0,
+    ledBoardEmissiveIntensity: 0.0,
+    crowdVisibilityAlpha: 0.0,
+    exteriorShellDimFactor: 0.0,
     tacticalGridAlpha: 0.34,
   },
 };
@@ -192,8 +199,8 @@ export interface ArenaFieldDimensions {
 }
 
 export function resolveArenaFieldDimensions(
-  pitchBounds?: { halfWidthM: number; halfLengthM: number },
-  goalDims?: { widthM: number; heightM: number; depthM: number }
+  pitchBounds?: PitchZoneBounds,
+  goalDims?: GoalDimensionsSpec
 ): ArenaFieldDimensions {
   const halfW = pitchBounds?.halfWidthM ?? MAYDAN_3D_PITCH_BOUNDS.halfWidthM;
   const halfL = pitchBounds?.halfLengthM ?? MAYDAN_3D_PITCH_BOUNDS.halfLengthM;
@@ -206,4 +213,94 @@ export function resolveArenaFieldDimensions(
     goalLineZM: halfL,
   };
 }
+
+export interface GoalMouthBounds {
+  /** Which team defends this goal */
+  defendingTeam: TeamSide;
+  /** Which team attacks into this goal */
+  attackingTeam: TeamSide;
+  centerX: number;
+  goalLineZ: number;
+  backNetZ: number;
+  halfWidthM: number;
+  heightM: number;
+  depthM: number;
+  outwardSignZ: -1 | 1;
+}
+
+/**
+ * Single authoritative world coordinate convention for MAYDAN 3D:
+ * - Metric Y-up, center spot at (0, 0, 0)
+ * - Home defends -halfLengthM and attacks +halfLengthM (+1)
+ * - Away defends +halfLengthM and attacks -halfLengthM (-1)
+ */
+export function getTeamAttackDir(team: TeamSide): 1 | -1 {
+  return team === 'home' ? 1 : -1;
+}
+
+export function resolveGoalDimensions(
+  bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
+  goalDims?: GoalDimensionsSpec
+): GoalDimensionsSpec {
+  if (
+    goalDims &&
+    Number.isFinite(goalDims.widthM) && goalDims.widthM > 1 &&
+    Number.isFinite(goalDims.heightM) && goalDims.heightM > 0.5 &&
+    Number.isFinite(goalDims.depthM) && goalDims.depthM > 0.4
+  ) {
+    return goalDims;
+  }
+  // Proportional fallback consistent with 5v5 / 6v6 / 7v7 presets
+  if (bounds.halfLengthM <= 20.5) return { widthM: 4.0, heightM: 2.0, depthM: 1.4 };
+  if (bounds.halfLengthM <= 25.0) return { widthM: 5.0, heightM: 2.15, depthM: 1.6 };
+  return {
+    widthM: MAYDAN_ARENA_DIMENSIONS.goalWidthM,
+    heightM: MAYDAN_ARENA_DIMENSIONS.goalHeightM,
+    depthM: MAYDAN_ARENA_DIMENSIONS.goalDepthM,
+  };
+}
+
+export function getGoalMouthBounds(
+  defendingTeam: TeamSide,
+  bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
+  goalDims?: GoalDimensionsSpec
+): GoalMouthBounds {
+  const dims = resolveGoalDimensions(bounds, goalDims);
+  const outwardSignZ: -1 | 1 = defendingTeam === 'home' ? -1 : 1;
+  const goalLineZ = outwardSignZ * bounds.halfLengthM;
+  return {
+    defendingTeam,
+    attackingTeam: defendingTeam === 'home' ? 'away' : 'home',
+    centerX: 0,
+    goalLineZ,
+    backNetZ: goalLineZ + outwardSignZ * dims.depthM,
+    halfWidthM: dims.widthM * 0.5,
+    heightM: dims.heightM,
+    depthM: dims.depthM,
+    outwardSignZ,
+  };
+}
+
+export function getTeamGoalPositions(
+  team: TeamSide,
+  bounds: PitchZoneBounds = MAYDAN_3D_PITCH_BOUNDS,
+  goalDims?: GoalDimensionsSpec
+): {
+  ownGoalPos: { x: number; y: number; z: number };
+  opponentGoalPos: { x: number; y: number; z: number };
+  attackDir: 1 | -1;
+  opponentGoalMouth: GoalMouthBounds;
+  ownGoalMouth: GoalMouthBounds;
+} {
+  const ownGoalMouth = getGoalMouthBounds(team, bounds, goalDims);
+  const opponentGoalMouth = getGoalMouthBounds(team === 'home' ? 'away' : 'home', bounds, goalDims);
+  return {
+    ownGoalPos: { x: 0, y: 0, z: ownGoalMouth.goalLineZ },
+    opponentGoalPos: { x: 0, y: 0, z: opponentGoalMouth.goalLineZ },
+    attackDir: getTeamAttackDir(team),
+    opponentGoalMouth,
+    ownGoalMouth,
+  };
+}
+
 

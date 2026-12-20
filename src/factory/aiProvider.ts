@@ -143,10 +143,13 @@ export function createAIProviderAdapter(
         // 1. If user provided BYOK key, test it directly (works both locally and on Cloudflare Pages)
         if (userKey) {
           try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(userKey)}`;
+            const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
             const res = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': userKey,
+              },
               body: JSON.stringify({
                 contents: [{ role: 'user', parts: [{ text: 'أجب بكلمة: جاهز' }] }],
               }),
@@ -320,10 +323,13 @@ Return JSON ONLY: {"enhancedHook":"...","semanticDuplicateNote":"..."}`
         }
 
         if (geminiKey) {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`;
+          const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
+            },
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
               generationConfig: { responseMimeType: 'application/json' },
@@ -413,10 +419,13 @@ Return JSON ONLY: {"enhancedHook":"...","semanticDuplicateNote":"..."}`
         let lastStatus = 500;
         for (const modelName of ttsModels) {
           const resolvedVoice = voiceName;
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
+            },
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: cleaned }] }],
               generationConfig: {

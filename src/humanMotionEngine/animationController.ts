@@ -310,6 +310,30 @@ export class AnimationController {
     }
   }
 
+  public static getOneShotSpeedMultiplier(state: FootballOneShotState | HumanLocomotionState | 'custom'): number {
+    if (state === 'pass') return 1.55;
+    if (state === 'kick') return 1.45;
+    return 1.0;
+  }
+
+  public getEffectiveOneShotDurationSec(state: FootballOneShotState, preferredFoot: 'left' | 'right' = 'right'): number {
+    const clip = this.findClipForState(state, preferredFoot);
+    const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
+    const rawDuration = clip ? clip.durationSec : (state === 'kick' ? 0.87 : state === 'pass' ? 0.57 : 0.42);
+    return rawDuration / speedMult;
+  }
+
+  public getLeadTimeForState(state: FootballOneShotState, preferredFoot: 'left' | 'right' = 'right'): number {
+    const clip = this.findClipForState(state, preferredFoot);
+    if (!clip) {
+      return 0.22;
+    }
+    const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
+    const fallbackContact = state === 'kick' ? 0.5 : state === 'pass' ? 0.45 : 0.4;
+    const contactNorm = clip.contactEvents[0]?.normalizedTime ?? fallbackContact;
+    return Math.max(0.20, Math.min(0.45, (contactNorm * clip.durationSec) / speedMult));
+  }
+
   public triggerOneShot(
     state: FootballOneShotState,
     skipGroupPlayback = false,
@@ -319,8 +343,10 @@ export class AnimationController {
     durationSec: number;
     contactNormalizedTime: number;
     foot: 'left' | 'right';
+    playbackSpeedMultiplier: number;
   } {
     const clip = this.findClipForState(state, preferredFoot);
+    const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
     const isBallStrike = state === 'kick' || state === 'pass' || state === 'receive';
     if (isBallStrike) this.targetState = state;
     this.manualClipOverride = null;
@@ -364,7 +390,7 @@ export class AnimationController {
     };
 
     if (!clip) {
-      const durationSec = fallbackDurationByAction[state];
+      const durationSec = fallbackDurationByAction[state] / speedMult;
       this.oneShotRemainingSec = durationSec;
       this.oneShotTotalDurationSec = durationSec;
       this.activeClipElapsedSec = 0;
@@ -376,17 +402,20 @@ export class AnimationController {
         durationSec,
         contactNormalizedTime: fallbackContactByAction[state],
         foot: resolvedFoot,
+        playbackSpeedMultiplier: speedMult,
       };
     }
-    this.oneShotRemainingSec = Math.max(0.45, clip.durationSec);
+    const effectiveDurationSec = clip.durationSec / speedMult;
+    this.oneShotRemainingSec = Math.max(0.32, effectiveDurationSec);
     this.oneShotTotalDurationSec = this.oneShotRemainingSec;
     this.activateClip(clip, false, skipGroupPlayback);
     const contactNorm = clip.contactEvents[0]?.normalizedTime ?? fallbackContactByAction[state];
     return {
       clipName: clip.group.name,
-      durationSec: clip.durationSec,
+      durationSec: effectiveDurationSec,
       contactNormalizedTime: contactNorm,
       foot: resolvedFoot,
+      playbackSpeedMultiplier: speedMult,
     };
   }
 
@@ -410,6 +439,14 @@ export class AnimationController {
 
   public clearManualClipOverride(): void {
     this.manualClipOverride = null;
+  }
+
+  public hasActiveOneShot(): boolean {
+    return this.oneShotRemainingSec > 0 && this.activeOneShotState !== null;
+  }
+
+  public getActiveOneShotName(): FootballOneShotState | null {
+    return this.oneShotRemainingSec > 0 ? this.activeOneShotState : null;
   }
 
   private isPhaseCompatibleLocomotion(state: HumanLocomotionState | 'custom'): boolean {
@@ -465,7 +502,11 @@ export class AnimationController {
       this.syncAnimationGroupsToState(true);
       return;
     }
-    const speed = this.playbackSpeed * this.effectiveCadenceRatio;
+    const speed =
+      this.playbackSpeed *
+      (clip.loop
+        ? this.effectiveCadenceRatio
+        : AnimationController.getOneShotSpeedMultiplier(clip.mappedState));
     if (!clip.group.isPlaying || !loop) {
       clip.group.reset();
       clip.group.start(loop, speed, clip.group.from, clip.group.to, false);
@@ -479,9 +520,11 @@ export class AnimationController {
 
   public setPlaybackSpeed(speed: number): void {
     this.playbackSpeed = Math.max(0.2, Math.min(2.0, speed));
-    const applied = this.playbackSpeed * this.effectiveCadenceRatio;
     for (const clip of this.clips) {
-      clip.group.speedRatio = applied;
+      const clipRate = clip.loop
+        ? this.effectiveCadenceRatio
+        : AnimationController.getOneShotSpeedMultiplier(clip.mappedState);
+      clip.group.speedRatio = this.playbackSpeed * clipRate;
     }
   }
 
@@ -541,8 +584,10 @@ export class AnimationController {
 
     const activeClip = this.clips.find((c) => c.group.name === this.activeClipName) ?? null;
 
-    if (this.manualClipOverride || !activeClip || !activeClip.loop) {
+    if (this.manualClipOverride || !activeClip) {
       this.effectiveCadenceRatio = 1.0;
+    } else if (!activeClip.loop) {
+      this.effectiveCadenceRatio = AnimationController.getOneShotSpeedMultiplier(activeClip.mappedState);
     } else {
       this.effectiveCadenceRatio = computeCadenceSpeedRatio(
         currentSpeedMps,
@@ -639,9 +684,10 @@ export class AnimationController {
     for (const clip of this.clips) {
       const w = nextWeights[clip.group.name] ?? 0;
       clip.weight = w;
-      const clipCadence =
-        this.manualClipOverride || !clip.loop
-          ? 1.0
+      const clipCadence = this.manualClipOverride
+        ? 1.0
+        : !clip.loop
+          ? AnimationController.getOneShotSpeedMultiplier(clip.mappedState)
           : clip.group.name === this.activeClipName
             ? this.effectiveCadenceRatio
             : computeCadenceSpeedRatio(currentSpeedMps, clip.referenceSpeedMps, clip.mappedState);
@@ -670,7 +716,6 @@ export class AnimationController {
    * the exact deterministic pose without advancing animations by wall-clock time.
    */
   public syncAnimationGroupsToState(forcePaused = false): void {
-    const appliedSpeed = this.playbackSpeed * this.effectiveCadenceRatio;
     const shouldPause = forcePaused || this.paused;
 
     const activeClip = this.clips.find((c) => c.group.name === this.activeClipName) ?? null;
@@ -707,10 +752,14 @@ export class AnimationController {
             ? 1
             : 1 / relevantClips.length;
 
+      const clipRate = clip.loop
+        ? this.effectiveCadenceRatio
+        : AnimationController.getOneShotSpeedMultiplier(clip.mappedState);
+      const clipAppliedSpeed = this.playbackSpeed * clipRate;
       if (!clip.group.isStarted) {
-        clip.group.start(clip.loop, appliedSpeed, clip.group.from, clip.group.to, false);
+        clip.group.start(clip.loop, clipAppliedSpeed, clip.group.from, clip.group.to, false);
       } else {
-        clip.group.speedRatio = appliedSpeed;
+        clip.group.speedRatio = clipAppliedSpeed;
       }
       clip.group.setWeightForAllAnimatables(appliedWeight);
       // Direct synchronous evaluation (`useWeight = false`) avoids stale deferred `_lateAnimationHolders`

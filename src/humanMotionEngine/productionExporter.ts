@@ -9,11 +9,64 @@ import { ProductionViewportAspect } from './types';
 import { computeFrameDelayMs } from '../export/frameCadence';
 
 const EXPORT_H264_CODEC_CANDIDATES = [
-  ...H264_LEVEL_42_CODECS,
+  'avc1.4d002a', // Main Profile Level 4.2 (explicit primary target)
   'avc1.42001f', // Baseline Profile Level 3.1 (broad OpenH264 software support)
+  'avc1.64002a', // High Profile Level 4.2
+  ...H264_LEVEL_42_CODECS,
   'avc1.4d001f', // Main Profile Level 3.1
   'avc1.64001f', // High Profile Level 3.1
 ] as const;
+
+const MEDIARECORDER_MIME_CANDIDATES = [
+  { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
+  { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
+  { mimeType: 'video/mp4', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
+  { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm', engine: 'mediarecorder-webm' as const },
+  { mimeType: 'video/webm;codecs=vp9', ext: 'webm', engine: 'mediarecorder-webm' as const },
+  { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm', engine: 'mediarecorder-webm' as const },
+  { mimeType: 'video/webm;codecs=vp8', ext: 'webm', engine: 'mediarecorder-webm' as const },
+  { mimeType: 'video/webm', ext: 'webm', engine: 'mediarecorder-webm' as const },
+] as const;
+
+/**
+ * Pure readiness check for the `تصدير 9:16` button.
+ * Export MUST remain clickable once the engine/canvas is mounted — never blocked
+ * by paused state, unapplied director edits, match format, voiceover presence, or WebCodecs probe.
+ */
+export function canStartVideoExport(params: {
+  isExporting: boolean;
+  engineReady: boolean;
+}): boolean {
+  return params.engineReady && !params.isExporting;
+}
+
+/**
+ * Selects the best supported MediaRecorder container (Tier 2: MP4 -> Tier 3: WebM VP9/VP8/plain).
+ */
+export function pickMediaRecorderMimeType(
+  isTypeSupported?: (mime: string) => boolean
+): { mimeType: string; ext: 'mp4' | 'webm'; engine: 'mediarecorder-mp4' | 'mediarecorder-webm' } {
+  if (typeof isTypeSupported === 'function') {
+    for (const candidate of MEDIARECORDER_MIME_CANDIDATES) {
+      try {
+        if (isTypeSupported(candidate.mimeType)) {
+          return {
+            mimeType: candidate.mimeType,
+            ext: candidate.ext,
+            engine: candidate.engine,
+          };
+        }
+      } catch {
+        // continue checking next candidate
+      }
+    }
+  }
+  return {
+    mimeType: 'video/webm',
+    ext: 'webm',
+    engine: 'mediarecorder-webm',
+  };
+}
 
 export interface DeterministicExportSchedule {
   fps: 30 | 60;
@@ -24,7 +77,7 @@ export interface DeterministicExportSchedule {
 }
 
 /**
- * Pure deterministic frame-timing schedule for WebCodecs + mp4-muxer export.
+ * Pure deterministic frame-timing schedule for WebCodecs + mediabunny MP4 export.
  * Guarantees exact frame ordering, monotonic microsecond timestamps starting at t = 0,
  * and exact duration alignment (`totalFrames / fps`).
  */
@@ -34,7 +87,7 @@ export function buildDeterministicExportSchedule(
 ): DeterministicExportSchedule {
   const safeFps: 30 | 60 = fps === 60 ? 60 : 30;
   const safeDurationSec = Number.isFinite(durationSec) ? durationSec : 1;
-  const clampedDuration = Math.max(1, Math.min(40, safeDurationSec));
+  const clampedDuration = Math.max(1, Math.min(70, safeDurationSec));
   const totalFrames = Math.max(1, Math.round(clampedDuration * safeFps));
   const exactDurationSec = totalFrames / safeFps;
   return {
@@ -79,6 +132,8 @@ export interface Human3DExportOptions {
     height: number,
     frameTimeSec: number
   ) => void;
+  /** Called right before deterministic frame capture (and on fallback reset) so canvas aspect/resize matches export dimensions. */
+  beforeExportSync?: (width: number, height: number, aspect: ProductionViewportAspect) => void;
   /** Legacy step callback kept for backwards compatibility. */
   stepManualFrame?: (dtSec: number) => void;
 }
@@ -125,7 +180,7 @@ export interface Human3DExportResult {
   blob: Blob;
   filename: string;
   mimeType: string;
-  engine: 'webcodecs-mp4' | 'mediarecorder-webm';
+  engine: 'webcodecs-mp4' | 'mediarecorder-mp4' | 'mediarecorder-webm';
   width: number;
   height: number;
   fps: 30 | 60;
@@ -136,15 +191,27 @@ export interface Human3DExportResult {
 }
 
 /**
- * Resolves clean H.264 dimensions for 9:16 vertical Reels or 16:9 widescreen production.
+ * Resolves clean H.264 dimensions for 9:16 vertical Reels (default Full HD 1080x1920)
+ * or 16:9 widescreen production.
  */
 export function resolveHuman3DExportDimensions(aspect: ProductionViewportAspect): {
   width: number;
   height: number;
+  bitrate: number;
 } {
   return aspect === '9:16'
-    ? { width: 720, height: 1280 }
-    : { width: 1280, height: 720 };
+    ? { width: 1080, height: 1920, bitrate: 8_000_000 }
+    : { width: 1280, height: 720, bitrate: 6_000_000 };
+}
+
+export function resolveFallbackHuman3DExportDimensions(aspect: ProductionViewportAspect): {
+  width: number;
+  height: number;
+  bitrate: number;
+} {
+  return aspect === '9:16'
+    ? { width: 720, height: 1280, bitrate: 5_000_000 }
+    : { width: 1280, height: 720, bitrate: 5_000_000 };
 }
 
 /**
@@ -179,19 +246,24 @@ function blitCanvasCover(
   dstCtx.fillRect(0, 0, dstW, dstH);
   dstCtx.drawImage(src, sx, sy, sw, sh, 0, 0, dstW, dstH);
 
-  // Minimal MAYDAN watermark only (zero editor chrome)
+  // Minimal MAYDAN watermark placed in upper Instagram safe zone for 9:16 Reels
   dstCtx.save();
-  dstCtx.font = 'bold 20px sans-serif';
-  dstCtx.fillStyle = 'rgba(245, 197, 24, 0.72)';
+  const isPortrait = dstH > dstW;
+  dstCtx.font = isPortrait ? 'bold 26px "Cairo", "Tajawal", sans-serif' : 'bold 20px sans-serif';
+  dstCtx.fillStyle = 'rgba(245, 197, 24, 0.84)';
   dstCtx.textAlign = 'right';
-  dstCtx.fillText('MAYDAN', dstW - 28, dstH - 28);
+  dstCtx.textBaseline = 'middle';
+  dstCtx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  dstCtx.shadowBlur = 8;
+  dstCtx.fillText('MAYDAN', isPortrait ? dstW - 48 : dstW - 28, isPortrait ? 132 : dstH - 28);
   dstCtx.restore();
 }
 
 async function resolveSupportedH264Config(
   width: number,
   height: number,
-  fps: 30 | 60
+  fps: 30 | 60,
+  bitrate = 8_000_000
 ): Promise<VideoEncoderConfig | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return null;
@@ -203,7 +275,7 @@ async function resolveSupportedH264Config(
         codec,
         width,
         height,
-        bitrate: 5_000_000,
+        bitrate,
         framerate: fps,
         hardwareAcceleration,
         avc: { format: 'avc' },
@@ -307,7 +379,7 @@ function createCanvasCaptureHandle(
 
 /**
  * Exports a deterministic 3D tactical video directly from the Babylon.js canvas, reusing MAYDAN's
- * H.264 WebCodecs + mp4-muxer pipeline with automatic MediaRecorder fallback.
+ * H.264 WebCodecs + mediabunny MP4 muxer pipeline with automatic MediaRecorder fallback.
  */
 export async function exportHumanMotion3DVideo(
   options: Human3DExportOptions
@@ -315,7 +387,25 @@ export async function exportHumanMotion3DVideo(
   throwIfExportCancelled(options.signal);
   const schedule = buildDeterministicExportSchedule(options.durationSec, options.fps ?? 30);
   const { fps, durationSec, totalFrames, dtSec } = schedule;
-  const { width, height } = resolveHuman3DExportDimensions(options.aspect);
+  const primarySpec = resolveHuman3DExportDimensions(options.aspect);
+  const fallbackSpec = resolveFallbackHuman3DExportDimensions(options.aspect);
+  let width = primarySpec.width;
+  let height = primarySpec.height;
+  let bitrate = primarySpec.bitrate;
+  let selectedVideoConfig = await resolveSupportedH264Config(width, height, fps, bitrate);
+  if (!selectedVideoConfig && (fallbackSpec.width !== width || fallbackSpec.height !== height)) {
+    selectedVideoConfig = await resolveSupportedH264Config(
+      fallbackSpec.width,
+      fallbackSpec.height,
+      fps,
+      fallbackSpec.bitrate
+    );
+    if (selectedVideoConfig) {
+      width = fallbackSpec.width;
+      height = fallbackSpec.height;
+      bitrate = fallbackSpec.bitrate;
+    }
+  }
   const baseName = options.filenameBase ?? `maydan-human-3d-${options.aspect.replace(':', 'x')}`;
 
   const offscreen = document.createElement('canvas');
@@ -326,6 +416,10 @@ export async function exportHumanMotion3DVideo(
     throw new Error('Could not initialize 2D composition canvas for 3D video export.');
   }
 
+  const syncBeforeExport = () => {
+    options.beforeExportSync?.(width, height, options.aspect);
+  };
+
   const renderDeterministic = (frameIndex: number) => {
     const frameTimeSec = frameIndex / fps;
     if (options.renderFrameAtTime) {
@@ -335,9 +429,6 @@ export async function exportHumanMotion3DVideo(
     }
   };
 
-  // Mediabunny replaces deprecated mp4-muxer with a maintained, pipelined
-  // WebCodecs-backed encoder/muxer. The deterministic scene schedule stays unchanged.
-  const selectedVideoConfig = await resolveSupportedH264Config(width, height, fps);
   const audioBuffer = options.audioBuffer ?? null;
   const audioChannels = audioBuffer
     ? (Math.min(2, Math.max(1, audioBuffer.numberOfChannels)) as 1 | 2)
@@ -358,7 +449,7 @@ export async function exportHumanMotion3DVideo(
     });
     const videoSource = new CanvasSource(offscreen, {
       codec: 'avc',
-      quality: new Quality({ bitrate: 5_000_000 }),
+      quality: new Quality({ bitrate }),
       fullCodecString: selectedVideoConfig.codec,
       hardwareAcceleration: selectedVideoConfig.hardwareAcceleration ?? 'no-preference',
     });
@@ -390,6 +481,7 @@ export async function exportHumanMotion3DVideo(
       }
       throwIfExportCancelled(options.signal);
 
+      syncBeforeExport();
       for (let i = 0; i < totalFrames; i++) {
         throwIfExportCancelled(options.signal);
         renderDeterministic(i);
@@ -449,17 +541,20 @@ export async function exportHumanMotion3DVideo(
     }
   }
 
-  // Automatic fallback: MediaRecorder capture from composition canvas
+  // Automatic 3-tier fallback: Tier 2 (MediaRecorder MP4) -> Tier 3 (MediaRecorder WebM VP9/VP8/plain)
   throwIfExportCancelled(options.signal);
   if (typeof MediaRecorder === 'undefined' || typeof offscreen.captureStream !== 'function') {
-    throw new Error('Browser supports neither WebCodecs nor MediaRecorder video export.');
+    throw new Error('المتصفح لا يدعم WebCodecs أو MediaRecorder لتصدير الفيديو.');
   }
 
   const captureHandle = createCanvasCaptureHandle(offscreen, fps);
   const videoStream = captureHandle.stream;
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-    ? 'video/webm;codecs=vp9'
-    : 'video/webm';
+  const chosenFormat = pickMediaRecorderMimeType(
+    typeof MediaRecorder.isTypeSupported === 'function'
+      ? (mime) => MediaRecorder.isTypeSupported(mime)
+      : undefined
+  );
+  const { mimeType, ext, engine: recorderEngine } = chosenFormat;
 
   let audioContext: AudioContext | null = null;
   let audioSource: AudioBufferSourceNode | null = null;
@@ -556,6 +651,7 @@ export async function exportHumanMotion3DVideo(
       }
     }
 
+    syncBeforeExport();
     for (let i = 0; i < totalFrames; i++) {
       throwIfExportCancelled(options.signal);
       if (recorderError) throw recorderError;
@@ -568,7 +664,7 @@ export async function exportHumanMotion3DVideo(
       if (i % 6 === 0 || i === totalFrames - 1) {
         options.onProgress?.(
           Math.round(((i + 1) / totalFrames) * 100),
-          `Recording WebM (${i + 1}/${totalFrames})`
+          `Recording ${ext.toUpperCase()} (${i + 1}/${totalFrames})`
         );
       }
       const delayMs = computeFrameDelayMs(captureStartedAtMs, i, fps, performance.now());
@@ -607,13 +703,13 @@ export async function exportHumanMotion3DVideo(
 
   const blob = new Blob(chunks, { type: mimeType });
   if (blob.size === 0) {
-    throw new Error('MediaRecorder stopped without producing WebM data.');
+    throw new Error(`MediaRecorder stopped without producing ${ext.toUpperCase()} data.`);
   }
   return {
     blob,
-    filename: `${baseName}.webm`,
+    filename: `${baseName}.${ext}`,
     mimeType,
-    engine: 'mediarecorder-webm',
+    engine: recorderEngine,
     width,
     height,
     fps,

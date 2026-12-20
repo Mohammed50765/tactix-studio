@@ -1030,22 +1030,30 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-[#F4F5F7] flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-[#F5C518]" />
-              المخرج الواحد (One-Script → لوحة 3D كاملة AR + EN)
+              {isEn
+                ? 'One-Script Director (Script → Full Tactical Board AR + EN)'
+                : 'المخرج الواحد (One-Script → لوحة تكتيكية كاملة AR + EN)'}
             </h1>
             <p className="text-xs text-[#94A3B8] mt-0.5">
-              الصق أي سكربت أو سجّل بصوتك ← يبني اللوحة والمشاهد السريعة والإنجليزية آلياً (يعمل بمحرك Pro الذكي أو محلياً للأبد).
+              {isEn
+                ? 'Paste any script or record audio → builds beats, passes, cover shadows, and bilingual captions (Pro AI or 100% offline).'
+                : 'الصق أي سكربت أو سجّل بصوتك ← يبني اللوحة والمشاهد السريعة والإنجليزية آلياً (يعمل بمحرك Pro الذكي أو محلياً للأبد).'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="محرك الإخراج"
+              aria-label={isEn ? 'Director Engine' : 'محرك الإخراج'}
               value={preferProEngine ? 'pro' : 'offline'}
               onChange={(e) => setPreferProEngine(e.target.value === 'pro')}
-              className="bg-[#090B0E] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#F4F5F7]"
+              className="bg-[#090B0E] border border-white/10 rounded-lg ps-2.5 pe-7 py-1.5 text-xs text-[#F4F5F7]"
             >
-              <option value="pro">محرك Pro الذكي (مع بديل محلي تلقائي)</option>
-              <option value="offline">المحلل المحلي الذكي 100% أوفلاين</option>
+              <option value="pro">
+                {isEn ? 'Pro AI Engine (Auto Offline Fallback)' : 'محرك Pro الذكي (مع بديل محلي تلقائي)'}
+              </option>
+              <option value="offline">
+                {isEn ? 'Local Deterministic Engine (100% Offline)' : 'المحلل المحلي الذكي 100% أوفلاين'}
+              </option>
             </select>
             <BilingualToggle
               value={reelLanguage}
@@ -1063,7 +1071,11 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               type="text"
               value={directorTitleHint}
               onChange={(e) => setDirectorTitleHint(e.target.value)}
-              placeholder="عنوان اختياري للريل (مثلاً: غلط الاستلام بظهرك للمرمى)"
+              placeholder={
+                isEn
+                  ? 'Optional Reel title (e.g. Never receive with your back to goal)'
+                  : 'عنوان اختياري للريل (مثلاً: غلط الاستلام بظهرك للمرمى)'
+              }
               className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#F4F5F7] placeholder:text-[#64748B]"
             />
             <textarea
@@ -1071,7 +1083,11 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               data-testid="one-script-input"
               value={directorScript}
               onChange={(e) => setDirectorScript(e.target.value)}
-              placeholder="الصق السكربت هنا دفعة واحدة (جمل سريعة أو نقاط)... كل جملة تتحول تلقائياً لمشهد 3D مع زوايا التمرير، ظل التغطية، وترجمة إنجليزية احترافية."
+              placeholder={
+                isEn
+                  ? 'Paste your tactical script here... Each line converts into a timed scene with pass lanes, cover shadows, and subtitles.'
+                  : 'الصق السكربت هنا دفعة واحدة (جمل سريعة أو نقاط)... كل جملة تتحول تلقائياً لمشهد مع زوايا التمرير، ظل التغطية، وترجمة إنجليزية احترافية.'
+              }
               className="w-full bg-[#090B0E] border border-white/10 rounded-lg p-3 text-xs leading-relaxed text-[#F4F5F7] placeholder:text-[#64748B]"
             />
             {(() => {
@@ -1130,27 +1146,37 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
           </div>
 
           <div className="lg:col-span-4 space-y-2.5">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="block space-y-1">
-                <span className="text-[11px] text-[#94A3B8]">الإيقاع</span>
+                <span className="text-[11px] text-[#94A3B8]">{isEn ? 'Pacing' : 'الإيقاع'}</span>
                 <select
                   value={pacingMode}
                   onChange={(e) => setPacingMode(e.target.value as PacingMode)}
-                  className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-[#F4F5F7]"
+                  className="w-full bg-[#090B0E] border border-white/10 rounded-lg ps-2.5 pe-7 py-2 text-xs text-[#F4F5F7]"
                 >
-                  <option value="fast_shock">صدمة سريعة (1.1–2ث)</option>
-                  <option value="luxury_calm">فخامة هادئة (1.8–3ث)</option>
+                  <option value="fast_shock">
+                    {isEn ? 'Fast Hook (1.1–2s)' : 'صدمة سريعة (1.1–2ث)'}
+                  </option>
+                  <option value="luxury_calm">
+                    {isEn ? 'Measured Calm (1.8–3s)' : 'فخامة هادئة (1.8–3ث)'}
+                  </option>
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="text-[11px] text-[#94A3B8]">النهاية الخوارزمية</span>
+                <span className="text-[11px] text-[#94A3B8]">
+                  {isEn ? 'Outro Strategy' : 'النهاية الخوارزمية'}
+                </span>
                 <select
                   value={endingMode}
                   onChange={(e) => setEndingMode(e.target.value as EndingMode)}
-                  className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-[#F4F5F7]"
+                  className="w-full bg-[#090B0E] border border-white/10 rounded-lg ps-2.5 pe-7 py-2 text-xs text-[#F4F5F7]"
                 >
-                  <option value="save_share">قاعدة للحفظ والمشاركة</option>
-                  <option value="debate_5050">جدل تعليقات 50/50</option>
+                  <option value="save_share">
+                    {isEn ? 'Save & Share Rule' : 'قاعدة للحفظ والمشاركة'}
+                  </option>
+                  <option value="debate_5050">
+                    {isEn ? '50/50 Comment Debate' : 'جدل تعليقات 50/50'}
+                  </option>
                 </select>
               </label>
             </div>
@@ -1164,7 +1190,13 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#F5C518] hover:bg-[#FFD60A] disabled:opacity-50 text-[#090B0E] text-xs font-extrabold transition-colors"
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                {isDirecting ? 'جاري الإخراج...' : 'توليد اللوحة الآن'}
+                {isDirecting
+                  ? isEn
+                    ? 'Directing...'
+                    : 'جاري الإخراج...'
+                  : isEn
+                    ? 'Generate Board'
+                    : 'توليد اللوحة الآن'}
               </button>
 
               <button
@@ -1177,7 +1209,13 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 }`}
               >
                 {isRecordingMic ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-[#F5C518]" />}
-                {isRecordingMic ? 'إيقاف التسجيل' : 'سجّل صوتك مباشرة'}
+                {isRecordingMic
+                  ? isEn
+                    ? 'Stop Recording'
+                    : 'إيقاف التسجيل'
+                  : isEn
+                    ? 'Record Voice'
+                    : 'سجّل صوتك مباشرة'}
               </button>
             </div>
 
@@ -1196,8 +1234,10 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
         <section className="xl:col-span-5 flex flex-col items-center gap-3.5 bg-[#12161D] border border-white/[0.08] rounded-xl p-4 sm:p-5">
           <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-[#94A3B8]">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-[#F4F5F7]">لوحة الـ 3D التفاعلية</span>
-              <div className="inline-flex bg-[#090B0E] border border-white/10 rounded-md p-0.5">
+              <span className="font-bold text-[#F4F5F7]">
+                {isEn ? 'Interactive 2.5D Tactical Board' : 'لوحة تكتيكية منظورية 2.5D'}
+              </span>
+              <div className="inline-flex bg-[#090B0E] border border-white/10 rounded-md p-0.5" dir="ltr">
                 {(['9:16', '16:9'] as ExportAspectRatio[]).map((ar) => (
                   <button
                     key={ar}
@@ -1214,7 +1254,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 ))}
               </div>
             </div>
-            <span className="font-mono-tabular">
+            <span dir="ltr" data-testid="renderer-canvas-dimensions" className="inline-block font-mono-tabular">
               {canvasW}×{canvasH} · {totalDuration.toFixed(1)}s
             </span>
           </div>
@@ -1246,7 +1286,11 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
           </div>
 
           <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
-            <span>اسحب أي قرص ذهبي على الملعب لتحريكه في هذا المشهد</span>
+            <span>
+              {isEn
+                ? 'Drag any gold disc on the pitch to adjust positions in this beat'
+                : 'اسحب أي قرص ذهبي على الملعب لتحريكه في هذا المشهد'}
+            </span>
             <button
               type="button"
               onClick={() => setBallTargetPickMode((v) => !v)}
@@ -1257,7 +1301,13 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               }`}
             >
               <MousePointerClick className="w-3 h-3" />
-              {ballTargetPickMode ? 'اضغط هدف الكرة على الملعب' : 'تحديد هدف الكرة'}
+              {ballTargetPickMode
+                ? isEn
+                  ? 'Click ball target on pitch'
+                  : 'اضغط هدف الكرة على الملعب'
+                : isEn
+                  ? 'Set Ball Target'
+                  : 'تحديد هدف الكرة'}
             </button>
           </div>
 
@@ -1266,7 +1316,15 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                aria-label={isPlaying ? 'إيقاف المعاينة' : 'تشغيل المعاينة'}
+                aria-label={
+                  isPlaying
+                    ? isEn
+                      ? 'Pause preview'
+                      : 'إيقاف المعاينة'
+                    : isEn
+                      ? 'Play preview'
+                      : 'تشغيل المعاينة'
+                }
                 onClick={() => (isPlaying ? stopPlayback() : setIsPlaying(true))}
                 className="w-9 h-9 rounded-lg bg-[#F5C518] hover:bg-[#FFD60A] text-[#090B0E] flex items-center justify-center shrink-0"
               >
@@ -1274,7 +1332,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               </button>
               <button
                 type="button"
-                aria-label="العودة للبداية"
+                aria-label={isEn ? 'Back to start' : 'العودة للبداية'}
                 onClick={() => {
                   stopPlayback();
                   setCurrentTime(0);
@@ -1285,7 +1343,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               </button>
               <input
                 type="range"
-                aria-label="شريط وقت المعاينة ثلاثية الأبعاد"
+                aria-label={isEn ? 'Preview timeline scrubber' : 'شريط وقت المعاينة'}
                 min={0}
                 max={totalDuration}
                 step={0.05}
@@ -1296,7 +1354,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 }}
                 className="flex-1 accent-[#F5C518]"
               />
-              <span className="text-xs font-mono-tabular text-[#CBD5E1] whitespace-nowrap">
+              <span dir="ltr" className="text-xs font-mono-tabular text-[#CBD5E1] whitespace-nowrap">
                 {currentTime.toFixed(1)}s / {totalDuration.toFixed(1)}s
               </span>
             </div>
@@ -1310,7 +1368,9 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               >
                 <Download className="w-4 h-4" />
                 {exportPct !== null
-                  ? `جاري تصدير MP4 (${exportPct}%)...`
+                  ? isEn
+                    ? `Exporting MP4 (${exportPct}%)...`
+                    : `جاري تصدير MP4 (${exportPct}%)...`
                   : isEn
                     ? `Export ${exportAspect} MP4 (EN)`
                     : `تصدير MP4 (${exportAspect} · ${reelLanguage.toUpperCase()})`}
@@ -1321,7 +1381,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#090B0E] border border-white/15 hover:border-[#F5C518] text-xs font-bold text-[#F4F5F7]"
               >
                 <Camera className="w-3.5 h-3.5 text-[#F5C518]" />
-                غلاف PNG
+                {isEn ? 'Cover PNG' : 'غلاف PNG'}
               </button>
             </div>
 
@@ -1414,10 +1474,14 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-extrabold text-[#F4F5F7]">
-                  إعدادات الملعب والربط بلقطة حقيقية (Match-Cut)
+                  {isEn
+                    ? 'Pitch Settings & Real-Shot Match-Cut'
+                    : 'إعدادات الملعب والربط بلقطة حقيقية (Match-Cut)'}
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  أوبسيديان 60-30-10 فائق التباين · انتقال اختياري من صورة مباراة حقيقية إلى التحليل ثلاثي الأبعاد
+                  {isEn
+                    ? 'High-contrast 60-30-10 Obsidian & Gold · optional transition from match photo to 3D tactical analysis'
+                    : 'أوبسيديان 60-30-10 فائق التباين · انتقال اختياري من صورة مباراة حقيقية إلى التحليل ثلاثي الأبعاد'}
                 </p>
               </div>
               {activeBrandPack && (
@@ -1429,21 +1493,25 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1">
-                <span className="text-xs text-[#94A3B8]">نظام الملعب</span>
+                <span className="text-xs text-[#94A3B8]">
+                  {isEn ? 'Pitch Format' : 'نظام الملعب'}
+                </span>
                 <select
                   value={pitchFormat}
                   onChange={(e) => setPitchFormat(e.target.value as PitchFormat)}
                   className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#F4F5F7]"
                 >
-                  <option value="5v5">خماسي (5v5)</option>
-                  <option value="6v6">سداسي (6v6)</option>
-                  <option value="7v7">سباعي (7v7)</option>
-                  <option value="11v11">ملعب كامل (11v11)</option>
+                  <option value="5v5">{isEn ? '5-a-side (5v5)' : 'خماسي (5v5)'}</option>
+                  <option value="6v6">{isEn ? '6-a-side (6v6)' : 'سداسي (6v6)'}</option>
+                  <option value="7v7">{isEn ? '7-a-side (7v7)' : 'سباعي (7v7)'}</option>
+                  <option value="11v11">{isEn ? 'Full Pitch (11v11)' : 'ملعب كامل (11v11)'}</option>
                 </select>
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs text-[#94A3B8]">خامة الأرضية</span>
+                <span className="text-xs text-[#94A3B8]">
+                  {isEn ? 'Pitch Surface' : 'خامة الأرضية'}
+                </span>
                 <select
                   value={settings.pitchVisualStyle}
                   onChange={(e) =>
@@ -1453,13 +1521,15 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                   }
                   className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-2.5 py-2 text-xs text-[#F4F5F7]"
                 >
-                  <option value="obsidian">أوبسيديان فاخر (افتراضي)</option>
-                  <option value="tactical-turf">أخضر زمردي داكن</option>
+                  <option value="obsidian">{isEn ? 'Luxury Obsidian (Default)' : 'أوبسيديان فاخر (افتراضي)'}</option>
+                  <option value="tactical-turf">{isEn ? 'Dark Emerald Turf' : 'أخضر زمردي داكن'}</option>
                 </select>
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs text-[#94A3B8]">هندسة الأقراص</span>
+                <span className="text-xs text-[#94A3B8]">
+                  {isEn ? 'Token Geometry' : 'هندسة الأقراص'}
+                </span>
                 <select
                   value={settings.tokenGeometry}
                   onChange={(e) =>
@@ -1469,8 +1539,8 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                   }
                   className="w-full bg-[#090B0E] border border-white/10 rounded-lg px-3 py-2 text-xs text-[#F4F5F7]"
                 >
-                  <option value="cylinder">أقراص دائرية ثلاثية الأبعاد</option>
-                  <option value="hex-prism">مواشير سداسية (Hex-Prism)</option>
+                  <option value="cylinder">{isEn ? '3D Circular Discs' : 'أقراص دائرية ثلاثية الأبعاد'}</option>
+                  <option value="hex-prism">{isEn ? 'Hex-Prism Tokens' : 'مواشير سداسية (Hex-Prism)'}</option>
                 </select>
               </label>
             </div>
@@ -1484,12 +1554,14 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                     onChange={(e) => setShowSubtitles(e.target.checked)}
                     className="accent-[#F5C518]"
                   />
-                  ترجمة حركية بالمنطقة الآمنة
+                  {isEn ? 'Safe-zone kinetic subtitles' : 'ترجمة حركية بالمنطقة الآمنة'}
                 </label>
 
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#090B0E] border border-white/15 hover:border-[#F5C518]/60 text-[11px] font-bold text-[#F4F5F7] cursor-pointer">
                   <ImagePlus className="w-3.5 h-3.5 text-[#F5C518]" />
-                  {production?.matchCut ? 'تغيير لقطة المباراة' : 'رفع لقطة مباراة تمهيدية'}
+                  {production?.matchCut
+                    ? isEn ? 'Replace Match Photo' : 'تغيير لقطة المباراة'
+                    : isEn ? 'Upload Match-Cut Photo' : 'رفع لقطة مباراة تمهيدية'}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -1504,7 +1576,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                     className="inline-flex items-center gap-1 text-[11px] text-[#FF3B30]"
                   >
                     <Trash2 className="w-3 h-3" />
-                    إزالة اللقطة
+                    {isEn ? 'Remove photo' : 'إزالة اللقطة'}
                   </button>
                 )}
               </div>
@@ -1521,11 +1593,11 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                   }`}
                 >
                   {tacticalSfxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  <span>مؤثرات خفيفة</span>
+                  <span>{isEn ? 'Subtle SFX' : 'مؤثرات خفيفة'}</span>
                 </button>
                 <input
                   type="range"
-                  aria-label="مستوى المؤثرات التكتيكية"
+                  aria-label={isEn ? 'Tactical SFX volume' : 'مستوى المؤثرات التكتيكية'}
                   min={0}
                   max={0.45}
                   step={0.02}
@@ -1544,8 +1616,9 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-extrabold text-[#F4F5F7] flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-[#F5C518]" />
-                  تحرير المشهد النشط ({activeSceneIdx + 1} / {production.scenes.length} ·{' '}
-                  {isEn ? activeScene.phaseLabelEn || activeScene.phaseLabel : activeScene.phaseLabel})
+                  {isEn
+                    ? `Active Scene Editor (${activeSceneIdx + 1} / ${production.scenes.length} · ${activeScene.phaseLabelEn || activeScene.phaseLabel})`
+                    : `تحرير المشهد النشط (${activeSceneIdx + 1} / ${production.scenes.length} · ${activeScene.phaseLabel})`}
                 </h2>
                 <div className="flex flex-wrap items-center gap-1">
                   {production.scenes.map((sc, idx) => {
@@ -1573,7 +1646,9 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-xs text-[#94A3B8]">الحركة التكتيكية (مشتركة AR + EN)</span>
+                  <span className="text-xs text-[#94A3B8]">
+                    {isEn ? 'Tactical Move (Shared AR + EN)' : 'الحركة التكتيكية (مشتركة AR + EN)'}
+                  </span>
                   <select
                     dir={isEn ? 'ltr' : 'rtl'}
                     value={activeScene.moveId}
@@ -1706,7 +1781,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         : 'bg-[#090B0E] border-white/10 text-[#94A3B8]'
                     }`}
                   >
-                    ظل التغطية
+                    {isEn ? 'Cover Shadow' : 'ظل التغطية'}
                   </button>
                   <button
                     type="button"
@@ -1719,7 +1794,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         : 'bg-[#090B0E] border-white/10 text-[#94A3B8]'
                     }`}
                   >
-                    نصف المساحة
+                    {isEn ? 'Half-Space' : 'نصف المساحة'}
                   </button>
                   <button
                     type="button"
@@ -1732,7 +1807,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         : 'bg-[#090B0E] border-white/10 text-[#94A3B8]'
                     }`}
                   >
-                    رجوع ذهبي
+                    {isEn ? 'Gold Rewind' : 'رجوع ذهبي'}
                   </button>
                   <button
                     type="button"
@@ -1749,7 +1824,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         : 'bg-[#090B0E] border-white/10 text-[#94A3B8]'
                     }`}
                   >
-                    + سهم مخصص
+                    {isEn ? '+ Custom Arrow' : '+ سهم مخصص'}
                   </button>
                   {(activeScene.tokenOverrides?.length || activeScene.ballTarget) && (
                     <button
@@ -1759,14 +1834,16 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       }
                       className="px-2.5 py-1 rounded-md text-[#FF3B30] border border-[#FF3B30]/30"
                     >
-                      تصفير مواقع المشهد
+                      {isEn ? 'Reset Scene Positions' : 'تصفير مواقع المشهد'}
                     </button>
                   )}
                 </div>
 
                 <div className="space-y-3 rounded-lg border border-[#F5C518]/20 bg-[#090B0E] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#F4F5F7]">إخراج الكاميرا السينمائي</span>
+                    <span className="text-xs font-bold text-[#F4F5F7]">
+                      {isEn ? 'Cinematic Camera Direction' : 'إخراج الكاميرا السينمائي'}
+                    </span>
                     <span className="font-mono-tabular text-[10px] text-[#F5C518]">
                       {normalizeSceneCameraZoom(activeScene.cameraZoom ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).zoom).toFixed(2)}x
                     </span>
@@ -1917,8 +1994,8 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       <input
                         type="range"
                         dir="ltr"
-                        min={0.24}
-                        max={0.76}
+                        min={CAMERA_FOCUS_MIN}
+                        max={CAMERA_FOCUS_MAX}
                         step={0.01}
                         aria-label={isEn ? 'Horizontal camera focus' : 'تركيز الكاميرا أفقياً'}
                         value={normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX)}
@@ -1941,61 +2018,10 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                       <input
                         type="range"
                         dir="ltr"
-                        min={0.24}
-                        max={0.76}
+                        min={CAMERA_FOCUS_MIN}
+                        max={CAMERA_FOCUS_MAX}
                         step={0.01}
                         aria-label={isEn ? 'Vertical camera focus' : 'تركيز الكاميرا عمودياً'}
-                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY)}
-                        onChange={(e) => handleUpdateActiveScene({
-                          cameraFocus: {
-                            x: normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX),
-                            y: normalizeSceneCameraFocus(Number(e.target.value)),
-                          },
-                        })}
-                        className="w-full accent-[#F5C518]"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
-                    <label className="block min-w-0 space-y-1">
-                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
-                        <span>{isEn ? 'Horizontal frame focus' : 'تمركز الكادر أفقيًا'}</span>
-                        <output className="font-mono-tabular text-[#F5C518]">
-                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX).toFixed(2)}
-                        </output>
-                      </span>
-                      <input
-                        type="range"
-                        dir="ltr"
-                        min={CAMERA_FOCUS_MIN}
-                        max={CAMERA_FOCUS_MAX}
-                        step={0.01}
-                        aria-label={isEn ? 'Horizontal camera framing focus' : 'تمركز الكادر أفقيًا'}
-                        value={normalizeSceneCameraFocus(activeScene.cameraFocus?.x ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusX)}
-                        onChange={(e) => handleUpdateActiveScene({
-                          cameraFocus: {
-                            x: normalizeSceneCameraFocus(Number(e.target.value)),
-                            y: normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY),
-                          },
-                        })}
-                        className="w-full accent-[#F5C518]"
-                      />
-                    </label>
-                    <label className="block min-w-0 space-y-1">
-                      <span className="flex items-center justify-between gap-2 text-[10px] text-[#94A3B8]">
-                        <span>{isEn ? 'Vertical frame focus' : 'تمركز الكادر عموديًا'}</span>
-                        <output className="font-mono-tabular text-[#F5C518]">
-                          {normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY).toFixed(2)}
-                        </output>
-                      </span>
-                      <input
-                        type="range"
-                        dir="ltr"
-                        min={CAMERA_FOCUS_MIN}
-                        max={CAMERA_FOCUS_MAX}
-                        step={0.01}
-                        aria-label={isEn ? 'Vertical camera framing focus' : 'تمركز الكادر عموديًا'}
                         value={normalizeSceneCameraFocus(activeScene.cameraFocus?.y ?? getSceneCameraDefaults(activeSceneIdx, production?.scenes.length ?? 1, Boolean(production?.playerOverlay)).focusY)}
                         onChange={(e) => handleUpdateActiveScene({
                           cameraFocus: {
@@ -2052,7 +2078,9 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                     : 'محرك الصوت وموجة التوقيت (🇸🇦 AR)'}
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  توليد فوري بصوت {settings.preferredTtsVoice}، تسجيل مباشر بالميكروفون، أو رفع MP3/WAV مع قص فجوات الصمت تلقائياً.
+                  {isEn
+                    ? `Instant TTS via ${settings.preferredTtsVoice}, direct mic recording, or MP3/WAV upload with automatic silence trimming.`
+                    : `توليد فوري بصوت ${settings.preferredTtsVoice}، تسجيل مباشر بالميكروفون، أو رفع MP3/WAV مع قص فجوات الصمت تلقائياً.`}
                 </p>
               </div>
 
@@ -2063,7 +2091,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#090B0E] border border-[#F5C518]/40 text-[11px] font-bold text-[#F5C518]"
                 >
                   <Scissors className="w-3.5 h-3.5" />
-                  قص الصمت (&gt;0.35ث)
+                  {isEn ? 'Trim Silence (>0.35s)' : 'قص الصمت (>0.35ث)'}
                 </button>
               )}
             </div>
@@ -2077,7 +2105,7 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
               >
                 <Mic className="w-4 h-4 text-[#F5C518]" />
                 {isGeneratingVoice
-                  ? 'جاري توليد الصوت...'
+                  ? isEn ? 'Generating voice...' : 'جاري توليد الصوت...'
                   : isEn
                     ? `Generate EN Voice (${settings.preferredTtsVoice})`
                     : `توليد الصوت العربي (${settings.preferredTtsVoice})`}
@@ -2131,7 +2159,9 @@ export const FactoryRendererView: React.FC<FactoryRendererViewProps> = ({
                         key={sc.id}
                         className="flex items-center justify-between gap-2 bg-[#090B0E] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs"
                       >
-                        <span className="text-[#94A3B8] truncate">نهاية {idx + 1}</span>
+                        <span className="text-[#94A3B8] truncate">
+                          {isEn ? `End ${idx + 1}` : `نهاية ${idx + 1}`}
+                        </span>
                         <input
                           type="number"
                           step={0.1}

@@ -6,6 +6,10 @@ export interface PerformancePresetConfig {
   shadowsEnabled: boolean;
   shadowMapSize: number;
   maxIkActors: number;
+  bloomEnabled: boolean;
+  fxaaEnabled: boolean;
+  bloomWeight: number;
+  bloomKernel: number;
   labelAr: string;
   labelEn: string;
   note: string;
@@ -73,21 +77,29 @@ export const PERFORMANCE_PRESETS: Record<PerformanceQualityPreset, PerformancePr
     preset: 'high',
     maxDpr: 2.0,
     shadowsEnabled: true,
-    shadowMapSize: 1024,
+    shadowMapSize: 2048,
     maxIkActors: 14,
+    bloomEnabled: true,
+    fxaaEnabled: true,
+    bloomWeight: 0.28,
+    bloomKernel: 48,
     labelAr: 'جودة عالية (Desktop)',
     labelEn: 'High (Desktop GPU)',
-    note: 'Full DPR up to 2x, 1024px PCF shadows, 2-bone Foot IK on all up to 14 active players (7v7).',
+    note: 'Full DPR up to 2x, 2048px pitch-fitted PCF shadows, FXAA + HDR bloom, 2-bone Foot IK on all up to 14 active players (7v7).',
   },
   balanced: {
     preset: 'balanced',
     maxDpr: 1.25,
     shadowsEnabled: true,
-    shadowMapSize: 512,
+    shadowMapSize: 1024,
     maxIkActors: 6,
+    bloomEnabled: true,
+    fxaaEnabled: true,
+    bloomWeight: 0.2,
+    bloomKernel: 32,
     labelAr: 'متوازن (Balanced)',
     labelEn: 'Balanced (Mid-Tier)',
-    note: '1.25x DPR cap, 512px shadows, shared AssetContainer geometry, Foot IK on up to 6 actors.',
+    note: '1.25x DPR cap, 1024px PCF shadows, lighter bloom, Foot IK on up to 6 actors.',
   },
   'android-mobile': {
     preset: 'android-mobile',
@@ -95,9 +107,13 @@ export const PERFORMANCE_PRESETS: Record<PerformanceQualityPreset, PerformancePr
     shadowsEnabled: false,
     shadowMapSize: 0,
     maxIkActors: 3,
+    bloomEnabled: false,
+    fxaaEnabled: true,
+    bloomWeight: 0,
+    bloomKernel: 16,
     labelAr: 'وضع أندرويد (Mobile)',
     labelEn: 'Android Mobile Optimized',
-    note: '1.0x DPR, dynamic shadows disabled for tile-based mobile GPUs, Foot IK prioritized on ball-carrier + focus actors.',
+    note: '1.0x DPR, dynamic shadows & bloom disabled for tile-based mobile GPUs, Foot IK prioritized on ball-carrier + focus actors.',
   },
 };
 

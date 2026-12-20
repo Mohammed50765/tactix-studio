@@ -310,5 +310,5 @@ export function computeCadenceSpeedRatio(
     return 1.0;
   }
   const raw = currentSpeedMps / referenceSpeedMps;
-  return Number(Math.max(0.72, Math.min(1.48, raw)).toFixed(3));
+  return Number(Math.max(0.45, Math.min(1.48, raw)).toFixed(3));
 }

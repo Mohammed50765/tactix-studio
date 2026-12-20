@@ -89,3 +89,62 @@ test('Team cooperation preserves roster order when nearest-player distances tie'
   assert.equal(byId.get('home_first_support')?.behaviorTag, 'support-triangle');
   assert.equal(byId.get('home_second_support')?.behaviorTag, 'third-man-run');
 });
+
+test('Team cooperation shifts defending back line as one flat compact unit with the ball', () => {
+  const solveAtBallX = (ballX: number) => {
+    const actors: TeamCoopActorInput[] = [
+      player('home_owner', 'home', 'CM', ballX, -2, 1.5, true),
+      player('away_presser', 'away', 'CDM', ballX, 0),
+      player('away_cover', 'away', 'CM', ballX + 3, 2),
+      player('away_lb', 'away', 'LB', -10, 9),
+      player('away_cb', 'away', 'CB', -2, 9),
+      player('away_rb', 'away', 'RB', 10, 9),
+    ];
+    const ball = createInitialBallState(ballX, -2, 'home_owner');
+    const playerSpecs = actors.map((actor, index) => ({
+      id: actor.id,
+      label: actor.id,
+      jerseyNumber: index + 1,
+      team: actor.team,
+      role: actor.role,
+      startX: actor.x,
+      startZ: actor.z,
+      startHeadingDeg: 0,
+    }));
+    return new Map(
+      computeTeamCooperationDirectives({
+        actors,
+        playerSpecs,
+        ball,
+        lastPasserId: null,
+        timeSinceLastPassSec: 99,
+      }).map((d) => [d.actorId, d])
+    );
+  };
+
+  const left = solveAtBallX(-10);
+  const right = solveAtBallX(10);
+
+  const lbLeft = left.get('away_lb');
+  const cbLeft = left.get('away_cb');
+  const rbLeft = left.get('away_rb');
+  const lbRight = right.get('away_lb');
+  const cbRight = right.get('away_cb');
+  const rbRight = right.get('away_rb');
+
+  assert.ok(lbLeft && cbLeft && rbLeft && lbRight && cbRight && rbRight);
+
+  // Defenders in the compact block stay on the same flat Z line
+  assert.ok(Math.abs(lbLeft.targetZ - cbLeft.targetZ) < 0.05);
+  assert.ok(Math.abs(rbLeft.targetZ - cbLeft.targetZ) < 0.05);
+  assert.ok(Math.abs(lbRight.targetZ - rbRight.targetZ) < 0.05);
+
+  // Entire unit slides right together when ball moves right, left together when ball moves left
+  assert.ok(lbRight.targetX > lbLeft.targetX + 4.0);
+  assert.ok(cbRight.targetX > cbLeft.targetX + 4.0);
+  assert.ok(rbRight.targetX > rbLeft.targetX + 4.0);
+
+  assert.equal(lbLeft.behaviorTag, 'compact-shift');
+  assert.equal(rbRight.behaviorTag, 'compact-shift');
+});
+

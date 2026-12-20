@@ -47,6 +47,12 @@ test('static-hosting and Express security policies stay aligned', () => {
   assert.ok(staticPolicy, 'public/_headers must define Permissions-Policy');
   assert.ok(serverPolicy, 'Express server must define Permissions-Policy');
   assert.equal(staticPolicy, serverPolicy);
+  const staticCoop = staticHeaders.match(/^\s*Cross-Origin-Opener-Policy:\s*(.+)$/im)?.[1]?.trim();
+  const serverCoop = serverSource.match(/setHeader\('Cross-Origin-Opener-Policy',\s*'([^']+)'\)/)?.[1];
+  assert.ok(staticCoop, 'public/_headers must define Cross-Origin-Opener-Policy');
+  assert.equal(staticCoop, serverCoop);
+  assert.match(serverSource, /app\.use\('\/api',\s*\(_req,\s*res\)\s*=>/);
+  assert.match(serverSource, /API\/NOT_FOUND/);
   assert.match(staticHeaders, /X-Content-Type-Options:\s*nosniff/i);
   assert.match(staticHeaders, /Referrer-Policy:\s*strict-origin-when-cross-origin/i);
 });

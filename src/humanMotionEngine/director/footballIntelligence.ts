@@ -1202,9 +1202,23 @@ export async function analyzeFootballScriptWithAi(params: {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 60000);
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = window.localStorage.getItem('maydan-factory-byok-keys:v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as { gemini?: string };
+          if (typeof parsed.gemini === 'string' && parsed.gemini.trim()) {
+            headers['x-gemini-api-keys'] = parsed.gemini.trim();
+          }
+        }
+      } catch {
+        // Ignore storage read issues cleanly
+      }
+    }
     const res = await fetch('/api/human-motion/analyze-script', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       signal: controller.signal,
       body: JSON.stringify({
         script: params.script,

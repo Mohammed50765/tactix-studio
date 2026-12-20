@@ -47,8 +47,8 @@ export const MATCH_FORMAT_PRESETS: Record<
     pitchLengthM: 42.0,
     playableBounds: { halfWidthM: 13.0, halfLengthM: 19.6 },
     goalDimensions: { widthM: 4.0, heightM: 2.0, depthM: 1.4 },
-    defaultHomeFormation: '2-2',
-    defaultAwayFormation: '1-2-1',
+    defaultHomeFormation: '1-2-1',
+    defaultAwayFormation: '2-2',
     formations: {
       '2-2': [
         { role: 'GK', jerseyNumber: 1, xFrac: 0.0, zDepthFrac: 0.07 },
@@ -90,9 +90,9 @@ export const MATCH_FORMAT_PRESETS: Record<
       '1-3-1': [
         { role: 'GK', jerseyNumber: 1, xFrac: 0.0, zDepthFrac: 0.06 },
         { role: 'CB', jerseyNumber: 4, xFrac: 0.0, zDepthFrac: 0.24 },
-        { role: 'LW', jerseyNumber: 7, xFrac: -0.62, zDepthFrac: 0.54 },
+        { role: 'LW', jerseyNumber: 7, xFrac: -0.56, zDepthFrac: 0.54 },
         { role: 'CM', jerseyNumber: 8, xFrac: 0.0, zDepthFrac: 0.50 },
-        { role: 'RW', jerseyNumber: 11, xFrac: 0.62, zDepthFrac: 0.54 },
+        { role: 'RW', jerseyNumber: 11, xFrac: 0.56, zDepthFrac: 0.54 },
         { role: 'ST', jerseyNumber: 9, xFrac: 0.0, zDepthFrac: 0.84 },
       ],
       '2-1-2': [
@@ -115,16 +115,16 @@ export const MATCH_FORMAT_PRESETS: Record<
     pitchLengthM: 62.0,
     playableBounds: { halfWidthM: 19.2, halfLengthM: 29.2 },
     goalDimensions: { widthM: 6.0, heightM: 2.2, depthM: 1.85 },
-    defaultHomeFormation: '2-3-1',
-    defaultAwayFormation: '3-2-1',
+    defaultHomeFormation: '3-2-1',
+    defaultAwayFormation: '2-3-1',
     formations: {
       '2-3-1': [
         { role: 'GK', jerseyNumber: 1, xFrac: 0.0, zDepthFrac: 0.06 },
         { role: 'CB', jerseyNumber: 5, xFrac: -0.34, zDepthFrac: 0.26 },
         { role: 'CB', jerseyNumber: 4, xFrac: 0.34, zDepthFrac: 0.26 },
-        { role: 'LW', jerseyNumber: 7, xFrac: -0.66, zDepthFrac: 0.55 },
+        { role: 'LW', jerseyNumber: 7, xFrac: -0.56, zDepthFrac: 0.55 },
         { role: 'CM', jerseyNumber: 8, xFrac: 0.0, zDepthFrac: 0.50 },
-        { role: 'RW', jerseyNumber: 11, xFrac: 0.66, zDepthFrac: 0.55 },
+        { role: 'RW', jerseyNumber: 11, xFrac: 0.56, zDepthFrac: 0.55 },
         { role: 'ST', jerseyNumber: 9, xFrac: 0.0, zDepthFrac: 0.84 },
       ],
       '3-2-1': [
@@ -164,6 +164,39 @@ export const MATCH_FORMAT_PRESETS: Record<
         { role: 'ST', jerseyNumber: 9, xFrac: 0.30, zDepthFrac: 0.80 },
       ],
     },
+  },
+};
+
+export const REELS_PITCH_PRESETS: Record<
+  Exclude<MatchFormatId, 'custom'>,
+  {
+    pitchLengthM: number;
+    pitchWidthM: number;
+    playableBounds: PitchZoneBounds;
+    goalDimensions: GoalDimensionsSpec;
+    defaultFormation: string;
+  }
+> = {
+  '5v5': {
+    pitchLengthM: 34.0,
+    pitchWidthM: 20.0,
+    playableBounds: { halfWidthM: 9.2, halfLengthM: 16.0 },
+    goalDimensions: { widthM: 3.6, heightM: 2.0, depthM: 1.3 },
+    defaultFormation: '1-2-1',
+  },
+  '6v6': {
+    pitchLengthM: 40.0,
+    pitchWidthM: 24.0,
+    playableBounds: { halfWidthM: 11.2, halfLengthM: 18.8 },
+    goalDimensions: { widthM: 4.4, heightM: 2.1, depthM: 1.5 },
+    defaultFormation: '2-2-1',
+  },
+  '7v7': {
+    pitchLengthM: 46.0,
+    pitchWidthM: 28.0,
+    playableBounds: { halfWidthM: 13.0, halfLengthM: 21.8 },
+    goalDimensions: { widthM: 5.0, heightM: 2.2, depthM: 1.7 },
+    defaultFormation: '3-2-1',
   },
 };
 
@@ -246,9 +279,14 @@ export function buildCustomMatchFormatScenario(params: {
   const carrier1 = homePlayers[1] ?? homePlayers[0]!;
   const mid2 = homePlayers[2] ?? carrier1;
   const mid3 = homePlayers[3] ?? mid2;
-  const wing4 = homePlayers[4] ?? mid3;
-  const striker = homePlayers[homePlayers.length - 1] ?? wing4;
+  const striker = homePlayers[homePlayers.length - 1] ?? mid3;
+  // In 5v5 (slots 0..4), index 4 IS the striker — assign slot 3 as wide creator so no actor ever self-passes.
+  const rawWing = homePlayers.length <= 5 ? mid3 : (homePlayers[4] ?? mid3);
+  const wing4 = rawWing.id === striker.id ? mid3 : rawWing;
   const bounds = preset.playableBounds;
+  const boxTargetZ = Number((bounds.halfLengthM * 0.60).toFixed(2));
+  const goalTargetZ = Number((bounds.halfLengthM + 0.15).toFixed(2));
+  const safeGoalX = Math.max(-(preset.goalDimensions.widthM * 0.5 - 0.55), -0.9);
 
   const events: ScenarioEventCommand[] = [
     // Beat 1: Defender carries forward with close-control weave, plays crisp short pass to #2
@@ -266,9 +304,10 @@ export function buildCustomMatchFormatScenario(params: {
       id: 'mf_b1_pass',
       timeSec: 1.9,
       actorId: carrier1.id,
+      targetActorId: mid2.id,
       type: 'pass',
       targetX: mid2.startX,
-      targetZ: mid2.startZ + 3.5,
+      targetZ: Math.min(bounds.halfLengthM * 0.35, mid2.startZ + 3.5),
       passLoftType: 'ground-short',
     },
     // Beat 2: Midfielder executes body-feint dribble & delivers lofted chip/switch to flank
@@ -278,7 +317,7 @@ export function buildCustomMatchFormatScenario(params: {
       actorId: mid2.id,
       type: 'move',
       targetX: mid2.startX * 0.5,
-      targetZ: mid2.startZ + 7.0,
+      targetZ: Math.min(bounds.halfLengthM * 0.38, mid2.startZ + 7.0),
       pace: 'sprint',
       dribbleStyle: 'body-feint',
     },
@@ -286,51 +325,53 @@ export function buildCustomMatchFormatScenario(params: {
       id: 'mf_b2_loft',
       timeSec: 5.2,
       actorId: mid2.id,
+      targetActorId: wing4.id,
       type: 'pass',
       targetX: wing4.startX,
-      targetZ: Math.min(bounds.halfLengthM * 0.45, wing4.startZ + 5.5),
+      targetZ: Math.min(bounds.halfLengthM * 0.42, wing4.startZ + 5.5),
       passLoftType: params.format === '5v5' ? 'loft-chip' : 'loft-switch',
     },
-    // Beat 3: Winger uses stepover & cut-inside, feeds striker via weighted through-ball / cross
+    // Beat 3: Winger uses stepover & cut-inside while striker surges cleanly ahead into the box
     {
       id: 'mf_b3_cut',
       timeSec: 7.4,
       actorId: wing4.id,
       type: 'move',
       targetX: wing4.startX * 0.42,
-      targetZ: Math.min(bounds.halfLengthM * 0.58, wing4.startZ + 9.0),
+      targetZ: Math.min(bounds.halfLengthM * 0.56, wing4.startZ + 9.0),
       pace: 'sprint',
       dribbleStyle: 'stepover',
+    },
+    {
+      id: 'mf_b4_run',
+      timeSec: 8.5,
+      actorId: striker.id,
+      type: 'move',
+      targetX: 0.4,
+      targetZ: boxTargetZ,
+      pace: 'sprint',
     },
     {
       id: 'mf_b3_pass',
       timeSec: 9.8,
       actorId: wing4.id,
+      targetActorId: striker.id,
       type: 'pass',
-      targetX: 0.6,
-      targetZ: bounds.halfLengthM * 0.62,
+      targetX: 0.4,
+      targetZ: boxTargetZ,
       passLoftType: params.format === '5v5' ? 'through-ball' : 'loft-cross',
     },
-    // Beat 4: Striker attacks box and strikes on goal
-    {
-      id: 'mf_b4_run',
-      timeSec: 9.2,
-      actorId: striker.id,
-      type: 'move',
-      targetX: 0.4,
-      targetZ: bounds.halfLengthM * 0.64,
-      pace: 'sprint',
-    },
+    // Beat 4: Striker strikes cleanly under the crossbar with >= 3s net-settle tail before loop
     {
       id: 'mf_b4_shoot',
       timeSec: 12.2,
       actorId: striker.id,
       type: 'shoot',
-      targetX: -0.9,
-      targetZ: bounds.halfLengthM - 0.3,
+      targetX: safeGoalX,
+      targetZ: goalTargetZ,
       powerMps: 22.0,
-      loftMps: 2.6,
-      curveSpin: 1.8,
+      loftMps: 1.85,
+      curveSpin: 0.4,
     },
   ];
 
@@ -341,7 +382,7 @@ export function buildCustomMatchFormatScenario(params: {
     titleEn: `${params.format.toUpperCase()} Match (${homeForm} vs ${awayForm}) · ${preset.totalPlayers} Players`,
     descriptionAr: `مباراة تعاونية كاملة بصيغة ${params.format} (${preset.totalPlayers} لاعبين) على ملعب ${preset.pitchWidthM}×${preset.pitchLengthM}م.`,
     descriptionEn: `Full ${params.format} cooperative match (${preset.totalPlayers} players) on a ${preset.pitchWidthM}×${preset.pitchLengthM}m proportional pitch.`,
-    durationSec: 15.0,
+    durationSec: 15.5,
     loop: true,
     matchFormat: params.format,
     homeFormation: homeForm,
@@ -349,6 +390,7 @@ export function buildCustomMatchFormatScenario(params: {
     pitchBounds: preset.playableBounds,
     goalDimensions: preset.goalDimensions,
     enableTeamCooperation: true,
+    enableLeadTimeWindup: true,
     ballStart: {
       x: carrier1.startX,
       y: 0.115,

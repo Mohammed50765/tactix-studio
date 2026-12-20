@@ -6,6 +6,7 @@
  * long-step behavior while frame-based solvers stay bounded.
  */
 export const DEFAULT_MAX_SIMULATION_DELTA_SEC = 0.05;
+export const FIXED_SIM_DT_SEC = 1 / 60;
 
 export function sanitizeSimulationDeltaSeconds(
   dtSec: number,
@@ -29,3 +30,23 @@ export function clampFiniteTimeSeconds(timeSec: number, durationSec: number): nu
   if (!Number.isFinite(timeSec)) return 0;
   return Math.max(0, Math.min(safeDuration, timeSec));
 }
+
+/**
+ * Advances a clamped fixed-timestep accumulator and returns how many deterministic
+ * `fixedDtSec` substeps to execute this frame plus the leftover remainder.
+ */
+export function consumeFixedTimestepAccumulator(
+  currentAccumulatorSec: number,
+  deltaSec: number,
+  fixedDtSec = FIXED_SIM_DT_SEC,
+  maxAccumSec = 0.25
+): { steps: number; nextAccumulatorSec: number } {
+  const safeDt = sanitizeSimulationDeltaSeconds(deltaSec);
+  const safeFixed = fixedDtSec > 1e-6 && Number.isFinite(fixedDtSec) ? fixedDtSec : FIXED_SIM_DT_SEC;
+  const baseAcc = Number.isFinite(currentAccumulatorSec) ? Math.max(0, currentAccumulatorSec) : 0;
+  const nextAcc = Math.min(maxAccumSec, baseAcc + safeDt);
+  const steps = Math.floor((nextAcc + 1e-9) / safeFixed);
+  const remaining = Math.max(0, nextAcc - steps * safeFixed);
+  return { steps, nextAccumulatorSec: remaining };
+}
+
