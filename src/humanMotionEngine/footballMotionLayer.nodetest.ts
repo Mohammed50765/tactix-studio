@@ -150,7 +150,7 @@ test('velocity-aware football poses distinguish acceleration, braking, backpedal
   }
 });
 
-testAnchor
+test('football pose distinguishes defensive jockey, shielding and strike follow-through', () => {
   const running = computeFootballMotionPose(baseInput);
   const defending = computeFootballMotionPose({
     ...baseInput, locomotionState: 'jockey', isIntercepting: true, role: 'CB',
