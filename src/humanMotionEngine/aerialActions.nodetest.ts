@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision } from './ballPhysicsMath';
+import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, resolveGoalkeeperSaveOneShotState } from './ballPhysicsMath';
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
 import { isAirborneHeaderPhase } from './footIkMath';
@@ -117,6 +117,35 @@ test('goalkeeper dive side follows predicted shot-plane intersection rather than
     'Dive side must remain relative to keeper facing direction');
 });
 
+
+test('goalkeeper shot decisions map to distinct low/high dive, parry and tip-over states', () => {
+  const keeper = { keeperX: 0, keeperZ: -29, headingDeg: 0, goalLineZ: -29.2 };
+  const lowLeft = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: -2.0, ballY: 0.25, ballZ: -26.0,
+    ballVx: 0, ballVy: -0.2, ballVz: -12,
+  });
+  const highRight = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 0.5, ballY: 2.3, ballZ: -26.0,
+    ballVx: 0, ballVy: 0, ballVz: -11,
+  });
+  const fastWideParry = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 1.2, ballY: 1.0, ballZ: -25.5,
+    ballVx: 0, ballVy: 0, ballVz: -14.5,
+  });
+  const topCornerTip = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 2.0, ballY: 2.05, ballZ: -26.0,
+    ballVx: 0.1, ballVy: 1.0, ballVz: -10,
+  });
+
+  assert.equal(resolveGoalkeeperSaveOneShotState(lowLeft), 'goalkeeper_dive_left_low');
+  assert.equal(resolveGoalkeeperSaveOneShotState(highRight), 'goalkeeper_dive_right_high');
+  assert.equal(resolveGoalkeeperSaveOneShotState(fastWideParry), 'goalkeeper_parry_right');
+  assert.equal(resolveGoalkeeperSaveOneShotState(topCornerTip), 'goalkeeper_tip_over');
+});
 
 test('defensive clearances and defensive headers can never target back toward their own goal', () => {
   const homeClear = resolveSafeClearanceTarget({
