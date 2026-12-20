@@ -200,9 +200,22 @@ export const MOTION_LAB_ACTION_BY_ID: Readonly<Record<FootballOneShotState, Moti
     MotionLabActionSpec
   >;
 
+const GOALKEEPER_AERIAL_SAVE_ACTIONS: ReadonlySet<FootballOneShotState> = new Set([
+  'goalkeeper_dive_left_low',
+  'goalkeeper_dive_left_high',
+  'goalkeeper_dive_right_low',
+  'goalkeeper_dive_right_high',
+  'goalkeeper_parry_left',
+  'goalkeeper_parry_right',
+  'goalkeeper_tip_over',
+  'goalkeeper_tip_over_left',
+  'goalkeeper_tip_over_right',
+]);
+
 export function shouldReleaseBothFeetForAction(action: FootballOneShotState | null): boolean {
   if (!action) return false;
-  return MOTION_LAB_ACTION_BY_ID[action]?.releasesBothFeet ?? false;
+  return GOALKEEPER_AERIAL_SAVE_ACTIONS.has(action) ||
+    (MOTION_LAB_ACTION_BY_ID[action]?.releasesBothFeet ?? false);
 }
 
 export interface IncomingBallLaunch {
