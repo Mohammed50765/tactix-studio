@@ -111,7 +111,7 @@ test('goal shot techniques produce deterministic power, placement, loft and curv
   assert.ok(power.powerMps > standard.powerMps);
   assert.ok(finesse.powerMps < standard.powerMps);
   assert.ok(Math.abs(finesse.curveSpin) >= 2.5);
-  assert.ok(chip.loftMps > standard.loftMps);
+  assert.ok(chip.targetY > standard.targetY);
   assert.ok(volley.loftMps > 0);
   assert.ok(dipping.loftMps > 0);
   assert.ok(penalty.powerMps < standard.powerMps);
