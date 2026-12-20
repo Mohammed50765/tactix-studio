@@ -28,6 +28,22 @@ test('every formation in 5v5, 6v6 and 7v7 assigns role-valid unique back numbers
   }
 });
 
+test('right and left backs keep their required fixed numbers #2 and #3', () => {
+  const roster = buildFormationPlayers({
+    format: '7v7',
+    team: 'home',
+    formationName: '2-3-1',
+    idPrefix: 'home',
+  });
+  const numbered = assignPositionBackNumbers(roster);
+  const rightBack = numbered.find((player) => player.role === 'RB');
+  const leftBack = numbered.find((player) => player.role === 'LB');
+  if (rightBack) assert.equal(rightBack.jerseyNumber, 2);
+  if (leftBack) assert.equal(leftBack.jerseyNumber, 3);
+  assert.deepEqual(POSITION_BACK_NUMBER_OPTIONS.RB, [2]);
+  assert.deepEqual(POSITION_BACK_NUMBER_OPTIONS.LB, [3]);
+});
+
 test('same back number can be used by opponents but not twice by teammates', () => {
   const home = buildFormationPlayers({ format: '5v5', team: 'home', formationName: '2-2', idPrefix: 'home' });
   const away = buildFormationPlayers({ format: '5v5', team: 'away', formationName: '2-2', idPrefix: 'away' });
