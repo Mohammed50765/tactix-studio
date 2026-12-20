@@ -737,7 +737,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     gkAction === 'goalkeeper_dive_right_high' ||
     gkAction === 'goalkeeper_parry_right' ||
     gkAction === 'goalkeeper_tip_over_right';
-  const isKeeperParry = gkAction === 'goalkeeper_parry_left' || gkAction === 'goalkeeper_parry_right';
+  const isGkParryAction = gkAction === 'goalkeeper_parry_left' || gkAction === 'goalkeeper_parry_right';
   const isKeeperTipOver = gkAction === 'goalkeeper_tip_over' ||
     gkAction === 'goalkeeper_tip_over_left' ||
     gkAction === 'goalkeeper_tip_over_right';
@@ -768,7 +768,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       diveSide * 6 * reach
     );
     offsets.LeftArm = actionPose(
-      diveSide < 0 ? -(isKeeperParry ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
+      diveSide < 0 ? -(isGkParryAction ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
       isKeeperTipOver ? -10 * reach : 0,
       diveSide < 0 ? -78 * reach - 8 * brace : -18 * reach
     );
