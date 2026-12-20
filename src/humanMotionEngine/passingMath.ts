@@ -5,6 +5,7 @@ import {
   MAYDAN_3D_PITCH_BOUNDS,
   PassLoftType,
   PitchZoneBounds,
+  ShotTechnique,
   TeamSide,
 } from './types';
 
@@ -56,6 +57,8 @@ export interface GoalShotInput {
   explicitPowerMps?: number;
   explicitLoftMps?: number;
   explicitCurveSpin?: number;
+  shotType?: ShotTechnique;
+  weakFoot?: boolean;
   bounds?: PitchZoneBounds;
   goalDimensions?: GoalDimensionsSpec;
 }
@@ -408,43 +411,72 @@ export function solveGoalShot(input: GoalShotInput): GoalShotSolution {
 
   const fromX = finiteOr(input.fromX, 0);
   const fromZ = finiteOr(input.fromZ, 0);
+  const technique: ShotTechnique | 'standard' = input.shotType ?? 'standard';
 
-  // Pick clean corner-biased target inside valid goal mouth bounds
   const rawTargetX = input.targetX !== undefined && Number.isFinite(input.targetX)
     ? input.targetX
     : (fromX >= 0 ? -maxSafeX * 0.52 : maxSafeX * 0.52);
-  const targetX = clampFinite(rawTargetX, -maxSafeX, maxSafeX);
-  const targetY = clampFinite(finiteOr(input.targetY, Math.min(1.15, maxSafeY)), minSafeY, maxSafeY);
+  // Add small deterministic dispersion only to explicitly simulated technique profiles.
+  const spreadSign = Math.sin(fromX * 12.9898 + fromZ * 78.233) < 0 ? -1 : 1;
+  const techniqueSpreadM = technique === 'power' ? 0.10 : 0;
+  const weakFootSpreadM = input.weakFoot === true ? 0.24 : 0;
+  const targetX = clampFinite(
+    rawTargetX + spreadSign * (techniqueSpreadM + weakFootSpreadM),
+    -maxSafeX,
+    maxSafeX
+  );
+
+  const defaultTargetY =
+    technique === 'finesse' ? 0.55 :
+    technique === 'chip' ? goalMouth.heightM * 0.72 :
+    technique === 'dipping' ? 0.52 :
+    technique === 'volley' ? 0.95 :
+    technique === 'penalty' ? Math.min(0.72, maxSafeY) :
+    technique === 'free-kick' ? Math.min(1.35, maxSafeY) :
+    Math.min(1.15, maxSafeY);
+  const targetY = clampFinite(finiteOr(input.targetY, defaultTargetY), minSafeY, maxSafeY);
   const targetZ = goalMouth.goalLineZ + goalMouth.outwardSignZ * 0.05;
 
   const distM = Math.max(1.0, Math.hypot(targetX - fromX, targetZ - fromZ));
-  const powerMps = clampFinite(
-    finiteOr(input.explicitPowerMps, distM > 14 ? 24.0 : 21.0),
-    12.0,
-    30.0
-  );
+  const powerScale =
+    technique === 'power' ? 1.12 :
+    technique === 'finesse' ? 0.92 :
+    technique === 'volley' ? 1.04 :
+    technique === 'chip' ? 0.88 :
+    technique === 'dipping' ? 1.03 :
+    technique === 'penalty' ? 0.94 : 1.0;
+  const weakFootScale = input.weakFoot === true ? 0.90 : 1.0;
+  const basePowerMps = finiteOr(input.explicitPowerMps, distM > 14 ? 24.0 : 21.0);
+  const powerMps = clampFinite(basePowerMps * powerScale * weakFootScale, 12.0, 30.0);
 
-  // Solve approximate flight time under aerodynamic drag to compute exact vertical loft
   const maxReach = powerMps / AIR_DRAG_COEFF;
   const ratio = Math.min(0.95, (distM * AIR_DRAG_COEFF) / Math.max(1, powerMps));
   const flightDurationSec = distM < maxReach
     ? clampFinite(-Math.log(1 - ratio) / AIR_DRAG_COEFF, 0.08, 2.2)
     : clampFinite(distM / Math.max(10, powerMps), 0.08, 2.2);
 
-  // vy required so y(T) = BALL_RADIUS_M + vy*T - 0.5*g*T^2 = targetY
   const computedLoftMps =
     (targetY - BALL_RADIUS_M + 0.5 * GRAVITY_MPS2 * flightDurationSec * flightDurationSec) /
     flightDurationSec;
-  const loftMps = clampFinite(
-    computedLoftMps,
-    0.4,
-    Math.min(MAX_PASS_LOFT_MPS, Math.max(1.2, (goalMouth.heightM + 0.4) / Math.max(0.25, flightDurationSec)))
+  const maxAllowedLoft = Math.min(
+    MAX_PASS_LOFT_MPS,
+    Math.max(1.2, (goalMouth.heightM + 0.4) / Math.max(0.25, flightDurationSec))
   );
+  const loftSource = input.shotType
+    ? finiteOr(input.explicitLoftMps, computedLoftMps)
+    : computedLoftMps;
+  const loftMps = clampFinite(loftSource, 0.4, maxAllowedLoft);
 
-  // Preserve explicit R2/finesse spin up to MAX_PASS_CURVE_SPIN so curved shots visibly bend around the keeper
-  const curveSpin = input.explicitCurveSpin !== undefined && Number.isFinite(input.explicitCurveSpin)
+  const curveDirection = rawTargetX - fromX >= 0 ? 1 : -1;
+  const explicitCurve = input.explicitCurveSpin !== undefined && Number.isFinite(input.explicitCurveSpin)
     ? clampFinite(input.explicitCurveSpin, -MAX_PASS_CURVE_SPIN, MAX_PASS_CURVE_SPIN)
-    : 0;
+    : null;
+  let curveSpin = explicitCurve ?? (
+    technique === 'finesse' ? curveDirection * 2.8 :
+    technique === 'free-kick' ? curveDirection * 2.5 :
+    0
+  );
+  if (input.weakFoot === true) curveSpin *= 0.7;
 
   return {
     targetX: Number(targetX.toFixed(3)),
@@ -452,8 +484,7 @@ export function solveGoalShot(input: GoalShotInput): GoalShotSolution {
     targetZ: Number(targetZ.toFixed(3)),
     powerMps: Number(powerMps.toFixed(2)),
     loftMps: Number(loftMps.toFixed(2)),
-    curveSpin: Number(curveSpin.toFixed(2)),
+    curveSpin: Number(clampFinite(curveSpin, -MAX_PASS_CURVE_SPIN, MAX_PASS_CURVE_SPIN).toFixed(2)),
     flightDurationSec: Number(flightDurationSec.toFixed(3)),
   };
 }
-

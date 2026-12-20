@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePassAccuracy, solveBallisticPass } from './passingMath';
+import { computePassAccuracy, solveBallisticPass, solveGoalShot } from './passingMath';
 
 test('pass accuracy is deterministic and increases with pressure, angle error and weak foot', () => {
   const calm = computePassAccuracy({
@@ -87,4 +87,43 @@ test('simulation accuracy changes the solved target deterministically without ch
     { x: simulated.targetX, z: simulated.targetZ },
     { x: scripted.targetX, z: scripted.targetZ }
   );
+});
+
+
+test('goal shot techniques produce deterministic power, placement, loft and curve profiles', () => {
+  const base = {
+    fromX: -4.2,
+    fromZ: 8,
+    shooterTeam: 'home' as const,
+    targetX: 0.4,
+  };
+  const standard = solveGoalShot(base);
+  const power = solveGoalShot({ ...base, shotType: 'power' });
+  const finesse = solveGoalShot({ ...base, shotType: 'finesse' });
+  const chip = solveGoalShot({ ...base, shotType: 'chip' });
+  const volley = solveGoalShot({ ...base, shotType: 'volley' });
+  const dipping = solveGoalShot({ ...base, shotType: 'dipping' });
+  const penalty = solveGoalShot({ ...base, shotType: 'penalty' });
+  const freeKick = solveGoalShot({ ...base, shotType: 'free-kick' });
+  const weakFoot = solveGoalShot({ ...base, weakFoot: true });
+  const weakFootRepeat = solveGoalShot({ ...base, weakFoot: true });
+
+  assert.ok(power.powerMps > standard.powerMps);
+  assert.ok(finesse.powerMps < standard.powerMps);
+  assert.ok(Math.abs(finesse.curveSpin) >= 2.5);
+  assert.ok(chip.loftMps > standard.loftMps);
+  assert.ok(volley.loftMps > 0);
+  assert.ok(dipping.loftMps > 0);
+  assert.ok(penalty.powerMps < standard.powerMps);
+  assert.ok(Math.abs(freeKick.curveSpin) >= 2.0);
+  assert.ok(weakFoot.powerMps < standard.powerMps);
+  assert.notEqual(weakFoot.targetX, standard.targetX);
+  assert.deepEqual(weakFoot, weakFootRepeat);
+
+  for (const shot of [power, finesse, chip, volley, dipping, penalty, freeKick, weakFoot]) {
+    assert.ok(Number.isFinite(shot.powerMps));
+    assert.ok(Number.isFinite(shot.loftMps));
+    assert.ok(Number.isFinite(shot.curveSpin));
+    assert.ok(shot.flightDurationSec > 0);
+  }
 });

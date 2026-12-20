@@ -6,6 +6,7 @@ import { loadGlbCharacterFromFile } from './characterAssetLoader';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { assertHumanPlayerModeActive } from './modeArchitecture';
 import { buildCustomMatchFormatScenario, MATCH_FORMAT_PRESETS } from './matchFormats';
+import { assignPositionBackNumbers } from './backNumberManager';
 import { computeIncomingBallLaunch, IncomingBallKind, MOTION_LAB_ACTION_BY_ID } from './motionLabActions';
 import { MovementController } from './movementController';
 import { buildPerformanceSnapshot, fillFootIkActorPriorityOrder, PERFORMANCE_PRESETS } from './performanceProfiles';
@@ -748,7 +749,8 @@ export class HumanMotionEngine {
     this.disposeAllActors();
 
     const spawned: CharacterActor[] = [];
-    for (const spec of scenario.players) {
+    const numberedPlayers = assignPositionBackNumbers(scenario.players);
+    for (const spec of numberedPlayers) {
       const actor = new CharacterActor(spec, this.sceneManager.scene, {
         onAnimationContact: (actorId) => this.handleActorContactEvent(actorId),
         onRigLoadFallback: (actorId, error) => {

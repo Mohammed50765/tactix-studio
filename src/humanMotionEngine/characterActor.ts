@@ -213,6 +213,7 @@ export class CharacterActor {
       role: this.role,
       team: this.team,
       showOverheadBadge,
+      backNumberParent: rig.rootNode,
     });
   }
 
@@ -596,6 +597,7 @@ export class CharacterActor {
       role: this.role,
       team: this.team,
       showOverheadBadge,
+      backNumberParent: this.rig?.rootNode ?? this.anchorNode,
     });
   }
 

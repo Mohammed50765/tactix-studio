@@ -523,6 +523,8 @@ export function executeScenarioCommandOnActors(
           explicitPowerMps: cmd.powerMps,
           explicitLoftMps: cmd.loftMps,
           explicitCurveSpin: cmd.curveSpin,
+          shotType: cmd.shotType === 'volley' && ballEngine.getState().y < 0.32 ? undefined : cmd.shotType,
+          weakFoot: cmd.weakFoot === true,
           bounds,
           goalDimensions,
         });

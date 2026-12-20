@@ -167,6 +167,8 @@ export type DribbleStyle =
   | 'ball-roll'
   | 'heavy-touch-recover';
 
+export type ShotTechnique = 'power' | 'finesse' | 'volley' | 'chip' | 'dipping' | 'penalty' | 'free-kick';
+
 export type PassLoftType =
   | 'ground-short'
   | 'ground-medium'
@@ -440,6 +442,7 @@ export interface ScenarioEventCommand {
   /** Defaults to scripted/perfect so existing authored Reels retain exact target points. */
   accuracyMode?: 'scripted' | 'simulation';
   weakFoot?: boolean;
+  shotType?: ShotTechnique;
   desiredApexM?: number;
   positions?: Array<{ actorId: string; x: number; z: number; headingDeg: number }>;
   noteAr?: string;

@@ -324,6 +324,7 @@ export function createPlayerTacticalBadge(params: {
   role: PlayerRole;
   team: TeamSide;
   showOverheadBadge: boolean;
+  backNumberParent: TransformNode;
 }): {
   groundRing: Mesh;
   overheadPlate: Mesh | null;
@@ -347,6 +348,46 @@ export function createPlayerTacticalBadge(params: {
   ringMat.emissiveColor = Color3.FromHexString(kit.ringHex).scale(0.65);
   ringMat.disableLighting = true;
   ring.material = ringMat;
+
+  // Actor forward is +Z; yawing the plane 180° makes its +Z normal face out through the back (-Z).
+  const backNumberPlate = MeshBuilder.CreatePlane(
+    `actor_back_number_${actorId}`,
+    { width: 0.28, height: 0.28 },
+    scene
+  );
+  backNumberPlate.parent = params.backNumberParent;
+  backNumberPlate.position.set(0, 1.43, -0.145);
+  backNumberPlate.rotation.y = Math.PI;
+  backNumberPlate.isPickable = false;
+
+  const backNumberTexture = new DynamicTexture(
+    `tex_back_number_${actorId}`,
+    { width: 512, height: 512 },
+    scene,
+    true
+  );
+  const numberCtx = backNumberTexture.getContext() as unknown as CanvasRenderingContext2D;
+  numberCtx.clearRect(0, 0, 512, 512);
+  numberCtx.textAlign = 'center';
+  numberCtx.textBaseline = 'middle';
+  numberCtx.font = 'bold 270px sans-serif';
+  numberCtx.lineJoin = 'round';
+  numberCtx.lineWidth = 22;
+  numberCtx.strokeStyle = kit.accentHex;
+  numberCtx.fillStyle = kit.badgeTextHex;
+  const numberText = String(Math.max(1, Math.min(99, Math.round(jerseyNumber))));
+  numberCtx.strokeText(numberText, 256, 258);
+  numberCtx.fillText(numberText, 256, 258);
+  backNumberTexture.hasAlpha = true;
+  backNumberTexture.update();
+
+  const backNumberMaterial = new StandardMaterial(`mat_back_number_${actorId}`, scene);
+  backNumberMaterial.diffuseTexture = backNumberTexture;
+  backNumberMaterial.emissiveTexture = backNumberTexture;
+  backNumberMaterial.useAlphaFromDiffuseTexture = true;
+  backNumberMaterial.disableLighting = true;
+  backNumberMaterial.backFaceCulling = false;
+  backNumberPlate.material = backNumberMaterial;
 
   let plate: Mesh | null = null;
   let tex: DynamicTexture | null = null;
@@ -401,6 +442,9 @@ export function createPlayerTacticalBadge(params: {
     dispose: () => {
       ring.dispose();
       ringMat.dispose();
+      backNumberPlate.dispose();
+      backNumberTexture.dispose();
+      backNumberMaterial.dispose();
       plate?.dispose();
       tex?.dispose();
       plateMat?.dispose();
