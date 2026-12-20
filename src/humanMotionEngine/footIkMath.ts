@@ -34,6 +34,8 @@ export interface FootLockState {
   lockWeight: number; // [0..1]
   inContact: boolean;
   lockPos: Vec3Like;
+  /** World-space yaw captured at initial stance contact and held until the foot releases. */
+  lockYawDeg: number;
   prevAnklePos: Vec3Like | null;
 }
 
@@ -169,6 +171,7 @@ export function createInitialFootLockState(): FootLockState {
     lockWeight: 0,
     inContact: false,
     lockPos: { x: 0, y: 0.08, z: 0 },
+    lockYawDeg: 0,
     prevAnklePos: null,
   };
 }
@@ -186,6 +189,10 @@ export function updateFootContactLockState(params: {
   maxLegReachM: number;
   dtSec: number;
   actorSpeedMps?: number;
+  /** Current world yaw of the foot before IK correction, in degrees. */
+  plantYawDeg?: number;
+  /** Maximum stance-pin horizontal drift before release. Defaults to the legacy 0.30m. */
+  maxPinDriftM?: number;
   /**
    * Optional caller-owned result. It is mutated in place and may alias prev
    * after the first frame; required previous values are snapshotted before writing.
@@ -202,6 +209,10 @@ export function updateFootContactLockState(params: {
     dtSec,
     actorSpeedMps = 0,
   } = params;
+  const plantYawDeg = Number.isFinite(params.plantYawDeg) ? params.plantYawDeg! : 0;
+  const maxPinDriftM = Number.isFinite(params.maxPinDriftM)
+    ? Math.max(0.005, Math.min(0.30, params.maxPinDriftM!))
+    : 0.30;
   const dt = sanitizeSimulationDeltaSeconds(dtSec, DEFAULT_MAX_SIMULATION_DELTA_SEC, 0.001);
   const isZeroDt = dt === 0;
 
@@ -210,6 +221,7 @@ export function updateFootContactLockState(params: {
   const previousLockX = prev.lockPos.x;
   const previousLockY = prev.lockPos.y;
   const previousLockZ = prev.lockPos.z;
+  const previousLockYawDeg = Number.isFinite(prev.lockYawDeg) ? prev.lockYawDeg : plantYawDeg;
   const previousAnkle = prev.prevAnklePos;
   const targetGroundAnkleY = groundY + soleOffsetM;
   const ankleHeightAboveGroundM = Math.max(0, currentAnklePos.y - targetGroundAnkleY);
@@ -242,12 +254,11 @@ export function updateFootContactLockState(params: {
     previousLockX - currentAnklePos.x,
     previousLockZ - currentAnklePos.z
   );
-  const maxPinDriftM = 0.3;
-
   let locked = prev.locked;
   let nextLockX = previousLockX;
   let nextLockY = previousLockY;
   let nextLockZ = previousLockZ;
+  let nextLockYawDeg = previousLockYawDeg;
 
   if (!locked) {
     if (isLowEnoughToEnter && isNotLiftingFast && footHorizSpeedMps <= lockSpeedThreshold) {
@@ -255,6 +266,8 @@ export function updateFootContactLockState(params: {
       nextLockX = currentAnklePos.x;
       nextLockY = targetGroundAnkleY;
       nextLockZ = currentAnklePos.z;
+      // Capture the foot's actual world yaw once at plant; subsequent body rotation cannot drag it.
+      nextLockYawDeg = plantYawDeg;
     }
   } else {
     // Release smoothly when swing foot lifts, hip pulls past stride reach, or pin drift exceeds stride tolerance
@@ -310,6 +323,7 @@ export function updateFootContactLockState(params: {
   next.lockPos.x = nextLockX;
   next.lockPos.y = nextLockY;
   next.lockPos.z = nextLockZ;
+  next.lockYawDeg = nextLockYawDeg;
   if (next.prevAnklePos) {
     next.prevAnklePos.x = currentAnklePos.x;
     next.prevAnklePos.y = currentAnklePos.y;
@@ -330,6 +344,21 @@ export function updateFootContactLockState(params: {
   result.ankleHeightAboveGroundM = Math.round(ankleHeightAboveGroundM * 1000) / 1000;
   result.groundBlend = Math.round(groundBlend * 1000) / 1000;
   return result;
+}
+
+/**
+ * Returns the shortest signed yaw correction required to keep a planted foot facing
+ * its captured world-space direction. The result is blended by the stance-lock weight.
+ */
+export function computeFootPlantYawCorrectionDeg(
+  currentWorldYawDeg: number,
+  lockedWorldYawDeg: number,
+  weight = 1
+): number {
+  if (!Number.isFinite(currentWorldYawDeg) || !Number.isFinite(lockedWorldYawDeg)) return 0;
+  const delta = ((lockedWorldYawDeg - currentWorldYawDeg + 540) % 360) - 180;
+  const safeWeight = Number.isFinite(weight) ? Math.max(0, Math.min(1, weight)) : 0;
+  return delta * safeWeight;
 }
 
 /**
