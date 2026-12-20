@@ -219,6 +219,17 @@ export class AnimationController {
     return clip.contactEvents[0]?.normalizedTime ?? 0.5;
   }
 
+  public getShotContactNormalizedTimeForState(
+    state: ShotTechniqueOneShotState,
+    preferredFoot: 'left' | 'right' = 'right'
+  ): number {
+    const clip = this.findClipForState(state, preferredFoot);
+    if (clip && clip.contactEvents.length > 0) {
+      return clip.contactEvents[0]?.normalizedTime ?? SHOT_TECHNIQUE_TIMING[state].contactNormalizedTime;
+    }
+    return SHOT_TECHNIQUE_TIMING[state].contactNormalizedTime;
+  }
+
   private findClipForState(
     state: HumanLocomotionState | FootballOneShotState,
     preferredFoot?: 'left' | 'right'
