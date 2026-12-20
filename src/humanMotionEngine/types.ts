@@ -72,6 +72,7 @@ export type FootballOneShotState =
   | 'defender_intercept'
   | 'defender_clear'
   | 'header'
+  | 'celebration_goal'
   | 'power_shot'
   | 'finesse_shot'
   | 'volley_shot'
