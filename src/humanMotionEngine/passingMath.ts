@@ -462,6 +462,129 @@ export function solveBackheelPass(input: BackheelPassInput): BallisticPassSoluti
   });
 }
 
+export interface AutomaticPassActor {
+  id: string;
+  team: TeamSide;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  speedMps: number;
+}
+
+export interface AutomaticPassDecision {
+  type: 'one-two-return' | 'pressure-one-touch';
+  targetActorId: string;
+  targetX: number;
+  targetZ: number;
+  distanceM: number;
+}
+
+function isPassLaneClear(
+  from: { x: number; z: number },
+  to: { x: number; z: number },
+  opponents: readonly AutomaticPassActor[],
+  clearanceM = 0.82
+): boolean {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const lengthSq = dx * dx + dz * dz;
+  if (lengthSq < 1e-4) return false;
+  for (const opponent of opponents) {
+    const t = ((opponent.x - from.x) * dx + (opponent.z - from.z) * dz) / lengthSq;
+    if (t <= 0.08 || t >= 0.92) continue;
+    const px = from.x + dx * t;
+    const pz = from.z + dz * t;
+    if (Math.hypot(opponent.x - px, opponent.z - pz) < clearanceM) return false;
+  }
+  return true;
+}
+
+/**
+ * Selects an automated one-two return first, then a safe first-time outlet when
+ * an opponent is within 1.2m. The caller must only invoke this for uncontrolled
+ * AI receivers (never for actors protected by an authored event/command lock).
+ */
+export function resolveAutomaticPassDecision(input: {
+  receiver: AutomaticPassActor;
+  teammates: readonly AutomaticPassActor[];
+  opponents: readonly AutomaticPassActor[];
+  lastPasserId?: string | null;
+  timeSinceLastPassSec?: number;
+  attackDirection: -1 | 1;
+}): AutomaticPassDecision | null {
+  const receiver = input.receiver;
+  const finiteActors = [receiver, ...input.teammates, ...input.opponents];
+  if (!finiteActors.every(actor =>
+    Number.isFinite(actor.x) &&
+    Number.isFinite(actor.z) &&
+    Number.isFinite(actor.vx) &&
+    Number.isFinite(actor.vz) &&
+    Number.isFinite(actor.speedMps)
+  )) return null;
+
+  // Return the wall pass to the original passer when their give-and-go run is
+  // already moving into space and the return lane is not screened.
+  const sincePass = input.timeSinceLastPassSec ?? Infinity;
+  if (input.lastPasserId && sincePass >= 0.4 && sincePass <= 0.8) {
+    const runner = input.teammates.find(actor => actor.id === input.lastPasserId);
+    if (runner) {
+      const dx = runner.x - receiver.x;
+      const dz = runner.z - receiver.z;
+      const distanceM = Math.hypot(dx, dz);
+      const forwardProgressM = dz * input.attackDirection;
+      const nearestOpponent = input.opponents.reduce((nearest, opponent) =>
+        Math.min(nearest, Math.hypot(opponent.x - runner.x, opponent.z - runner.z)), Infinity);
+      if (
+        distanceM >= 2.0 &&
+        distanceM <= 12.0 &&
+        forwardProgressM >= 1.0 &&
+        runner.speedMps >= 0.8 &&
+        nearestOpponent > 1.8 &&
+        isPassLaneClear(receiver, runner, input.opponents)
+      ) {
+        return {
+          type: 'one-two-return',
+          targetActorId: runner.id,
+          targetX: runner.x,
+          targetZ: runner.z,
+          distanceM: Number(distanceM.toFixed(3)),
+        };
+      }
+    }
+  }
+
+  const nearestPressure = input.opponents.reduce((nearest, opponent) =>
+    Math.min(nearest, Math.hypot(opponent.x - receiver.x, opponent.z - receiver.z)), Infinity);
+  if (nearestPressure > 1.2) return null;
+
+  let best: AutomaticPassDecision | null = null;
+  let bestScore = Infinity;
+  for (const teammate of input.teammates) {
+    if (teammate.id === receiver.id) continue;
+    const distanceM = Math.hypot(teammate.x - receiver.x, teammate.z - receiver.z);
+    if (distanceM < 1.8 || distanceM > 10.5) continue;
+    if (!isPassLaneClear(receiver, teammate, input.opponents)) continue;
+    const forwardProgressM = (teammate.z - receiver.z) * input.attackDirection;
+    const nearestSpaceM = input.opponents.reduce((nearest, opponent) =>
+      Math.min(nearest, Math.hypot(opponent.x - teammate.x, opponent.z - teammate.z)), Infinity);
+    // Prefer a forward, open outlet without sacrificing a short release under pressure.
+    const score = distanceM - Math.min(4, Math.max(-3, forwardProgressM)) * 0.24 -
+      Math.min(5, nearestSpaceM) * 0.16;
+    if (score < bestScore) {
+      bestScore = score;
+      best = {
+        type: 'pressure-one-touch',
+        targetActorId: teammate.id,
+        targetX: teammate.x,
+        targetZ: teammate.z,
+        distanceM: Number(distanceM.toFixed(3)),
+      };
+    }
+  }
+  return best;
+}
+
 /**
  * A half-volley is struck shortly after the bounce while the ball is still rising/settling
  * just above the turf. Ball height is measured at its centre in metres.
