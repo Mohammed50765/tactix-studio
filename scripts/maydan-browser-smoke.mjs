@@ -51,6 +51,7 @@ function run(binary, args) {
 }
 
 const browser = await chromium.launch({
+  channel: "chrome",
   headless: true,
   args: [
     "--no-sandbox",
@@ -152,6 +153,77 @@ try {
   assert.match(renderDiagnostics.webglVersion, /WebGL 2/i, "The 3D workspace did not use WebGL 2.");
   assert.equal(renderDiagnostics.isSkinned, "true", "The production skinned athlete did not load.");
   assert.ok(Number(renderDiagnostics.actorCount) >= 1, "The player actor was not mounted.");
+
+  const codecProbe = await page.evaluate(async () => {
+    const videoCandidates = [
+      { codec: "avc1.4d002a", width: 1080, height: 1920 },
+      { codec: "avc1.42001f", width: 720, height: 1280 },
+      { codec: "avc1.64002a", width: 1080, height: 1920 },
+    ];
+    const videoEncoderSupport = [];
+    if (typeof VideoEncoder !== "undefined") {
+      for (const candidate of videoCandidates) {
+        try {
+          const result = await VideoEncoder.isConfigSupported({
+            ...candidate,
+            bitrate: 8_000_000,
+            framerate: 30,
+            hardwareAcceleration: "no-preference",
+            avc: { format: "avc" },
+          });
+          videoEncoderSupport.push({ codec: candidate.codec, supported: result.supported === true });
+        } catch (error) {
+          videoEncoderSupport.push({ codec: candidate.codec, supported: false, error: String(error) });
+        }
+      }
+    }
+
+    let audioEncoderAAC = false;
+    if (typeof AudioEncoder !== "undefined") {
+      try {
+        const result = await AudioEncoder.isConfigSupported({
+          codec: "mp4a.40.2",
+          sampleRate: 48000,
+          numberOfChannels: 1,
+          bitrate: 128_000,
+        });
+        audioEncoderAAC = result.supported === true;
+      } catch {
+        audioEncoderAAC = false;
+      }
+    }
+
+    const mediaRecorderMimeSupport = [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4;codecs=avc1",
+      "video/mp4",
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+    ].map((mimeType) => ({
+      mimeType,
+      supported: typeof MediaRecorder !== "undefined" &&
+        typeof MediaRecorder.isTypeSupported === "function" &&
+        MediaRecorder.isTypeSupported(mimeType),
+    }));
+
+    return {
+      videoEncoderAvailable: typeof VideoEncoder !== "undefined",
+      audioEncoderAvailable: typeof AudioEncoder !== "undefined",
+      videoEncoderSupport,
+      audioEncoderAAC,
+      mediaRecorderMimeSupport,
+    };
+  });
+  console.log("MAYDAN_CODEC_PROBE " + JSON.stringify(codecProbe));
+  assert.ok(
+    codecProbe.videoEncoderSupport.some((item) => item.supported),
+    "This browser cannot encode H.264 with WebCodecs. " + JSON.stringify(codecProbe)
+  );
+  assert.equal(
+    codecProbe.audioEncoderAAC,
+    true,
+    "This browser cannot encode AAC with WebCodecs. " + JSON.stringify(codecProbe)
+  );
 
   await page.waitForTimeout(500);
   await canvas.screenshot({ path: join(artifactDir, "maydan-human-motion-stage.png") });
