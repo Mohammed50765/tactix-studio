@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveShoulderDuelImpact, resolveStandingTackleOutcome, ShoulderDuelActorInput } from './defensiveMath';
+import { resolveShoulderDuelImpact, resolveSlideTackleOutcome, resolveStandingTackleOutcome, ShoulderDuelActorInput } from './defensiveMath';
 
 function athlete(
   id: string,
@@ -42,6 +42,63 @@ test('shielding brace can change a close shoulder duel momentum winner', () => {
   assert.equal(result.contact, true);
   assert.equal(result.loserId, 'defender');
   assert.ok(result.intensity >= 0.15);
+});
+
+test('slide tackle connects with a committed forward slide inside extended reach', () => {
+  const result = resolveSlideTackleOutcome({
+    tacklerX: 0,
+    tacklerZ: 0,
+    tacklerVx: 0,
+    tacklerVz: 3.8,
+    tacklerHeadingDeg: 0,
+    targetX: 0.15,
+    targetZ: 1.3,
+    targetVx: 0,
+    targetVz: 0.2,
+    targetHasBall: true,
+    ballX: 0.15,
+    ballZ: 1.3,
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.recoveryDurationSec, 0);
+  assert.ok(result.distanceM <= 1.75);
+  assert.ok(result.committedSpeedMps >= 2.8);
+});
+
+test('missed slide tackle enters longer 0.8–1.2s recovery instead of releasing ball contact', () => {
+  const outOfReach = resolveSlideTackleOutcome({
+    tacklerX: 0,
+    tacklerZ: 0,
+    tacklerVx: 0,
+    tacklerVz: 3.6,
+    tacklerHeadingDeg: 0,
+    targetX: 0,
+    targetZ: 2.4,
+    targetVx: 0,
+    targetVz: 0.3,
+    targetHasBall: true,
+    ballX: 0,
+    ballZ: 2.4,
+  });
+  assert.equal(outOfReach.success, false);
+  assert.ok(outOfReach.recoveryDurationSec >= 0.8 && outOfReach.recoveryDurationSec <= 1.2);
+
+  const beaten = resolveSlideTackleOutcome({
+    tacklerX: 0,
+    tacklerZ: 0,
+    tacklerVx: 0,
+    tacklerVz: 3.2,
+    tacklerHeadingDeg: 0,
+    targetX: 0,
+    targetZ: 1.0,
+    targetVx: 0,
+    targetVz: 4.5,
+    targetHasBall: true,
+    ballX: 0,
+    ballZ: 1.0,
+  });
+  assert.equal(beaten.success, false);
+  assert.ok(beaten.recoveryDurationSec >= 0.8 && beaten.recoveryDurationSec <= 1.2);
 });
 
 test('shoulder duel rejects stationary, non-parallel, same-team, distant and invalid pairs', () => {
