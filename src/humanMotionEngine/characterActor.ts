@@ -617,8 +617,14 @@ export class CharacterActor {
   public applyFootballMotionPose(ball: BallStateSnapshot): void {
     const oneShot = this.animationController.getActiveOneShotState(this.tmpOneShotState);
     const headingRad = (this.agentState.headingDeg * Math.PI) / 180;
+    const forwardX = Math.sin(headingRad);
+    const forwardZ = Math.cos(headingRad);
     const rightX = Math.cos(headingRad);
     const rightZ = -Math.sin(headingRad);
+    const forwardSpeedMps =
+      this.agentState.vx * forwardX + this.agentState.vz * forwardZ;
+    const lateralSpeedMps =
+      this.agentState.vx * rightX + this.agentState.vz * rightZ;
     const ballSideValue =
       (ball.x - this.agentState.x) * rightX + (ball.z - this.agentState.z) * rightZ;
     const ballSide: -1 | 0 | 1 =
@@ -628,6 +634,9 @@ export class CharacterActor {
     this.footballMotionLayer.apply({
       phase: oneShot.state ? oneShot.normalizedTime : this.animationController.getActiveNormalizedTime(),
       speedMps: this.agentState.speedMps,
+      forwardSpeedMps,
+      lateralSpeedMps,
+      accelMps2: this.agentState.accelMps2 ?? 0,
       turnRateDegPerSec: this.agentState.turnRateDegPerSec,
       locomotionState: this.agentState.locomotionState,
       role: this.role,
