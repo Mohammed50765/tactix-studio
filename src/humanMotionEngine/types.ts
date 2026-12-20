@@ -118,7 +118,8 @@ export type AthleteReactionTag =
   | 'turnover-recover'
   | 'turnover-attack'
   | 'react-deflection'
-  | 'shield-protect';
+  | 'shield-protect'
+  | 'stumble-recover';
 
 export type FootballDrillId =
   | 'free-roam'
