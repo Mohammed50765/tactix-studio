@@ -1167,7 +1167,10 @@ export function stepScenarioSubstep(
 
     // 3b) Deterministic automatic first-time outlet / one-two return.
     // Only unscripted receivers are eligible; authored events and actor locks always win.
+    const automaticPassingEnabled = scenario.enableAutomaticPassing ??
+      (scenario.events.length === 0 && scenario.enableTeamCooperation !== false);
     if (
+      automaticPassingEnabled &&
       coopState &&
       !ballAfterStep.disallowCarry &&
       (ballAfterStep.fsmState === 'TRAPPING' || ballAfterStep.fsmState === 'CARRIED') &&
@@ -1179,10 +1182,7 @@ export function stepScenarioSubstep(
         const receiverLockUntil = coopState.commandLockUntilByActor.get(receiver.id) ?? -1;
         const hasUpcomingAuthoredAction = scenario.events.some((event) =>
           event.actorId === receiver.id &&
-          event.timeSec >= simTimeSec - 1e-4 &&
-          event.timeSec <= simTimeSec + 0.36 &&
-          (event.type === 'pass' || event.type === 'shoot' || event.type === 'move' ||
-            event.type === 'hold_face' || event.type === 'shield' || event.type === 'header')
+          event.timeSec >= simTimeSec - 1e-4
         );
         const eligible = receiverLockUntil <= simTimeSec &&
           !coopState.heldActorIds.has(receiver.id) &&
