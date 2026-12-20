@@ -1300,6 +1300,37 @@ export function stepScenarioSubstep(
               coopState.lastPasserId = receiver.id;
               coopState.lastPassTimeSec = simTimeSec;
             }
+          } else {
+            // No safe first-time outlet: protect the ball instead of forcing a screened pass.
+            let nearestOpponent = Infinity;
+            let nearestOpponentX = receiverState.x;
+            let nearestOpponentZ = receiverState.z;
+            for (const opponent of opponents) {
+              const distance = Math.hypot(
+                opponent.x - receiverState.x,
+                opponent.z - receiverState.z
+              );
+              if (distance < nearestOpponent) {
+                nearestOpponent = distance;
+                nearestOpponentX = opponent.x;
+                nearestOpponentZ = opponent.z;
+              }
+            }
+            if (nearestOpponent <= 2.0) {
+              const faceAwayFromPressure = (Math.atan2(
+                receiverState.x - nearestOpponentX,
+                receiverState.z - nearestOpponentZ
+              ) * 180) / Math.PI;
+              receiver.setMoveCommand({
+                targetX: null,
+                targetZ: null,
+                pace: 'jockey',
+                facingOverrideDeg: faceAwayFromPressure,
+                isShielding: true,
+                isIntercepting: false,
+                dribbleStyle: 'shield-carry',
+              });
+            }
           }
         }
       }
