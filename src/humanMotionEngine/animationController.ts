@@ -235,23 +235,12 @@ export class AnimationController {
     state: HumanLocomotionState | FootballOneShotState,
     preferredFoot?: 'left' | 'right'
   ): ManagedClip | null {
-    let clipState: HumanLocomotionState | 'custom';
-    switch (state) {
-      case 'celebration_goal':
-        clipState = 'custom';
-        break;
-      case 'power_shot':
-      case 'finesse_shot':
-      case 'volley_shot':
-      case 'chip_shot':
-      case 'dipping_shot':
-      case 'penalty_shot':
-      case 'free_kick_shot':
-        clipState = 'kick';
-        break;
-      default:
-        clipState = state;
-    }
+    const clipState: HumanLocomotionState | 'custom' =
+      state === 'celebration_goal'
+        ? 'custom'
+        : isShotTechniqueOneShotState(state)
+          ? 'kick'
+          : state;
     if (preferredFoot && (clipState === 'pass' || clipState === 'kick')) {
       const footExact = this.clips.find(
         (c) => c.mappedState === clipState && c.primaryFoot === preferredFoot
