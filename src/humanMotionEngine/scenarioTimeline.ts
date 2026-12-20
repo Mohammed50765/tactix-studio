@@ -35,7 +35,7 @@ import {
 import { AwarenessPeerSnapshot } from './athleteReactionMath';
 import { BallActorProxy } from './ballPhysicsMath';
 
-function resolveScenarioStrikeOneShotState(
+export function resolveScenarioStrikeOneShotState(
   command: ScenarioEventCommand,
   ballHeightM: number
 ): FootballOneShotState {
