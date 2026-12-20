@@ -235,7 +235,10 @@ try {
     "-of", "json",
     exportPath,
   ]);
-  const probe = JSON.parse(mediaProbeText.split("\n").find((line) => line.trim().startsWith("{")) || "{}");
+  const jsonStart = mediaProbeText.indexOf("{");
+  const jsonEnd = mediaProbeText.lastIndexOf("}");
+  assert.ok(jsonStart >= 0 && jsonEnd > jsonStart, "ffprobe did not return valid JSON.");
+  const probe = JSON.parse(mediaProbeText.slice(jsonStart, jsonEnd + 1));
   const streams = Array.isArray(probe.streams) ? probe.streams : [];
   const video = streams.find((stream) => stream.codec_type === "video");
   const audio = streams.find((stream) => stream.codec_type === "audio");
