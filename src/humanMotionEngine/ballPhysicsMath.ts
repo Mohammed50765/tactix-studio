@@ -1211,6 +1211,13 @@ export function stepBallPhysics(
       const isGkAction =
         actor.activeAction === 'goalkeeper_dive_left' ||
         actor.activeAction === 'goalkeeper_dive_right' ||
+        actor.activeAction === 'goalkeeper_dive_left_low' ||
+        actor.activeAction === 'goalkeeper_dive_left_high' ||
+        actor.activeAction === 'goalkeeper_dive_right_low' ||
+        actor.activeAction === 'goalkeeper_dive_right_high' ||
+        actor.activeAction === 'goalkeeper_parry_left' ||
+        actor.activeAction === 'goalkeeper_parry_right' ||
+        actor.activeAction === 'goalkeeper_tip_over' ||
         actor.activeAction === 'goalkeeper_claim' ||
         actor.activeAction === 'goalkeeper_punch';
       const isDefBlock = actor.activeAction === 'defender_block';
@@ -1226,13 +1233,42 @@ export function stepBallPhysics(
         });
         if (evalRes.outcome === 'save') {
           const awayFromGoalSign = actor.team === 'home' ? 1 : -1;
-          const lateralSign = swept.x >= actor.x ? 1 : -1;
+          const keeperHeadingRad = (actor.headingDeg * Math.PI) / 180;
+          const keeperRightX = Math.cos(keeperHeadingRad);
+          const keeperRightZ = -Math.sin(keeperHeadingRad);
+          const isLeftResponse =
+            actor.activeAction === 'goalkeeper_dive_left' ||
+            actor.activeAction === 'goalkeeper_dive_left_low' ||
+            actor.activeAction === 'goalkeeper_dive_left_high' ||
+            actor.activeAction === 'goalkeeper_parry_left';
+          const isRightResponse =
+            actor.activeAction === 'goalkeeper_dive_right' ||
+            actor.activeAction === 'goalkeeper_dive_right_low' ||
+            actor.activeAction === 'goalkeeper_dive_right_high' ||
+            actor.activeAction === 'goalkeeper_parry_right';
+          const responseSide = isLeftResponse ? -1 : isRightResponse ? 1 : swept.x >= actor.x ? 1 : -1;
+          const isTipOver = actor.activeAction === 'goalkeeper_tip_over';
+          const isParry = actor.activeAction === 'goalkeeper_parry_left' ||
+            actor.activeAction === 'goalkeeper_parry_right';
           x = swept.x;
           z = swept.z;
-          vx = lateralSign * 5.2 - vx * 0.12;
-          vy = Math.max(1.4, Math.min(3.2, Math.abs(vy) * 0.55 + 1.2));
-          vz = awayFromGoalSign * 6.4;
-          spinY *= 0.25;
+          if (isTipOver) {
+            // Tip-over pushes the ball upward and beyond the goal mouth rather than back into play.
+            vx = keeperRightX * responseSide * 3.2 - vx * 0.08;
+            vy = Math.max(4.0, Math.min(6.2, Math.abs(vy) * 0.7 + 3.2));
+            vz = awayFromGoalSign * 4.2 + keeperRightZ * responseSide * 1.4;
+          } else if (isParry) {
+            // A lateral parry sends the rebound wide of the keeper's body with modest lift.
+            vx = keeperRightX * responseSide * 6.4 - vx * 0.12;
+            vy = Math.max(0.55, Math.min(1.8, Math.abs(vy) * 0.28 + 0.55));
+            vz = awayFromGoalSign * 4.1 + keeperRightZ * responseSide * 1.8;
+          } else {
+            // Low/high dives retain the existing safe push-away rebound.
+            vx = keeperRightX * responseSide * 5.2 - vx * 0.12;
+            vy = Math.max(1.4, Math.min(3.2, Math.abs(vy) * 0.55 + 1.2));
+            vz = awayFromGoalSign * 6.4 + keeperRightZ * responseSide * 0.6;
+          }
+          spinY *= isTipOver ? 0.12 : 0.25;
           activeFsmAfterBlock = 'LOOSE';
           blockTouchActorId = actor.id;
           blockEventLabel = `SAVE! (${actor.id} · ${shotSpeed3D.toFixed(1)} m/s)`;
