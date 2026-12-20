@@ -18,6 +18,7 @@ import {
   canStartVideoExport,
   pickMediaRecorderMimeType,
 } from './productionExporter';
+import { getCriticalQualityBlockers } from './director/qualityControl';
 import {
   createScenarioCoopRuntimeState,
   reconstructScenarioAtTime,
@@ -35,6 +36,26 @@ test('export readiness: canStartVideoExport only disables while exporting or bef
   assert.equal(canStartVideoExport({ isExporting: true, engineReady: true }), false);
   assert.equal(canStartVideoExport({ isExporting: false, engineReady: false }), false);
   assert.equal(canStartVideoExport({ isExporting: true, engineReady: false }), false);
+});
+
+test('pre-export quality gate blocks unresolved critical issues but allows warnings', () => {
+  const warning = {
+    id: 'qc_caption_warning',
+    category: 'camera-framing' as const,
+    severity: 'warning' as const,
+    repairable: false,
+    message: 'A non-blocking caption warning.',
+  };
+  const critical = {
+    id: 'qc_invalid_actor',
+    category: 'movement-and-animation' as const,
+    severity: 'critical' as const,
+    repairable: false,
+    message: 'An unresolved critical actor reference.',
+  };
+
+  assert.deepEqual(getCriticalQualityBlockers({ remainingIssues: [warning] }), []);
+  assert.deepEqual(getCriticalQualityBlockers({ remainingIssues: [warning, critical] }), [critical]);
 });
 
 test('export fallback: pickMediaRecorderMimeType prefers Tier 2 MP4 then Tier 3 WebM VP9/VP8/plain', () => {
