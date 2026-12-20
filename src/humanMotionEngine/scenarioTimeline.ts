@@ -1,7 +1,7 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { BallInteractionEngine } from './ballInteractionEngine';
-import { KICK_WINDUP_LEAD_SEC, selectPreferredStrikeFoot } from './ballPhysicsMath';
+import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
 import { solveBallisticPass, solveGoalShot } from './passingMath';
@@ -241,11 +241,25 @@ export function executeScenarioCommandOnActors(
   const sideFromBall = (): 'left' | 'right' => {
     if (cmd.direction === 'left' || cmd.direction === 'right') return cmd.direction;
     const ball = ballEngine.getState();
-    const headingRad = (actor.getAgentState().headingDeg * Math.PI) / 180;
+    const state = actor.getAgentState();
+    if (cmd.type === 'goalkeeper_save' && ball.fsmState === 'SHOT_FLIGHT') {
+      const ownGoalLineZ = -getTeamAttackDir(actor.team) *
+        (options?.bounds ?? MAYDAN_3D_PITCH_BOUNDS).halfLengthM;
+      return resolveGoalkeeperDiveSide({
+        keeperX: state.x,
+        keeperZ: state.z,
+        headingDeg: state.headingDeg,
+        ballX: ball.x,
+        ballZ: ball.z,
+        ballVx: ball.vx,
+        ballVz: ball.vz,
+        goalLineZ: ownGoalLineZ,
+      });
+    }
+    const headingRad = (state.headingDeg * Math.PI) / 180;
     const rightX = Math.cos(headingRad);
     const rightZ = -Math.sin(headingRad);
-    const lateral = (ball.x - actor.getAgentState().x) * rightX +
-      (ball.z - actor.getAgentState().z) * rightZ;
+    const lateral = (ball.x - state.x) * rightX + (ball.z - state.z) * rightZ;
     return lateral < 0 ? 'left' : 'right';
   };
 
