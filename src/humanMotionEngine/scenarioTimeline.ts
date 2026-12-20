@@ -5,7 +5,7 @@ import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveD
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
 import { resolveSafeClearanceTarget, resolveShoulderDuelImpact } from './defensiveMath';
-import { solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
+import { isHalfVolleyContactHeight, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
 import {
@@ -43,6 +43,9 @@ function resolveScenarioStrikeOneShotState(
     return command.type === 'shoot' ? 'kick' : 'pass';
   }
   if (command.shotType === 'volley' && ballHeightM < 0.32) {
+    return 'kick';
+  }
+  if (command.shotType === 'half-volley' && !isHalfVolleyContactHeight(ballHeightM)) {
     return 'kick';
   }
   return getShotTechniqueOneShotState(command.shotType);
@@ -583,7 +586,11 @@ export function executeScenarioCommandOnActors(
           explicitPowerMps: cmd.powerMps,
           explicitLoftMps: cmd.loftMps,
           explicitCurveSpin: cmd.curveSpin,
-          shotType: cmd.shotType === 'volley' && ballEngine.getState().y < 0.32 ? undefined : cmd.shotType,
+          shotType: cmd.shotType === 'volley' && ballEngine.getState().y < 0.32
+            ? undefined
+            : cmd.shotType === 'half-volley' && !isHalfVolleyContactHeight(ballEngine.getState().y)
+              ? undefined
+              : cmd.shotType,
           weakFoot: cmd.weakFoot === true,
           bounds,
           goalDimensions,
