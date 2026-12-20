@@ -80,6 +80,33 @@ const actionPose = (
 });
 
 /**
+ * Selects the receiving foot on the side from which the ball approaches.
+ * The lateral test is performed in the player's local right-axis, so the result
+ * remains correct for every heading and does not depend on world X/Z orientation.
+ * Near-centre balls and invalid snapshots preserve the supplied deterministic fallback.
+ */
+export function resolveReceivingFoot(
+  headingDeg: number,
+  actorX: number,
+  actorZ: number,
+  ballX: number,
+  ballZ: number,
+  fallbackFoot: 'left' | 'right' = 'right'
+): 'left' | 'right' {
+  if (![headingDeg, actorX, actorZ, ballX, ballZ].every(Number.isFinite)) {
+    return fallbackFoot;
+  }
+
+  const headingRad = (headingDeg * Math.PI) / 180;
+  const rightX = Math.cos(headingRad);
+  const rightZ = -Math.sin(headingRad);
+  const lateralOffset = (ballX - actorX) * rightX + (ballZ - actorZ) * rightZ;
+
+  if (Math.abs(lateralOffset) < 0.12) return fallbackFoot;
+  return lateralOffset > 0 ? 'right' : 'left';
+}
+
+/**
  * Compact additive football-specific body language layered over retargeted locomotion.
  * Base optical/artist-authored clips remain authoritative; this layer supplies contextual
  * balance, arm counter-swing, close-control touches, feints, jockey posture and contact bracing.
