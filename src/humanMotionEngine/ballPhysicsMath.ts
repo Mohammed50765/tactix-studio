@@ -132,6 +132,49 @@ export function selectPreferredStrikeFoot(
   return 'right';
 }
 
+/**
+ * Predicts the goalkeeper's dive side from the ball's projected goal-plane crossing.
+ * Falls back to the current ball position when no valid incoming trajectory is available.
+ */
+export function resolveGoalkeeperDiveSide(params: {
+  keeperX: number;
+  keeperZ: number;
+  headingDeg: number;
+  ballX: number;
+  ballZ: number;
+  ballVx: number;
+  ballVz: number;
+  goalLineZ: number;
+  maxPredictionSec?: number;
+}): 'left' | 'right' {
+  const values = [
+    params.keeperX, params.keeperZ, params.headingDeg,
+    params.ballX, params.ballZ, params.ballVx, params.ballVz, params.goalLineZ,
+  ];
+  if (!values.every(Number.isFinite)) return 'right';
+
+  let targetX = params.ballX;
+  let targetZ = params.ballZ;
+  const maxPredictionSec = Number.isFinite(params.maxPredictionSec)
+    ? Math.max(0.05, Math.min(3, params.maxPredictionSec ?? 2.4))
+    : 2.4;
+
+  if (Math.abs(params.ballVz) > 0.1) {
+    const timeToGoalLine = (params.goalLineZ - params.ballZ) / params.ballVz;
+    if (timeToGoalLine > 0 && timeToGoalLine <= maxPredictionSec) {
+      targetX = params.ballX + params.ballVx * timeToGoalLine;
+      targetZ = params.goalLineZ;
+    }
+  }
+
+  const headingRad = (params.headingDeg * Math.PI) / 180;
+  const rightX = Math.cos(headingRad);
+  const rightZ = -Math.sin(headingRad);
+  const lateral = (targetX - params.keeperX) * rightX +
+    (targetZ - params.keeperZ) * rightZ;
+  return lateral < 0 ? 'left' : 'right';
+}
+
 export function createInitialBallState(
   x = 0,
   z = -3.28,
