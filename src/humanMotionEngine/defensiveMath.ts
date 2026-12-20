@@ -54,6 +54,79 @@ export function resolveSafeClearanceTarget(
 }
  
 
+export interface StandingTackleInput {
+  tacklerX: number;
+  tacklerZ: number;
+  tacklerVx: number;
+  tacklerVz: number;
+  tacklerHeadingDeg: number;
+  targetX: number;
+  targetZ: number;
+  targetVx: number;
+  targetVz: number;
+  targetHasBall: boolean;
+  ballX: number;
+  ballZ: number;
+}
+
+export interface StandingTackleOutcome {
+  success: boolean;
+  distanceM: number;
+  facingErrorDeg: number;
+  closingSpeedMps: number;
+  recoveryDurationSec: number;
+}
+
+/**
+ * Deterministic standing-tackle window based on reach, body orientation and closing momentum.
+ * It deliberately avoids randomness: a scripted scene with the same positions and seed/time
+ * produces the same challenge outcome in preview and export.
+ */
+export function resolveStandingTackleOutcome(input: StandingTackleInput): StandingTackleOutcome {
+  const values = [
+    input.tacklerX, input.tacklerZ, input.tacklerVx, input.tacklerVz,
+    input.tacklerHeadingDeg, input.targetX, input.targetZ, input.targetVx,
+    input.targetVz, input.ballX, input.ballZ,
+  ];
+  if (!values.every(Number.isFinite)) {
+    return {
+      success: false,
+      distanceM: Infinity,
+      facingErrorDeg: 180,
+      closingSpeedMps: 0,
+      recoveryDurationSec: 0.42,
+    };
+  }
+
+  const dx = (input.targetHasBall ? input.targetX : input.ballX) - input.tacklerX;
+  const dz = (input.targetHasBall ? input.targetZ : input.ballZ) - input.tacklerZ;
+  const distanceM = Math.hypot(dx, dz);
+  const targetLength = Math.max(1e-4, distanceM);
+  const targetDirX = dx / targetLength;
+  const targetDirZ = dz / targetLength;
+  const headingRad = (input.tacklerHeadingDeg * Math.PI) / 180;
+  const facingX = Math.sin(headingRad);
+  const facingZ = Math.cos(headingRad);
+  const dot = clamp(facingX * targetDirX + facingZ * targetDirZ, -1, 1);
+  const facingErrorDeg = (Math.acos(dot) * 180) / Math.PI;
+  const closingSpeedMps = (input.tacklerVx - input.targetVx) * targetDirX +
+    (input.tacklerVz - input.targetVz) * targetDirZ;
+  const tacklerSpeed = Math.hypot(input.tacklerVx, input.tacklerVz);
+  const maxReachM = input.targetHasBall ? 1.35 : 1.05;
+  const closingWindow = closingSpeedMps >= -0.25 || tacklerSpeed >= 2.2;
+  const success = distanceM <= maxReachM &&
+    facingErrorDeg <= 68 &&
+    closingWindow;
+
+  return {
+    success,
+    distanceM: Number(distanceM.toFixed(3)),
+    facingErrorDeg: Number(facingErrorDeg.toFixed(2)),
+    closingSpeedMps: Number(closingSpeedMps.toFixed(3)),
+    recoveryDurationSec: success ? 0 : 0.42,
+  };
+}
+
 export interface ShoulderDuelActorInput {
   id: string;
   team: TeamSide;
