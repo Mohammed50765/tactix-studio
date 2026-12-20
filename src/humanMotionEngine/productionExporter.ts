@@ -540,14 +540,43 @@ export async function exportHumanMotion3DVideo(
     throw new Error('المتصفح لا يدعم WebCodecs أو MediaRecorder لتصدير الفيديو.');
   }
 
-  const captureHandle = createCanvasCaptureHandle(offscreen, fps);
+  // Keep the capture surface attached to the document while recording. Chromium's
+  // detached-canvas capture path can expose a live track but produce audio-only files.
+  // The canvas is moved off-screen and fully transparent, so it never enters the UI.
+  offscreen.style.position = 'fixed';
+  offscreen.style.left = '-100000px';
+  offscreen.style.top = '0';
+  offscreen.style.width = `${width}px`;
+  offscreen.style.height = `${height}px`;
+  offscreen.style.opacity = '0';
+  offscreen.style.pointerEvents = 'none';
+  offscreen.style.zIndex = '-1';
+  document.body.appendChild(offscreen);
+
+  let captureHandle: CanvasCaptureHandle;
+  try {
+    captureHandle = createCanvasCaptureHandle(offscreen, fps);
+  } catch (error) {
+    offscreen.remove();
+    throw error;
+  }
   const videoStream = captureHandle.stream;
   const liveVideoTrack = videoStream.getVideoTracks().find((track) => track.readyState === 'live');
-  if (!liveVideoTrack) {
+  const captureSettings = liveVideoTrack?.getSettings();
+  if (
+    !liveVideoTrack ||
+    !captureSettings ||
+    captureSettings.width !== width ||
+    captureSettings.height !== height
+  ) {
     videoStream.getTracks().forEach((track) => track.stop());
-    throw new Error('MediaRecorder fallback cannot start without a live canvas video track.');
+    offscreen.remove();
+    throw new Error(
+      `MediaRecorder fallback requires a live ${width}x${height} canvas video track; received ${captureSettings?.width ?? 'unknown'}x${captureSettings?.height ?? 'unknown'}.`
+    );
   }
   liveVideoTrack.enabled = true;
+  liveVideoTrack.contentHint = 'motion';
   const chosenFormat = pickMediaRecorderMimeType(
     typeof MediaRecorder.isTypeSupported === 'function'
       ? (mime) => MediaRecorder.isTypeSupported(mime)
@@ -604,6 +633,7 @@ export async function exportHumanMotion3DVideo(
       recorder = new MediaRecorder(recordingStream, recorderOptions);
     } catch {
       videoStream.getTracks().forEach((track) => track.stop());
+      offscreen.remove();
       throw error;
     }
   }
@@ -698,6 +728,7 @@ export async function exportHumanMotion3DVideo(
     if (audioContext) {
       await audioContext.close().catch(() => undefined);
     }
+    offscreen.remove();
   }
 
   const blob = new Blob(chunks, { type: mimeType });
