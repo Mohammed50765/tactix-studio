@@ -64,3 +64,17 @@ test('goalkeeper dive, parry and tip-over one-shots have deterministic fallback 
     controller.resetForTimeline();
   }
 });
+
+test('goal celebration one-shot has a deterministic 1.35s action window', () => {
+  const controller = new AnimationController();
+  const result = controller.triggerOneShot('celebration_goal', true);
+  assert.equal(result.clipName, null);
+  assert.equal(result.durationSec, 1.35);
+  assert.equal(result.contactNormalizedTime, 0.5);
+  assert.equal(controller.getActiveOneShotName(), 'celebration_goal');
+
+  controller.update(1.0, 0, { deterministicReplay: true });
+  assert.equal(controller.getActiveOneShotName(), 'celebration_goal');
+  controller.update(0.36, 0, { deterministicReplay: true });
+  assert.equal(controller.getActiveOneShotName(), null);
+});
