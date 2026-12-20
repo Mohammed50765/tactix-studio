@@ -658,6 +658,13 @@ function repairSceneGraphOnce(
   return { repaired, applied };
 }
 
+/** Returns unresolved critical issues that must stop production export. */
+export function getCriticalQualityBlockers(
+  report: Pick<QualityControlReport, 'remainingIssues'>
+): QualityControlIssue[] {
+  return report.remainingIssues.filter((issue) => issue.severity === 'critical');
+}
+
 /**
  * Phase 11 Quality Control & Bounded Auto-Repair.
  * Runs automated 60Hz tactical/physics/camera/sync/RTL inspection and applies at most
