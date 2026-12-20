@@ -304,7 +304,7 @@ export function executeScenarioCommandOnActors(
             ballVy: ballAtCommand.vy,
             ballVz: ballAtCommand.vz,
             goalLineZ: ownGoalLineZ,
-            goalHeightM: goalDimensions.heightM,
+            goalHeightM: goalDimensions?.heightM ?? 2.2,
           })
         : null;
     const side = keeperDecision && keeperDecision.side !== 'center'
