@@ -276,6 +276,7 @@ export function computeTeamCooperationDirectives(params: {
   lastPasserId: string | null;
   timeSinceLastPassSec: number;
   simTimeSec?: number;
+  enableGoalkeeperRushOut?: boolean;
   memory?: TeamCoopMemoryState;
 }): TeamCoopDirective[] {
   const bounds = params.bounds ?? MAYDAN_3D_PITCH_BOUNDS;
@@ -545,7 +546,7 @@ export function computeTeamCooperationDirectives(params: {
       // Rush only for a clear breakaway or unmarked through-ball inside the box.
       // The short active window avoids flicker while the decision cache is refreshed.
       const rushUntil = memory?.keeperRushUntilByActorId.get(actor.id) ?? 0;
-      const rushTarget = simTimeSec !== undefined
+      const rushTarget = params.enableGoalkeeperRushOut === true && simTimeSec !== undefined
         ? resolveGoalkeeperRushOutTarget({
             keeperId: actor.id,
             keeperTeam: actor.team,
