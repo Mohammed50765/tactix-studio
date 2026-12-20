@@ -177,7 +177,9 @@ export function resolveGoalkeeperSaveOneShotState(
 ): FootballOneShotState {
   if (decision.action === 'catch') return 'goalkeeper_claim';
   if (decision.action === 'punch') return 'goalkeeper_punch';
-  if (decision.action === 'tip') return 'goalkeeper_tip_over';
+  if (decision.action === 'tip') {
+    return decision.side === 'left' ? 'goalkeeper_tip_over_left' : 'goalkeeper_tip_over_right';
+  }
   if (decision.action === 'parry') {
     return decision.side === 'left' ? 'goalkeeper_parry_left' : 'goalkeeper_parry_right';
   }
@@ -1218,6 +1220,8 @@ export function stepBallPhysics(
         actor.activeAction === 'goalkeeper_parry_left' ||
         actor.activeAction === 'goalkeeper_parry_right' ||
         actor.activeAction === 'goalkeeper_tip_over' ||
+        actor.activeAction === 'goalkeeper_tip_over_left' ||
+        actor.activeAction === 'goalkeeper_tip_over_right' ||
         actor.activeAction === 'goalkeeper_claim' ||
         actor.activeAction === 'goalkeeper_punch';
       const isDefBlock = actor.activeAction === 'defender_block';
@@ -1247,7 +1251,10 @@ export function stepBallPhysics(
             actor.activeAction === 'goalkeeper_dive_right_high' ||
             actor.activeAction === 'goalkeeper_parry_right';
           const responseSide = isLeftResponse ? -1 : isRightResponse ? 1 : swept.x >= actor.x ? 1 : -1;
-          const isTipOver = actor.activeAction === 'goalkeeper_tip_over';
+          const isTipOver =
+          actor.activeAction === 'goalkeeper_tip_over' ||
+          actor.activeAction === 'goalkeeper_tip_over_left' ||
+          actor.activeAction === 'goalkeeper_tip_over_right';
           const isParry = actor.activeAction === 'goalkeeper_parry_left' ||
             actor.activeAction === 'goalkeeper_parry_right';
           x = swept.x;
