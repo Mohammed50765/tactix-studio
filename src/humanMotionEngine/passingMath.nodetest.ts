@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePassAccuracy, isHalfVolleyContactHeight, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
+import { computePassAccuracy, isHalfVolleyContactHeight, resolveAutomaticPassDecision, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 
 test('pass accuracy is deterministic and increases with pressure, angle error and weak foot', () => {
   const calm = computePassAccuracy({
@@ -89,6 +89,104 @@ test('simulation accuracy changes the solved target deterministically without ch
   );
 });
 
+
+test('automatic one-two returns to the original passer when their run is ahead and the lane is open', () => {
+  const receiver = {
+    id: 'receiver', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 0, speedMps: 0,
+  };
+  const runner = {
+    id: 'runner', team: 'home' as const, x: 1.2, z: 5.5, vx: 0.3, vz: 2.4, speedMps: 2.42,
+  };
+  const result = resolveAutomaticPassDecision({
+    receiver,
+    teammates: [runner],
+    opponents: [],
+    lastPasserId: 'runner',
+    timeSinceLastPassSec: 0.6,
+    attackDirection: 1,
+  });
+  assert.ok(result);
+  assert.equal(result.type, 'one-two-return');
+  assert.equal(result.targetActorId, 'runner');
+  assert.ok(result.distanceM > 2 && result.distanceM < 12);
+});
+
+test('one-two return is rejected outside its timing window or when the runner is covered', () => {
+  const receiver = {
+    id: 'receiver', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 0, speedMps: 0,
+  };
+  const runner = {
+    id: 'runner', team: 'home' as const, x: 0.8, z: 5, vx: 0, vz: 2, speedMps: 2,
+  };
+  const base = {
+    receiver,
+    teammates: [runner],
+    opponents: [],
+    lastPasserId: 'runner',
+    attackDirection: 1 as const,
+  };
+  assert.equal(resolveAutomaticPassDecision({ ...base, timeSinceLastPassSec: 0.2 }), null);
+  assert.equal(resolveAutomaticPassDecision({
+    ...base,
+    timeSinceLastPassSec: 0.6,
+    opponents: [{ id: 'marker', team: 'away' as const, x: 0.7, z: 5, vx: 0, vz: 0, speedMps: 0 }],
+  }), null);
+});
+
+test('first-time pressure pass selects a safe teammate only when an opponent is within 1.2m', () => {
+  const receiver = {
+    id: 'receiver', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 0, speedMps: 0,
+  };
+  const outlet = {
+    id: 'outlet', team: 'home' as const, x: 2.4, z: 4.2, vx: 0, vz: 0, speedMps: 0,
+  };
+  const pressure = {
+    id: 'press', team: 'away' as const, x: -0.55, z: 0.25, vx: 0, vz: 0, speedMps: 0,
+  };
+  const result = resolveAutomaticPassDecision({
+    receiver,
+    teammates: [outlet],
+    opponents: [pressure],
+    attackDirection: 1,
+  });
+  assert.ok(result);
+  assert.equal(result.type, 'pressure-one-touch');
+  assert.equal(result.targetActorId, 'outlet');
+
+  assert.equal(resolveAutomaticPassDecision({
+    receiver,
+    teammates: [outlet],
+    opponents: [{ ...pressure, x: -1.6, z: 0.25 }],
+    attackDirection: 1,
+  }), null);
+});
+
+test('pressured first-time pass refuses a screened passing lane and malformed actor snapshots', () => {
+  const receiver = {
+    id: 'receiver', team: 'home' as const, x: 0, z: 0, vx: 0, vz: 0, speedMps: 0,
+  };
+  const outlet = {
+    id: 'outlet', team: 'home' as const, x: 0, z: 6, vx: 0, vz: 0, speedMps: 0,
+  };
+  const press = {
+    id: 'press', team: 'away' as const, x: -0.5, z: 0.2, vx: 0, vz: 0, speedMps: 0,
+  };
+  const screen = {
+    id: 'screen', team: 'away' as const, x: 0.15, z: 3.0, vx: 0, vz: 0, speedMps: 0,
+  };
+  assert.equal(resolveAutomaticPassDecision({
+    receiver,
+    teammates: [outlet],
+    opponents: [press, screen],
+    attackDirection: 1,
+  }), null);
+  assert.equal(resolveAutomaticPassDecision({
+    receiver,
+    teammates: [{ ...outlet, x: Number.NaN }],
+    opponents: [press],
+    attackDirection: 1,
+  }), null);
+});
 
 test('backheel pass remains low, short and behind the passer across world headings', () => {
   const facingPositiveZ = solveBackheelPass({
