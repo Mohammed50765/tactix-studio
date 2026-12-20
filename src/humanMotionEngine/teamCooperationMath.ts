@@ -188,10 +188,32 @@ export function resolveGoalkeeperRushOutTarget(
     ? activeUntil
     : input.simTimeSec + cooldownSec;
   const targetDepth = clamp(goalDepth - 1.0, 3.05, 7.0);
+  const targetX = clamp(threatActor.x, -penaltyHalfWidthM, penaltyHalfWidthM);
+  const targetZ = input.goalLineZ + input.attackDirection * targetDepth;
+
+  // A rush-out is suppressed if a teammate blocks the keeper's direct lane.
+  // This prevents the keeper from colliding through the defensive line and pushing
+  // centre-backs out of their goal-side positions during the separation pass.
+  const laneDx = targetX - input.keeperX;
+  const laneDz = targetZ - input.keeperZ;
+  const laneLengthSq = laneDx * laneDx + laneDz * laneDz;
+  for (const defender of input.defendingOutfield) {
+    if (defender.id === input.keeperId) continue;
+    const projection = laneLengthSq > 1e-4
+      ? clamp(((defender.x - input.keeperX) * laneDx +
+          (defender.z - input.keeperZ) * laneDz) / laneLengthSq, 0, 1)
+      : 0;
+    const closestX = input.keeperX + laneDx * projection;
+    const closestZ = input.keeperZ + laneDz * projection;
+    if (Math.hypot(defender.x - closestX, defender.z - closestZ) < 1.2) {
+      return null;
+    }
+  }
+
   return {
     kind: isThroughBall ? 'through-ball' : 'one-v-one',
-    targetX: clamp(threatActor.x, -penaltyHalfWidthM, penaltyHalfWidthM),
-    targetZ: input.goalLineZ + input.attackDirection * targetDepth,
+    targetX,
+    targetZ,
     depthFromGoalM: targetDepth,
     cooldownUntilSec,
   };
