@@ -266,17 +266,18 @@ export function resolveDribblePhysicsTuning(input: DribbleStepInput): DribblePhy
 
     case 'heavy-touch-recover':
       return {
-        desiredAheadM: 0.54 + speedFrac * 0.05,
+        // This is a deliberate release from close control, not another 0.5m micro-touch.
+        desiredAheadM: 2.3 + speedFrac * 0.35,
         touchTriggerAheadM: 0.52,
-        cooldownSec: 0.28,
+        cooldownSec: 0.48,
         pushMultiplier: 1.22,
-        pushAdditiveMps: 0.62,
-        sideBiasM: 0.04,
+        pushAdditiveMps: 1.8,
+        sideBiasM: 0.06,
         curveSpin: 0,
-        maxLeashM: 0.64,
-        isHeavyKnock: false,
-        heavyTouchRecoverySec: 0,
-        label: 'Heavy knock-ahead & sprint recovery',
+        maxLeashM: 2.8,
+        isHeavyKnock: true,
+        heavyTouchRecoverySec: 0.52,
+        label: 'Heavy knock-on 2.3m + sprint recovery',
       };
   }
 }
