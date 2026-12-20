@@ -107,7 +107,7 @@ export function resolveStandingTackleOutcome(input: StandingTackleInput): Standi
   const headingRad = (input.tacklerHeadingDeg * Math.PI) / 180;
   const facingX = Math.sin(headingRad);
   const facingZ = Math.cos(headingRad);
-  const dot = clamp(facingX * targetDirX + facingZ * targetDirZ, -1, 1);
+  const dot = Math.max(-1, Math.min(1, facingX * targetDirX + facingZ * targetDirZ));
   const facingErrorDeg = (Math.acos(dot) * 180) / Math.PI;
   const closingSpeedMps = (input.tacklerVx - input.targetVx) * targetDirX +
     (input.tacklerVz - input.targetVz) * targetDirZ;
