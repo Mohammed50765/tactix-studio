@@ -444,6 +444,35 @@ export function executeScenarioCommandOnActors(
         cmd.desiredApexM !== undefined ||
         cmd.powerMps === undefined
       ) {
+        const accuracy = cmd.accuracyMode === 'simulation'
+          ? (() => {
+              let pressureDistanceM = 50;
+              for (const opponent of actors) {
+                if (opponent.team === actor.team) continue;
+                const opponentState = opponent.getAgentState();
+                pressureDistanceM = Math.min(
+                  pressureDistanceM,
+                  Math.hypot(opponentState.x - st.x, opponentState.z - st.z)
+                );
+              }
+              const intendedX = cmd.targetX ?? receiverProxy?.x ?? st.x;
+              const intendedZ = cmd.targetZ ?? receiverProxy?.z ?? st.z + 1;
+              const targetAngleDeg = (Math.atan2(intendedX - st.x, intendedZ - st.z) * 180) / Math.PI;
+              const angleErrorRaw = targetAngleDeg - st.headingDeg;
+              const angleErrorDeg = ((angleErrorRaw + 540) % 360) - 180;
+              let deterministicSeed = 2166136261;
+              for (let i = 0; i < cmd.id.length; i++) {
+                deterministicSeed = Math.imul(deterministicSeed ^ cmd.id.charCodeAt(i), 16777619) >>> 0;
+              }
+              return {
+                pressureDistanceM,
+                angleErrorDeg,
+                weakFoot: cmd.weakFoot === true,
+                deterministicSeed,
+                scripted: false,
+              };
+            })()
+          : undefined;
         const sol = solveBallisticPass({
           fromX: st.x,
           fromZ: st.z,
@@ -455,6 +484,7 @@ export function executeScenarioCommandOnActors(
           explicitPowerMps: cmd.powerMps,
           explicitLoftMps: cmd.loftMps,
           explicitCurveSpin: cmd.curveSpin,
+          accuracy,
           bounds,
         });
         solvedTargetX = sol.targetX;
