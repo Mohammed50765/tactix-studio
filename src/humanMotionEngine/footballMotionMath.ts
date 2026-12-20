@@ -963,22 +963,24 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       const finesse = technique === 'finesse_shot';
       const chip = technique === 'chip_shot';
       const volley = technique === 'volley_shot';
+      const halfVolley = technique === 'half_volley_shot';
       const penalty = technique === 'penalty_shot';
       const dipping = technique === 'dipping_shot';
-      const techniqueLean = chip ? -7 : volley ? -8 * strikeBeat : dipping ? 3 : 0;
+      const techniqueLean = chip ? -7 : volley ? -8 * strikeBeat : halfVolley ? -4 * strikeBeat : dipping ? 3 : 0;
       const torsoYaw = crossBody
         ? strikeSign * 8 * followThrough
-        : finesse ? -strikeSign * 4 * strikeBeat : strikeSign * 2.5 * followThrough;
+        : finesse ? -strikeSign * 4 * strikeBeat : halfVolley ? strikeSign * 4.5 * followThrough : strikeSign * 2.5 * followThrough;
       const torsoRoll = crossBody
         ? -strikeSign * 5 * followThrough
         : finesse ? strikeSign * 5 * strikeBeat : 0;
       const footPitch = chip
         ? 12 * strikeBeat + 7 * followThrough
         : volley ? 6 * strikeBeat + 8 * followThrough
+        : halfVolley ? 5 * strikeBeat + 9 * followThrough
         : dipping ? 7 * strikeBeat + 10 * followThrough
         : 3 * strikeBeat + 9 * followThrough;
       const insideFootYaw = finesse ? -strikeSign * 13 * strikeBeat : 0;
-      const supportBrace = volley ? 12 : penalty ? 7 : 4;
+      const supportBrace = volley ? 12 : halfVolley ? 10 : penalty ? 7 : 4;
 
       offsets.Hips = pose(
         (offsets.Hips?.pitchDeg ?? 0) + (penalty ? 3.5 : 1.5) * preparation + 2.5 * lateSwing,
@@ -991,7 +993,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
         (offsets.Spine?.rollDeg ?? 0) + torsoRoll
       );
       offsets.Spine1 = pose(
-        (offsets.Spine1?.pitchDeg ?? 0) + (chip ? -3.5 : 0) + (volley ? -2.5 * strikeBeat : 0),
+        (offsets.Spine1?.pitchDeg ?? 0) + (chip ? -3.5 : 0) + (volley ? -2.5 * strikeBeat : halfVolley ? -1.5 * strikeBeat : 0),
         (offsets.Spine1?.yawDeg ?? 0) + torsoYaw * 0.45,
         (offsets.Spine1?.rollDeg ?? 0) + torsoRoll * 0.5
       );
@@ -1004,7 +1006,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
         offsets.LeftLeg = pose(kickingKnee, 0, 0);
         offsets.LeftFoot = pose(footPitch, insideFootYaw, finesse ? -4 * strikeBeat : 0);
         offsets.LeftToeBase = pose(6 * followThrough, insideFootYaw * 0.45, 0);
-        offsets.RightUpLeg = pose(-3 * preparation + (volley ? 4 * strikeBeat : 0), 0, 0);
+        offsets.RightUpLeg = pose(-3 * preparation + (volley || halfVolley ? 4 * strikeBeat : 0), 0, 0);
         offsets.RightLeg = pose(plantKnee, 0, 0);
         offsets.RightFoot = pose(-2 * strikeBeat + 2 * followThrough, 0, 0);
       } else {
