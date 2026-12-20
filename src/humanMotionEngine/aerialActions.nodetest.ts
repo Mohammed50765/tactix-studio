@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction } from './ballPhysicsMath';
+import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction, resolveGoalkeeperDiveSide } from './ballPhysicsMath';
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
 import { isAirborneHeaderPhase } from './footIkMath';
@@ -86,4 +86,31 @@ test('ground foot IK yields during the airborne header arc and resumes for landi
   assert.equal(isAirborneHeaderPhase('kick', 0.56), false);
   assert.equal(isAirborneHeaderPhase(null, 0.56), false);
   assert.equal(isAirborneHeaderPhase('header', Number.NaN), false);
+});
+
+test('goalkeeper dive side follows predicted shot-plane intersection rather than the ball current position', () => {
+  const keeper = {
+    keeperX: 0,
+    keeperZ: -29,
+    headingDeg: 0,
+    ballX: 0.4,
+    ballZ: -15,
+    ballVx: -3.2,
+    ballVz: -12,
+    goalLineZ: -29.2,
+  };
+
+  const predicted = resolveGoalkeeperDiveSide(keeper);
+  const stationaryFallback = resolveGoalkeeperDiveSide({
+    ...keeper,
+    ballVz: 0,
+    ballVx: 0,
+  });
+
+  assert.equal(predicted, 'left',
+    'The shot curves across the keeper to the left side before reaching the goal line');
+  assert.equal(stationaryFallback, 'right',
+    'Without an incoming trajectory, use the current relative ball position');
+  assert.equal(resolveGoalkeeperDiveSide({ ...keeper, headingDeg: 90 }), 'left',
+    'Dive side must remain relative to keeper facing direction');
 });
