@@ -1,7 +1,7 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { BallInteractionEngine } from './ballInteractionEngine';
-import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, selectPreferredStrikeFoot } from './ballPhysicsMath';
+import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
 import { resolveSafeClearanceTarget } from './defensiveMath';
@@ -286,9 +286,36 @@ export function executeScenarioCommandOnActors(
 
     actor.setGoalkeeperReady(false);
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.25);
-    const side = sideFromBall();
+    const ballAtCommand = ballEngine.getState();
+    const keeperState = actor.getAgentState();
+    const ownGoalLineZ = -getTeamAttackDir(actor.team) * bounds.halfLengthM;
+    const keeperDecision =
+      cmd.type === 'goalkeeper_save' &&
+      cmd.direction === undefined &&
+      ballAtCommand.fsmState === 'SHOT_FLIGHT'
+        ? resolveGoalkeeperSaveDecision({
+            keeperX: keeperState.x,
+            keeperZ: keeperState.z,
+            headingDeg: keeperState.headingDeg,
+            ballX: ballAtCommand.x,
+            ballY: ballAtCommand.y,
+            ballZ: ballAtCommand.z,
+            ballVx: ballAtCommand.vx,
+            ballVy: ballAtCommand.vy,
+            ballVz: ballAtCommand.vz,
+            goalLineZ: ownGoalLineZ,
+            goalHeightM: goalDimensions.heightM,
+          })
+        : null;
+    const side = keeperDecision && keeperDecision.side !== 'center'
+      ? keeperDecision.side
+      : sideFromBall();
     const state = cmd.type === 'goalkeeper_save'
-      ? (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
+      ? keeperDecision?.action === 'catch'
+        ? 'goalkeeper_claim'
+        : keeperDecision?.action === 'punch'
+          ? 'goalkeeper_punch'
+          : (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
       : cmd.type === 'goalkeeper_claim'
         ? 'goalkeeper_claim'
         : cmd.type === 'goalkeeper_punch'
@@ -300,7 +327,7 @@ export function executeScenarioCommandOnActors(
               : cmd.type === 'defender_clear' ? 'defender_clear' : 'kick';
     const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
       cmd.foot ?? (side === 'left' ? 'left' : 'right'));
-    const actionType = cmd.type === 'goalkeeper_claim'
+    const actionType = cmd.type === 'goalkeeper_claim' || keeperDecision?.action === 'catch'
       ? 'receive'
       : cmd.type === 'defender_tackle'
         ? 'intercept'
@@ -315,7 +342,6 @@ export function executeScenarioCommandOnActors(
       isShielding: false,
       isIntercepting: cmd.type === 'defender_tackle',
     });
-    const ballAtCommand = ballEngine.getState();
     let contactTarget: { x: number; z: number } | null = null;
     if (actionType === 'deflect') {
       contactTarget = scriptedDeflectionTarget(
@@ -345,10 +371,15 @@ export function executeScenarioCommandOnActors(
       animationState: state,
       targetX: contactTarget?.x,
       targetZ: contactTarget?.z,
-      powerMps: cmd.powerMps ?? (cmd.type === 'defender_clear' ? 17 : 5.2),
-      loftMps: cmd.loftMps ?? (cmd.type === 'defender_clear'
-        ? (cmd.direction === 'high' ? 3.4 : 2.2)
-        : cmd.type === 'goalkeeper_punch' ? 2.7 : 0.25),
+      powerMps: cmd.powerMps ?? (
+        cmd.type === 'defender_clear' ? 17 :
+        cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 7.8 : 5.2
+      ),
+      loftMps: cmd.loftMps ?? (
+        cmd.type === 'defender_clear'
+          ? (cmd.direction === 'high' ? 3.4 : 2.2)
+          : cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 2.7 : 0.25
+      ),
       curveSpin: cmd.curveSpin ?? 0,
       strikeFoot: triggerInfo.foot,
       contactNormalizedTime: triggerInfo.contactNormalizedTime,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction, resolveGoalkeeperDiveSide } from './ballPhysicsMath';
+import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactAction, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision } from './ballPhysicsMath';
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
 import { isAirborneHeaderPhase } from './footIkMath';
@@ -151,5 +151,46 @@ test('defensive clearances and defensive headers can never target back toward th
   for (const target of [homeClear, awayClear, lateralAway]) {
     assert.ok(Number.isFinite(target.x) && Number.isFinite(target.z));
     assert.ok(target.forwardProgressM >= 0);
+  }
+});
+
+
+test('goalkeeper save decision chooses catch, punch, high tip and low dive from the shot plane', () => {
+  const keeper = { keeperX: 0, keeperZ: -29, headingDeg: 0, goalLineZ: -29.2 };
+
+  const catchDecision = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 0.1, ballY: 0.28, ballZ: -28.35,
+    ballVx: 0.1, ballVy: 0, ballVz: -5,
+  });
+  const punchDecision = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 0.1, ballY: 0.45, ballZ: -25.5,
+    ballVx: 0.1, ballVy: 0, ballVz: -16,
+  });
+  const tipDecision = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: 2.0, ballY: 2.05, ballZ: -26.0,
+    ballVx: 0.1, ballVy: 1.0, ballVz: -10,
+  });
+  const lowDiveDecision = resolveGoalkeeperSaveDecision({
+    ...keeper,
+    ballX: -2.0, ballY: 0.25, ballZ: -26.0,
+    ballVx: 0, ballVy: -0.2, ballVz: -12,
+  });
+
+  assert.equal(catchDecision.action, 'catch');
+  assert.equal(punchDecision.action, 'punch');
+  assert.equal(tipDecision.action, 'tip');
+  assert.equal(tipDecision.heightBand, 'high');
+  assert.equal(lowDiveDecision.action, 'dive');
+  assert.equal(lowDiveDecision.side, 'left');
+  assert.equal(lowDiveDecision.heightBand, 'low');
+
+  for (const decision of [catchDecision, punchDecision, tipDecision, lowDiveDecision]) {
+    assert.ok(Number.isFinite(decision.projectedX));
+    assert.ok(Number.isFinite(decision.projectedY));
+    assert.ok(decision.shotSpeedMps >= 0);
+    assert.ok(decision.timeToGoalSec >= 0);
   }
 });

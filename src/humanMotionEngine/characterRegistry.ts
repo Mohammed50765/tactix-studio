@@ -349,55 +349,45 @@ export function createPlayerTacticalBadge(params: {
   ringMat.disableLighting = true;
   ring.material = ringMat;
 
-  let backNumberPlate: Mesh | null = null;
-  let backNumberTexture: DynamicTexture | null = null;
-  let backNumberMaterial: StandardMaterial | null = null;
+  // Actor forward is +Z; yawing the plane 180° makes its +Z normal face out through the back (-Z).
+  const backNumberPlate = MeshBuilder.CreatePlane(
+    `actor_back_number_${actorId}`,
+    { width: 0.28, height: 0.28 },
+    scene
+  );
+  backNumberPlate.parent = params.backNumberParent;
+  backNumberPlate.position.set(0, 1.43, -0.145);
+  backNumberPlate.rotation.y = Math.PI;
+  backNumberPlate.isPickable = false;
 
-  // NullEngine-based Node tests do not expose a canvas implementation. Keep the
-  // production decal enabled in browsers while allowing the no-canvas test rig to load.
-  const supportsDynamicTexture =
-    typeof OffscreenCanvas !== 'undefined' || typeof document !== 'undefined';
-  if (supportsDynamicTexture) {
-    // Actor forward is +Z; yawing the plane 180° makes its normal face out through the back (-Z).
-    backNumberPlate = MeshBuilder.CreatePlane(
-      `actor_back_number_${actorId}`,
-      { width: 0.28, height: 0.28 },
-      scene
-    );
-    backNumberPlate.parent = params.backNumberParent;
-    backNumberPlate.position.set(0, 1.43, -0.145);
-    backNumberPlate.rotation.y = Math.PI;
-    backNumberPlate.isPickable = false;
+  const backNumberTexture = new DynamicTexture(
+    `tex_back_number_${actorId}`,
+    { width: 512, height: 512 },
+    scene,
+    true
+  );
+  const numberCtx = backNumberTexture.getContext() as unknown as CanvasRenderingContext2D;
+  numberCtx.clearRect(0, 0, 512, 512);
+  numberCtx.textAlign = 'center';
+  numberCtx.textBaseline = 'middle';
+  numberCtx.font = 'bold 270px sans-serif';
+  numberCtx.lineJoin = 'round';
+  numberCtx.lineWidth = 22;
+  numberCtx.strokeStyle = kit.accentHex;
+  numberCtx.fillStyle = kit.badgeTextHex;
+  const numberText = String(Math.max(1, Math.min(99, Math.round(jerseyNumber))));
+  numberCtx.strokeText(numberText, 256, 258);
+  numberCtx.fillText(numberText, 256, 258);
+  backNumberTexture.hasAlpha = true;
+  backNumberTexture.update();
 
-    backNumberTexture = new DynamicTexture(
-      `tex_back_number_${actorId}`,
-      { width: 512, height: 512 },
-      scene,
-      true
-    );
-    const numberCtx = backNumberTexture.getContext() as unknown as CanvasRenderingContext2D;
-    numberCtx.clearRect(0, 0, 512, 512);
-    numberCtx.textAlign = 'center';
-    numberCtx.textBaseline = 'middle';
-    numberCtx.font = 'bold 270px sans-serif';
-    numberCtx.lineJoin = 'round';
-    numberCtx.lineWidth = 22;
-    numberCtx.strokeStyle = kit.accentHex;
-    numberCtx.fillStyle = kit.badgeTextHex;
-    const numberText = String(Math.max(1, Math.min(99, Math.round(jerseyNumber))));
-    numberCtx.strokeText(numberText, 256, 258);
-    numberCtx.fillText(numberText, 256, 258);
-    backNumberTexture.hasAlpha = true;
-    backNumberTexture.update();
-
-    backNumberMaterial = new StandardMaterial(`mat_back_number_${actorId}`, scene);
-    backNumberMaterial.diffuseTexture = backNumberTexture;
-    backNumberMaterial.emissiveTexture = backNumberTexture;
-    backNumberMaterial.useAlphaFromDiffuseTexture = true;
-    backNumberMaterial.disableLighting = true;
-    backNumberMaterial.backFaceCulling = false;
-    backNumberPlate.material = backNumberMaterial;
-  }
+  const backNumberMaterial = new StandardMaterial(`mat_back_number_${actorId}`, scene);
+  backNumberMaterial.diffuseTexture = backNumberTexture;
+  backNumberMaterial.emissiveTexture = backNumberTexture;
+  backNumberMaterial.useAlphaFromDiffuseTexture = true;
+  backNumberMaterial.disableLighting = true;
+  backNumberMaterial.backFaceCulling = false;
+  backNumberPlate.material = backNumberMaterial;
 
   let plate: Mesh | null = null;
   let tex: DynamicTexture | null = null;
@@ -452,9 +442,9 @@ export function createPlayerTacticalBadge(params: {
     dispose: () => {
       ring.dispose();
       ringMat.dispose();
-      backNumberPlate?.dispose();
-      backNumberTexture?.dispose();
-      backNumberMaterial?.dispose();
+      backNumberPlate.dispose();
+      backNumberTexture.dispose();
+      backNumberMaterial.dispose();
       plate?.dispose();
       tex?.dispose();
       plateMat?.dispose();

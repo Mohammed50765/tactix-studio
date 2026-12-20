@@ -56,6 +56,115 @@ export function evaluateGoalkeeperShotOutcome(params: {
   };
 }
 
+
+export type GoalkeeperSaveAction = 'catch' | 'punch' | 'dive' | 'tip';
+
+export interface GoalkeeperSaveDecision {
+  action: GoalkeeperSaveAction;
+  side: 'left' | 'right' | 'center';
+  heightBand: 'low' | 'mid' | 'high';
+  projectedX: number;
+  projectedY: number;
+  timeToGoalSec: number;
+  shotSpeedMps: number;
+  distanceToBallM: number;
+}
+
+/**
+ * Selects a conservative goalkeeper response from the incoming shot trajectory.
+ * This is a deterministic tactical classifier, not a learned keeper or a full 1v1 AI.
+ */
+export function resolveGoalkeeperSaveDecision(params: {
+  keeperX: number;
+  keeperZ: number;
+  headingDeg: number;
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+  ballVx: number;
+  ballVy: number;
+  ballVz: number;
+  goalLineZ: number;
+  goalHeightM?: number;
+}): GoalkeeperSaveDecision {
+  const values = [
+    params.keeperX, params.keeperZ, params.headingDeg,
+    params.ballX, params.ballY, params.ballZ,
+    params.ballVx, params.ballVy, params.ballVz, params.goalLineZ,
+  ];
+  if (!values.every(Number.isFinite)) {
+    return {
+      action: 'dive',
+      side: 'right',
+      heightBand: 'mid',
+      projectedX: Number.isFinite(params.ballX) ? params.ballX : 0,
+      projectedY: BALL_RADIUS_M,
+      timeToGoalSec: 0,
+      shotSpeedMps: 0,
+      distanceToBallM: Infinity,
+    };
+  }
+
+  const shotSpeedMps = Math.hypot(params.ballVx, params.ballVz);
+  const rawTimeToGoal =
+    Math.abs(params.ballVz) > 0.1
+      ? (params.goalLineZ - params.ballZ) / params.ballVz
+      : 0;
+  const timeToGoalSec =
+    rawTimeToGoal > 0 && rawTimeToGoal <= 2.4
+      ? rawTimeToGoal
+      : 0;
+  const projectedX = params.ballX + params.ballVx * timeToGoalSec;
+  const projectedY = Math.max(
+    BALL_RADIUS_M,
+    params.ballY + params.ballVy * timeToGoalSec -
+      0.5 * 9.81 * timeToGoalSec * timeToGoalSec
+  );
+
+  const headingRad = (params.headingDeg * Math.PI) / 180;
+  const rightX = Math.cos(headingRad);
+  const rightZ = -Math.sin(headingRad);
+  const lateral = (projectedX - params.keeperX) * rightX +
+    (params.goalLineZ - params.keeperZ) * rightZ;
+  const side: GoalkeeperSaveDecision['side'] =
+    lateral < -0.35 ? 'left' : lateral > 0.35 ? 'right' : 'center';
+  const goalHeightM = Number.isFinite(params.goalHeightM)
+    ? Math.max(1.0, params.goalHeightM ?? 2.2)
+    : 2.2;
+  const heightBand: GoalkeeperSaveDecision['heightBand'] =
+    projectedY <= 0.62 ? 'low' :
+    projectedY >= goalHeightM * 0.74 ? 'high' : 'mid';
+  const distanceToBallM = Math.hypot(
+    params.ballX - params.keeperX,
+    params.ballZ - params.keeperZ
+  );
+
+  let action: GoalkeeperSaveAction = 'dive';
+  if (
+    side === 'center' &&
+    distanceToBallM <= 1.35 &&
+    shotSpeedMps <= 11.5 &&
+    projectedY <= 1.75
+  ) {
+    action = 'catch';
+  } else if (side === 'center' && shotSpeedMps >= 15.5) {
+    action = 'punch';
+  } else if (heightBand === 'high' && side !== 'center' && Math.abs(lateral) >= 0.75) {
+    action = 'tip';
+  }
+
+  return {
+    action,
+    side,
+    heightBand,
+    projectedX: Number(projectedX.toFixed(3)),
+    projectedY: Number(projectedY.toFixed(3)),
+    timeToGoalSec: Number(timeToGoalSec.toFixed(3)),
+    shotSpeedMps: Number(shotSpeedMps.toFixed(2)),
+    distanceToBallM: Number(distanceToBallM.toFixed(3)),
+  };
+}
+
 export interface BallActorProxy {
   id: string;
   team: 'home' | 'away';
