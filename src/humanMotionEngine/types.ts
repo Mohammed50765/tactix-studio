@@ -46,7 +46,8 @@ export type HumanLocomotionState =
   | 'defender_tackle_left'
   | 'defender_tackle_right'
   | 'defender_intercept'
-  | 'defender_clear' | 'header';
+  | 'defender_clear' | 'header'
+  | 'half_volley_shot';
 
 export type FootballOneShotState =
   | 'kick'
