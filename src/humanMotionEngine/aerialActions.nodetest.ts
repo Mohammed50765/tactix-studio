@@ -4,6 +4,8 @@ import { applyFootballContactImpulse, BallActorProxy, PendingFootballContactActi
 import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
 import { BallStateSnapshot } from './types';
 import { isAirborneHeaderPhase } from './footIkMath';
+import { resolveSafeClearanceTarget } from './defensiveMath';
+import { MAYDAN_3D_PITCH_BOUNDS } from './types';
 
 const base: FootballMotionInput = {
   phase: 0.3,
@@ -113,4 +115,41 @@ test('goalkeeper dive side follows predicted shot-plane intersection rather than
     'Without an incoming trajectory, use the current relative ball position');
   assert.equal(resolveGoalkeeperDiveSide({ ...keeper, headingDeg: 90 }), 'right',
     'Dive side must remain relative to keeper facing direction');
+});
+
+
+test('defensive clearances and defensive headers can never target back toward their own goal', () => {
+  const homeClear = resolveSafeClearanceTarget({
+    actorX: 2,
+    actorZ: 5,
+    attackDirection: 1,
+    bounds: MAYDAN_3D_PITCH_BOUNDS,
+    targetX: 3,
+    targetZ: -12,
+  });
+  const awayClear = resolveSafeClearanceTarget({
+    actorX: -2,
+    actorZ: -5,
+    attackDirection: -1,
+    bounds: MAYDAN_3D_PITCH_BOUNDS,
+    targetX: -3,
+    targetZ: 12,
+  });
+  const lateralAway = resolveSafeClearanceTarget({
+    actorX: 0,
+    actorZ: 2,
+    attackDirection: -1,
+    direction: 'right',
+    preferredForwardDistanceM: 8,
+    bounds: MAYDAN_3D_PITCH_BOUNDS,
+  });
+
+  assert.ok(homeClear.z > 5 && homeClear.forwardProgressM > 0);
+  assert.ok(awayClear.z < -5 && awayClear.forwardProgressM > 0);
+  assert.ok(lateralAway.z < 2 && lateralAway.x < 0,
+    'Away-team right-side clearance must be lateral relative to its attacking direction');
+  for (const target of [homeClear, awayClear, lateralAway]) {
+    assert.ok(Number.isFinite(target.x) && Number.isFinite(target.z));
+    assert.ok(target.forwardProgressM >= 0);
+  }
 });
