@@ -57,7 +57,7 @@ export function evaluateGoalkeeperShotOutcome(params: {
 }
 
 
-export type GoalkeeperSaveAction = 'catch' | 'punch' | 'dive' | 'tip';
+export type GoalkeeperSaveAction = 'catch' | 'punch' | 'dive' | 'parry' | 'tip';
 
 export interface GoalkeeperSaveDecision {
   action: GoalkeeperSaveAction;
@@ -151,6 +151,8 @@ export function resolveGoalkeeperSaveDecision(params: {
     action = 'punch';
   } else if (heightBand === 'high' && side !== 'center' && Math.abs(lateral) >= 0.75) {
     action = 'tip';
+  } else if (side !== 'center' && heightBand !== 'high' && shotSpeedMps >= 13.5) {
+    action = 'parry';
   }
 
   return {
@@ -163,6 +165,31 @@ export function resolveGoalkeeperSaveDecision(params: {
     shotSpeedMps: Number(shotSpeedMps.toFixed(2)),
     distanceToBallM: Number(distanceToBallM.toFixed(3)),
   };
+}
+
+/**
+ * Maps the goalkeeper's deterministic shot-plane decision to a distinct procedural one-shot.
+ * Mid-height dives keep legacy states; low/high dives, parries and top-corner tips have
+ * their own states so the pose and rebound logic can distinguish them.
+ */
+export function resolveGoalkeeperSaveOneShotState(
+  decision: GoalkeeperSaveDecision
+): FootballOneShotState {
+  if (decision.action === 'catch') return 'goalkeeper_claim';
+  if (decision.action === 'punch') return 'goalkeeper_punch';
+  if (decision.action === 'tip') return 'goalkeeper_tip_over';
+  if (decision.action === 'parry') {
+    return decision.side === 'left' ? 'goalkeeper_parry_left' : 'goalkeeper_parry_right';
+  }
+
+  const side = decision.side === 'left' ? 'left' : 'right';
+  if (decision.heightBand === 'low') {
+    return side === 'left' ? 'goalkeeper_dive_left_low' : 'goalkeeper_dive_right_low';
+  }
+  if (decision.heightBand === 'high') {
+    return side === 'left' ? 'goalkeeper_dive_left_high' : 'goalkeeper_dive_right_high';
+  }
+  return side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right';
 }
 
 export interface BallActorProxy {
