@@ -93,7 +93,55 @@ test('dribble skill mechanics articulate the plant foot, feint load, stepover an
     'Head and trunk must counter-rotate when the player pivots');
 });
 
-test('football pose distinguishes defensive jockey, shielding and strike follow-through', () => {
+test('velocity-aware football poses distinguish acceleration, braking, backpedal and lateral shuffles', () => {
+  const acceleration = computeFootballMotionPose({
+    ...baseInput, accelMps2: 7.5, forwardSpeedMps: 4.6, lateralSpeedMps: 0,
+  });
+  const steadyRun = computeFootballMotionPose({
+    ...baseInput, accelMps2: 0, forwardSpeedMps: 4.6, lateralSpeedMps: 0,
+  });
+  const braking = computeFootballMotionPose({
+    ...baseInput, locomotionState: 'brake', accelMps2: -7.5,
+    forwardSpeedMps: 2.2, lateralSpeedMps: 0,
+  });
+  const backpedal = computeFootballMotionPose({
+    ...baseInput, locomotionState: 'backward', accelMps2: 0,
+    forwardSpeedMps: -2.0, lateralSpeedMps: 0,
+  });
+  const shuffleLeft = computeFootballMotionPose({
+    ...baseInput, locomotionState: 'strafe_left', accelMps2: 0,
+    forwardSpeedMps: 0, lateralSpeedMps: -2.8,
+  });
+  const shuffleRight = computeFootballMotionPose({
+    ...baseInput, locomotionState: 'strafe_right', accelMps2: 0,
+    forwardSpeedMps: 0, lateralSpeedMps: 2.8,
+  });
+
+  assert.notDeepEqual(acceleration.Spine, steadyRun.Spine,
+    'Positive acceleration must increase the forward athletic drive');
+  assert.notDeepEqual(braking.Spine, steadyRun.Spine,
+    'Braking must counter the forward lean and lower the athletic stance');
+  assert.notDeepEqual(backpedal.LeftUpLeg, steadyRun.LeftUpLeg,
+    'Backpedalling must use a distinct compact recovery step');
+  assert.notDeepEqual(shuffleLeft.Hips, shuffleRight.Hips,
+    'Left and right lateral movement must bank and counter-rotate in opposite directions');
+  assert.notDeepEqual(shuffleLeft.LeftFoot, shuffleRight.LeftFoot,
+    'Lateral shuffles must articulate the feet toward the travel side');
+
+  for (const [label, result] of [
+    ['acceleration', acceleration], ['steady', steadyRun], ['braking', braking],
+    ['backpedal', backpedal], ['shuffle-left', shuffleLeft], ['shuffle-right', shuffleRight],
+  ] as const) {
+    for (const [bone, angles] of Object.entries(result)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${label} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 32.001, `${label} ${bone}.${axis} exceeded safe joint limits`);
+      }
+    }
+  }
+});
+
+testAnchor
   const running = computeFootballMotionPose(baseInput);
   const defending = computeFootballMotionPose({
     ...baseInput, locomotionState: 'jockey', isIntercepting: true, role: 'CB',
