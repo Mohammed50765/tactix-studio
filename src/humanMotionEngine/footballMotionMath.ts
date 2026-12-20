@@ -773,7 +773,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       diveSide < 0 ? -78 * reach - 8 * brace : -18 * reach
     );
     offsets.RightArm = actionPose(
-      diveSide > 0 ? -(isKeeperParry ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
+      diveSide > 0 ? -(isGkParryAction ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
       isKeeperTipOver ? 10 * reach : 0,
       diveSide > 0 ? 78 * reach + 8 * brace : 18 * reach
     );
