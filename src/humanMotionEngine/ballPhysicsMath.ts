@@ -896,6 +896,50 @@ export function stepBallPhysics(
         leftFootTouchWindow,
       });
 
+      // A heavy touch exits the carried-ball envelope once, creates 2–3m of space,
+      // and lets the player's existing sprint command carry them onto the loose ball.
+      if (tuning.isHeavyKnock && (prev.dribbleTouchCooldownSec ?? 0) <= 0) {
+        const turnLeadDeg = Math.max(-24, Math.min(24, (owner.turnRateDegPerSec ?? 0) * 0.14));
+        const knockLeadRad = ((owner.headingDeg + turnLeadDeg) * Math.PI) / 180;
+        const knockForwardX = Math.sin(knockLeadRad);
+        const knockForwardZ = Math.cos(knockLeadRad);
+        const knockRightX = Math.cos(knockLeadRad);
+        const knockRightZ = -Math.sin(knockLeadRad);
+        const knockAheadM = Math.max(2.0, Math.min(2.8, tuning.desiredAheadM));
+        const rawKnockX = owner.x + knockForwardX * knockAheadM + knockRightX * tuning.sideBiasM;
+        const rawKnockZ = owner.z + knockForwardZ * knockAheadM + knockRightZ * tuning.sideBiasM;
+        const knockX = Math.max(-bounds.halfWidthM, Math.min(bounds.halfWidthM, rawKnockX));
+        const knockZ = Math.max(-bounds.halfLengthM, Math.min(bounds.halfLengthM, rawKnockZ));
+        const knockSpeed = Math.max(6.8, Math.min(10.5, ownerSpeed * 1.08 + tuning.pushAdditiveMps + 2.2));
+        return {
+          ...prev,
+          x: knockX,
+          y: BALL_RADIUS_M,
+          z: knockZ,
+          vx: knockForwardX * knockSpeed + owner.vx * 0.12,
+          vy: 0,
+          vz: knockForwardZ * knockSpeed + owner.vz * 0.12,
+          spinY: 0,
+          possessionState: 'in-flight',
+          fsmState: 'LOOSE',
+          ownerActorId: null,
+          keeperPossession: false,
+          lastTouchActorId: owner.id,
+          lastEventLabel: 'HEAVY TOUCH · KNOCK-ON',
+          firstTouchCushionSec: 0,
+          dribbleTouchCooldownSec: 0,
+          heavyTouchRecoverySec: tuning.heavyTouchRecoverySec,
+          activeDribbleStyle: 'heavy-touch-recover',
+          intendedReceiverId: null,
+          passArrivalTimeSec: undefined,
+          passElapsedSec: 0,
+          trapTimerSec: 0,
+          trapDurationSec: 0,
+          inGoalNet: false,
+          goalScoredTeam: null,
+        };
+      }
+
       // Deterministic stride-synced micro-touch offset around base pocket (0.50m ± 0.08m => [0.42m..0.58m])
       // Oscillates twice per stride (one right-foot touch, one left-foot touch)
       const strideWave = 0.5 - 0.5 * Math.cos(stridePhase * Math.PI * 4);
