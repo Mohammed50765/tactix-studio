@@ -150,7 +150,6 @@ export function resolveGoalkeeperRushOutTarget(
   const ballInsidePenaltyArea = goalDepth >= 0.5 &&
     goalDepth <= penaltyDepthM &&
     lateral <= penaltyHalfWidthM;
-  if (!ballInsidePenaltyArea) return null;
 
   const threatActor = input.ownerActor && input.ownerActor.team !== input.keeperTeam
     ? input.ownerActor
@@ -172,9 +171,12 @@ export function resolveGoalkeeperRushOutTarget(
 
   const isOneVOne = input.ownerActor !== null &&
     input.ownerActor.id === threatActor.id &&
+    ballInsidePenaltyArea &&
     threatInsidePenaltyArea &&
     noDefenderCover &&
     (input.ball.fsmState === 'CARRIED' || input.ball.fsmState === 'TRAPPING');
+  // A through-ball can originate outside the box; the keeper reacts to its
+  // intended receiver entering the box, not the ball's current location.
   const isThroughBall = input.ball.fsmState === 'PASS_FLIGHT' &&
     input.intendedReceiver !== null &&
     input.intendedReceiver.id === threatActor.id &&
