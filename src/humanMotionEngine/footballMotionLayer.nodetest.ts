@@ -659,6 +659,7 @@ test('shot techniques have distinct strike and cross-body follow-through silhoue
   assert.notDeepEqual(poses[0]!.Spine, poses[1]!.Spine, 'Power and finesse must rotate the trunk differently');
   assert.notDeepEqual(poses[0]!.RightFoot, poses[3]!.RightFoot, 'Power and chip must use different foot release angles');
   assert.notDeepEqual(poses[2]!.RightFoot, poses[4]!.RightFoot, 'Volley and dipping must finish with different striking-foot angles');
+  assert.notDeepEqual(poses[2]!.RightFoot, poses[7]!.RightFoot, 'Half-volley uses a distinct low-bounce contact and follow-through');
   assert.notDeepEqual(poses[5]!.LeftArm, poses[6]!.LeftArm, 'Penalty and free-kick balance shapes must differ');
 });
 
