@@ -2,8 +2,8 @@ import type { PlayerRole, ScenarioPlayerSpec, TeamSide } from './types';
 
 export const POSITION_BACK_NUMBER_OPTIONS: Readonly<Record<PlayerRole, readonly number[]>> = {
   GK: [1, 12, 13],
-  RB: [2, 4, 5],
-  LB: [3, 4, 5],
+  RB: [2],
+  LB: [3],
   CB: [4, 5, 6],
   CDM: [6, 8, 14],
   CM: [8, 10, 14],
