@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveShoulderDuelImpact, ShoulderDuelActorInput } from './defensiveMath';
+import { resolveShoulderDuelImpact, resolveStandingTackleOutcome, ShoulderDuelActorInput } from './defensiveMath';
 
 function athlete(
   id: string,
@@ -66,6 +66,64 @@ test('shoulder duel rejects stationary, non-parallel, same-team, distant and inv
     carrier,
     athlete('invalid', 'away', { vx: Number.NaN })
   ).contact, false);
+});
+
+test('standing tackle succeeds only inside the reach and facing window with closing momentum', () => {
+  const clean = resolveStandingTackleOutcome({
+    tacklerX: 0,
+    tacklerZ: 0,
+    tacklerVx: 0,
+    tacklerVz: 2.2,
+    tacklerHeadingDeg: 0,
+    targetX: 0.05,
+    targetZ: 0.92,
+    targetVx: 0,
+    targetVz: 0.15,
+    targetHasBall: true,
+    ballX: 0.05,
+    ballZ: 0.92,
+  });
+  assert.equal(clean.success, true);
+  assert.equal(clean.recoveryDurationSec, 0);
+  assert.ok(clean.distanceM <= 1.35);
+  assert.ok(clean.facingErrorDeg < 68);
+
+  const turnedAway = resolveStandingTackleOutcome({
+    tacklerX: 0, tacklerZ: 0, tacklerVx: 0, tacklerVz: 2,
+    tacklerHeadingDeg: 180,
+    targetX: 0, targetZ: 0.8, targetVx: 0, targetVz: 0.2,
+    targetHasBall: true, ballX: 0, ballZ: 0.8,
+  });
+  assert.equal(turnedAway.success, false);
+  assert.equal(turnedAway.recoveryDurationSec, 0.42);
+
+  const outOfReach = resolveStandingTackleOutcome({
+    tacklerX: 0, tacklerZ: 0, tacklerVx: 0, tacklerVz: 1,
+    tacklerHeadingDeg: 0,
+    targetX: 0, targetZ: 2.2, targetVx: 0, targetVz: 0.2,
+    targetHasBall: true, ballX: 0, ballZ: 2.2,
+  });
+  assert.equal(outOfReach.success, false);
+  assert.equal(outOfReach.recoveryDurationSec, 0.42);
+});
+
+test('standing tackle misses when target is accelerating away and loose-ball tackle uses tighter reach', () => {
+  const acceleratingAway = resolveStandingTackleOutcome({
+    tacklerX: 0, tacklerZ: 0, tacklerVx: 0, tacklerVz: 1,
+    tacklerHeadingDeg: 0,
+    targetX: 0, targetZ: 1.1, targetVx: 0, targetVz: 4.0,
+    targetHasBall: true, ballX: 0, ballZ: 1.1,
+  });
+  assert.equal(acceleratingAway.success, false);
+  assert.ok(acceleratingAway.closingSpeedMps < -0.25);
+
+  const looseBallOutsideReach = resolveStandingTackleOutcome({
+    tacklerX: 0, tacklerZ: 0, tacklerVx: 0, tacklerVz: 2,
+    tacklerHeadingDeg: 0,
+    targetX: 0, targetZ: 1.1, targetVx: 0, targetVz: 0,
+    targetHasBall: false, ballX: 0, ballZ: 1.1,
+  });
+  assert.equal(looseBallOutsideReach.success, false);
 });
 
 test('equal-momentum parallel contact does not assign an arbitrary loser', () => {
