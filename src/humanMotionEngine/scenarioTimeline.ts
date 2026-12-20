@@ -4,7 +4,7 @@ import { BallInteractionEngine } from './ballInteractionEngine';
 import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
-import { resolveSafeClearanceTarget } from './defensiveMath';
+import { resolveSafeClearanceTarget, resolveShoulderDuelImpact } from './defensiveMath';
 import { solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
@@ -1036,6 +1036,56 @@ export function stepScenarioSubstep(
       for (let i = 0; i < ctx.actors.length; i++) {
         const b = bodies[i];
         if (b) ctx.actors[i]!.applySeparationPosition(b.x, b.z, b.vx, b.vz);
+      }
+
+      // Parallel-running shoulder duels: use the same post-separation actor snapshots
+      // in live play and deterministic reconstruction; a loser receives one capped nudge.
+      for (let i = 0; i < ctx.actors.length; i++) {
+        const actorA = ctx.actors[i]!;
+        const stateA = actorA.getAgentState();
+        for (let j = i + 1; j < ctx.actors.length; j++) {
+          const actorB = ctx.actors[j]!;
+          const stateB = actorB.getAgentState();
+          const impact = resolveShoulderDuelImpact(
+            {
+              id: actorA.id,
+              team: actorA.team,
+              x: stateA.x,
+              z: stateA.z,
+              vx: stateA.vx,
+              vz: stateA.vz,
+              speedMps: stateA.speedMps,
+              isShielding: stateA.isShielding,
+            },
+            {
+              id: actorB.id,
+              team: actorB.team,
+              x: stateB.x,
+              z: stateB.z,
+              vx: stateB.vx,
+              vz: stateB.vz,
+              speedMps: stateB.speedMps,
+              isShielding: stateB.isShielding,
+            }
+          );
+          if (!impact.contact || !impact.loserId) continue;
+          const loser = impact.loserId === actorA.id ? actorA : actorB;
+          const loserState = loser.getAgentState();
+          const headingRad = (loserState.headingDeg * Math.PI) / 180;
+          const lateralVelocity = impact.nudgeX * Math.cos(headingRad) -
+            impact.nudgeZ * Math.sin(headingRad);
+          const stumbleDirection: -1 | 1 = lateralVelocity >= 0 ? 1 : -1;
+          if (!loser.triggerPhysicalStumble(stumbleDirection, impact.stumbleDurationSec)) continue;
+
+          const positionImpulse = Math.max(0, Math.min(0.14, impact.displacementM));
+          const velocityImpulse = impact.intensity * 0.22;
+          loser.applySeparationPosition(
+            loserState.x + impact.nudgeX * positionImpulse,
+            loserState.z + impact.nudgeZ * positionImpulse,
+            loserState.vx + impact.nudgeX * velocityImpulse,
+            loserState.vz + impact.nudgeZ * velocityImpulse
+          );
+        }
       }
     }
 
