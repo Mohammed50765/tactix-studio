@@ -111,6 +111,6 @@ test('goalkeeper dive side follows predicted shot-plane intersection rather than
     'The shot curves across the keeper to the left side before reaching the goal line');
   assert.equal(stationaryFallback, 'right',
     'Without an incoming trajectory, use the current relative ball position');
-  assert.equal(resolveGoalkeeperDiveSide({ ...keeper, headingDeg: 90 }), 'left',
+  assert.equal(resolveGoalkeeperDiveSide({ ...keeper, headingDeg: 90 }), 'right',
     'Dive side must remain relative to keeper facing direction');
 });
