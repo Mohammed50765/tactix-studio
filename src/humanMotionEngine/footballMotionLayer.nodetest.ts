@@ -601,7 +601,7 @@ test('shot techniques have distinct strike and cross-body follow-through silhoue
   }));
 
   for (let i = 0; i < poses.length; i++) {
-    for (const [bone, angles] of Object.entries(poses[i])) {
+    for (const [bone, angles] of Object.entries(poses[i]!)) {
       for (const [axis, value] of Object.entries(angles ?? {})) {
         assert.ok(Number.isFinite(value), `${variants[i]} ${bone}.${axis} must be finite`);
         assert.ok(Math.abs(value) <= 32.001, `${variants[i]} ${bone}.${axis} exceeded safe joint limits`);
@@ -609,10 +609,10 @@ test('shot techniques have distinct strike and cross-body follow-through silhoue
     }
   }
 
-  assert.notDeepEqual(poses[0].Spine, poses[1].Spine, 'Power and finesse must rotate the trunk differently');
-  assert.notDeepEqual(poses[0].RightFoot, poses[3].RightFoot, 'Power and chip must use different foot release angles');
-  assert.notDeepEqual(poses[2].Hips, poses[4].Hips, 'Volley balance and dipping follow-through must differ');
-  assert.notDeepEqual(poses[5].LeftArm, poses[6].LeftArm, 'Penalty and free-kick balance shapes must differ');
+  assert.notDeepEqual(poses[0]!.Spine, poses[1]!.Spine, 'Power and finesse must rotate the trunk differently');
+  assert.notDeepEqual(poses[0]!.RightFoot, poses[3]!.RightFoot, 'Power and chip must use different foot release angles');
+  assert.notDeepEqual(poses[2]!.Hips, poses[4]!.Hips, 'Volley balance and dipping follow-through must differ');
+  assert.notDeepEqual(poses[5]!.LeftArm, poses[6]!.LeftArm, 'Penalty and free-kick balance shapes must differ');
 });
 
 test('shot strike anticipation preserves a planted support leg and readable late follow-through', () => {
