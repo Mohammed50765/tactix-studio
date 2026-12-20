@@ -357,6 +357,58 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
       offsets.Spine = pose((offsets.Spine?.pitchDeg ?? 0) + 2, sway * 3, 0);
       offsets.LeftArm = pose((offsets.LeftArm?.pitchDeg ?? 0) - 3, 0, -10);
       offsets.RightArm = pose((offsets.RightArm?.pitchDeg ?? 0) - 3, 0, 10);
+    } else if (style === 'double-touch') {
+      // Two quick inside/outside touches: the ball changes lane while the shoulders sell the opposite cue.
+      const touchBeat = Math.sin(phaseRad * 2);
+      const snap = Math.sin(phaseRad * 4);
+      const leadLeft = snap >= 0;
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + 2.2,
+        -touchBeat * 5.5,
+        touchBeat * 3.2
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + 3.2,
+        touchBeat * 6.5,
+        -touchBeat * 3.8
+      );
+      offsets.Spine1 = pose(1.5, touchBeat * 2.5, -touchBeat * 1.4);
+      offsets.Head = pose(-1.5, -touchBeat * 6, 0);
+      offsets.LeftUpLeg = pose(leadLeft ? 16 : 8, 0, leadLeft ? -7 : 2);
+      offsets.RightUpLeg = pose(leadLeft ? 8 : 16, 0, leadLeft ? -2 : 7);
+      offsets.LeftLeg = pose(leadLeft ? 18 : 8, 0, 0);
+      offsets.RightLeg = pose(leadLeft ? 8 : 18, 0, 0);
+      offsets.LeftFoot = pose(leadLeft ? -8 : 4, 0, leadLeft ? -7 : 3);
+      offsets.RightFoot = pose(leadLeft ? 4 : -8, 0, leadLeft ? -3 : 7);
+      offsets.LeftToeBase = pose(leadLeft ? 8 : 3, 0, 0);
+      offsets.RightToeBase = pose(leadLeft ? 3 : 8, 0, 0);
+      offsets.LeftArm = pose(-8 - touchBeat * 3, 0, -13 + touchBeat * 5);
+      offsets.RightArm = pose(-8 + touchBeat * 3, 0, 13 + touchBeat * 5);
+    } else if (style === 'ball-roll') {
+      // Sole-drag across the body: low hips, relaxed planted support leg, rolling foot and counterbalance.
+      const roll = Math.sin(phaseRad);
+      const rollLoad = Math.abs(roll);
+      const rollSide = Math.sign(roll) || 1;
+      offsets.Hips = pose(
+        (offsets.Hips?.pitchDeg ?? 0) + 3.5,
+        -roll * 4,
+        -roll * 3
+      );
+      offsets.Spine = pose(
+        (offsets.Spine?.pitchDeg ?? 0) + 4.5,
+        roll * 5.5,
+        roll * 2.5
+      );
+      offsets.LeftUpLeg = pose(8 + 4 * rollLoad, 0, -rollSide * 4);
+      offsets.RightUpLeg = pose(8 + 4 * rollLoad, 0, rollSide * 4);
+      offsets.LeftLeg = pose(8 + 5 * rollLoad, 0, 0);
+      offsets.RightLeg = pose(8 + 5 * rollLoad, 0, 0);
+      offsets.LeftFoot = pose(-3 * rollLoad, rollSide * 8, -rollSide * 5);
+      offsets.RightFoot = pose(-3 * rollLoad, -rollSide * 8, rollSide * 5);
+      offsets.LeftToeBase = pose(4 + 3 * rollLoad, rollSide * 4, 0);
+      offsets.RightToeBase = pose(4 + 3 * rollLoad, -rollSide * 4, 0);
+      offsets.LeftArm = pose(-9, 0, -12 - rollSide * 3);
+      offsets.RightArm = pose(-9, 0, 12 + rollSide * 3);
     } else if (style === 'stop-and-go') {
       const crouch = 1 - smoothstep(0.12, 0.84, (Math.sin(phaseRad) + 1) * 0.5);
       const brake = 1 - smoothstep(0.3, 0.82, (Math.sin(phaseRad) + 1) * 0.5);
