@@ -35,7 +35,7 @@ test('close defender enters deterministic stumble recovery when a fast carrier b
     headingDeg: 83.8,
   };
   const ball = {
-    ...createInitialBallState(carrier.x, 0.115, carrier.z, carrier.id),
+    ...createInitialBallState(carrier.x, carrier.z, carrier.id),
     activeDribbleStyle: 'stepover' as const,
     possessionState: 'controlled' as const,
     fsmState: 'CARRIED' as const,
@@ -86,7 +86,7 @@ test('stumble state recovers without repeatedly retriggering while the same fein
     headingDeg: 83.8,
   };
   const ball = {
-    ...createInitialBallState(carrier.x, 0.115, carrier.z, carrier.id),
+    ...createInitialBallState(carrier.x, carrier.z, carrier.id),
     activeDribbleStyle: 'stepover' as const,
     possessionState: 'controlled' as const,
     fsmState: 'CARRIED' as const,
