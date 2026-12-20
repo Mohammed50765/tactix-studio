@@ -1,6 +1,5 @@
 import { AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality } from 'mediabunny';
 import {
-  EXPORT_AUDIO_CODEC,
   EXPORT_AUDIO_SAMPLE_RATE,
   H264_LEVEL_42_CODECS,
   ExportError,
@@ -16,6 +15,8 @@ const EXPORT_H264_CODEC_CANDIDATES = [
   'avc1.4d001f', // Main Profile Level 3.1
   'avc1.64001f', // High Profile Level 3.1
 ] as const;
+
+const HUMAN_3D_EXPORT_AUDIO_CODEC = 'opus' as const;
 
 const MEDIARECORDER_MIME_CANDIDATES = [
   { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
@@ -305,7 +306,7 @@ async function resolveSupportedAudioConfig(
     return null;
   }
   const config: AudioEncoderConfig = {
-    codec: EXPORT_AUDIO_CODEC,
+    codec: HUMAN_3D_EXPORT_AUDIO_CODEC,
     sampleRate,
     numberOfChannels,
     bitrate: 128_000,
@@ -451,7 +452,7 @@ export async function exportHumanMotion3DVideo(
     const audioSource =
       audioBuffer && resolvedAudio
         ? new AudioBufferSource({
-            codec: 'aac',
+            codec: HUMAN_3D_EXPORT_AUDIO_CODEC,
             quality: new Quality({ bitrate: 128_000 }),
             fullCodecString: resolvedAudio.encoderConfig.codec,
             transform: {
@@ -467,7 +468,7 @@ export async function exportHumanMotion3DVideo(
       await output.start();
       throwIfExportCancelled(options.signal);
       if (audioSource && audioBuffer) {
-        options.onProgress?.(2, 'Preparing synchronized AAC audio...');
+        options.onProgress?.(2, 'Preparing synchronized Opus audio...');
         await audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec));
         audioSource.close();
         audioIncluded = true;

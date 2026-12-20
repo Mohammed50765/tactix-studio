@@ -178,22 +178,23 @@ try {
       }
     }
 
-    let audioEncoderAAC = false;
+    let audioEncoderOpus = false;
     if (typeof AudioEncoder !== "undefined") {
       try {
         const result = await AudioEncoder.isConfigSupported({
-          codec: "mp4a.40.2",
+          codec: "opus",
           sampleRate: 48000,
           numberOfChannels: 1,
           bitrate: 128_000,
         });
-        audioEncoderAAC = result.supported === true;
+        audioEncoderOpus = result.supported === true;
       } catch {
-        audioEncoderAAC = false;
+        audioEncoderOpus = false;
       }
     }
 
     const mediaRecorderMimeSupport = [
+      "video/mp4;codecs=avc1.42E01E,opus",
       "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
       "video/mp4;codecs=avc1",
       "video/mp4",
@@ -210,7 +211,7 @@ try {
       videoEncoderAvailable: typeof VideoEncoder !== "undefined",
       audioEncoderAvailable: typeof AudioEncoder !== "undefined",
       videoEncoderSupport,
-      audioEncoderAAC,
+      audioEncoderOpus,
       mediaRecorderMimeSupport,
     };
   });
@@ -220,9 +221,9 @@ try {
     "This browser cannot encode H.264 with WebCodecs. " + JSON.stringify(codecProbe)
   );
   assert.equal(
-    codecProbe.audioEncoderAAC,
+    codecProbe.audioEncoderOpus,
     true,
-    "This browser cannot encode AAC with WebCodecs. " + JSON.stringify(codecProbe)
+    "This browser cannot encode Opus with WebCodecs. " + JSON.stringify(codecProbe)
   );
 
   await page.waitForTimeout(500);
@@ -317,7 +318,7 @@ try {
   assert.equal(video.codec_name, "h264", "The MP4 video stream is not H.264.");
   assert.equal(Number(video.width), 1080, "The exported video width is not 1080.");
   assert.equal(Number(video.height), 1920, "The exported video height is not 1920.");
-  assert.equal(audio.codec_name, "aac", "The MP4 audio stream is not AAC.");
+  assert.equal(audio.codec_name, "opus", "The MP4 audio stream is not Opus.");
   assert.ok(Math.abs(durationSec - expectedDurationSec) <= 0.15,
     "Export duration " + durationSec + "s differs from expected " + expectedDurationSec + "s.");
   assert.equal(Number(video.nb_read_frames), expectedFrames,

@@ -83,7 +83,7 @@ Every pull request targeting `main` and every push to `main` runs the GitHub Act
 2. Vitest and Node test suites.
 3. Production Vite build.
 4. Production Express smoke test, including the health endpoint, security headers, PWA manifest, and icon assets.
-5. Headless branded Google Chrome + SwiftShader browser smoke against the production server: real WebGL 2 context, skinned athlete load, visible canvas output, H.264/AAC codec-capability checks, camera/aspect controls, pause/resume, and a mobile viewport.
+5. Headless branded Google Chrome + SwiftShader browser smoke against the production server: real WebGL 2 context, skinned athlete load, visible canvas output, H.264/Opus codec-capability checks, camera/aspect controls, pause/resume, and a mobile viewport.
 6. A real 15.2-second 9:16 browser export with a deterministic test voiceover. The workflow inspects the downloaded file with `ffprobe` and `ffmpeg` and requires H.264 video, AAC audio, 1080×1920, 30 fps, 456 frames, the expected duration, and non-silent audio.
 7. Browser screenshots, five sampled export frames, and the test MP4 are uploaded as a GitHub Actions artifact for visual review.
 
