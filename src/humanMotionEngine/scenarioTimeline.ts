@@ -4,7 +4,7 @@ import { BallInteractionEngine } from './ballInteractionEngine';
 import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, resolveGoalkeeperSaveOneShotState, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
-import { resolveSafeClearanceTarget, resolveShoulderDuelImpact, resolveStandingTackleOutcome } from './defensiveMath';
+import { resolveSafeClearanceTarget, resolveShoulderDuelImpact, resolveSlideTackleOutcome, resolveStandingTackleOutcome } from './defensiveMath';
 import { isHalfVolleyContactHeight, resolveAutomaticPassDecision, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
@@ -345,8 +345,8 @@ export function executeScenarioCommandOnActors(
     const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
       cmd.foot ?? (side === 'left' ? 'left' : 'right'));
 
-    // A standing tackle only connects inside a deterministic reach/facing/closing window.
-    // On a miss, keep the tackle animation but suppress the ball contact and expose 0.42s recovery.
+    // A standing or committed slide challenge only connects inside its deterministic
+    // reach/facing/momentum window; a miss suppresses ball contact and triggers its recovery phase.
     if (cmd.type === 'defender_tackle') {
       const currentTackler = actor.getAgentState();
       const carrierActor = ballAtCommand.ownerActorId
@@ -354,7 +354,7 @@ export function executeScenarioCommandOnActors(
           actors.find((candidate) => candidate.id === ballAtCommand.ownerActorId) ?? null
         : null;
       const carrierState = carrierActor?.getAgentState();
-      const tackleOutcome = resolveStandingTackleOutcome({
+      const tackleInput = {
         tacklerX: currentTackler.x,
         tacklerZ: currentTackler.z,
         tacklerVx: currentTackler.vx,
@@ -367,7 +367,10 @@ export function executeScenarioCommandOnActors(
         targetHasBall: Boolean(carrierActor && carrierActor.team !== actor.team),
         ballX: ballAtCommand.x,
         ballZ: ballAtCommand.z,
-      });
+      };
+      const tackleOutcome = cmd.tackleTechnique === 'slide'
+        ? resolveSlideTackleOutcome(tackleInput)
+        : resolveStandingTackleOutcome(tackleInput);
       if (!tackleOutcome.success) {
         actor.triggerPhysicalStumble(side === 'left' ? -1 : 1, tackleOutcome.recoveryDurationSec);
         return;
