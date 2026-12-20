@@ -12,6 +12,7 @@ test('shot technique one-shots expose deterministic wind-up, strike and extended
     'dipping_shot',
     'penalty_shot',
     'free_kick_shot',
+    'half_volley_shot',
   ] as const;
 
   for (const state of states) {
