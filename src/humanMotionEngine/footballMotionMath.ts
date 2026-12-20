@@ -743,7 +743,46 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     gkAction === 'goalkeeper_tip_over_right';
   const isKeeperHighDive = gkAction === 'goalkeeper_dive_left_high' || gkAction === 'goalkeeper_dive_right_high';
   const isKeeperLowDive = gkAction === 'goalkeeper_dive_left_low' || gkAction === 'goalkeeper_dive_right_low';
-  if (gkLeft || gkRight || isKeeperTipOver) {
+  if (input.activeAction === 'celebration_goal') {
+    // Readable, restrained goal payoff: arms rise, chest opens and the player settles
+    // back into a balanced stance on the same deterministic one-shot clock.
+    const celebrationLift = smoothstep(0.04, 0.34, actionProgress);
+    const celebrationHold = 1 - smoothstep(0.68, 0.98, actionProgress);
+    const armPump = Math.sin(actionProgress * Math.PI * 4) * celebrationHold;
+    offsets.Hips = actionPose(
+      (offsets.Hips?.pitchDeg ?? 0) - 4 * celebrationLift + 2 * celebrationHold,
+      (offsets.Hips?.yawDeg ?? 0) + 2.5 * armPump,
+      (offsets.Hips?.rollDeg ?? 0)
+    );
+    offsets.Spine = actionPose(
+      (offsets.Spine?.pitchDeg ?? 0) - 7 * celebrationLift + 3 * celebrationHold,
+      1.5 * armPump,
+      0
+    );
+    offsets.Spine1 = actionPose(
+      -5 * celebrationLift + 2 * celebrationHold,
+      0,
+      0
+    );
+    offsets.LeftArm = actionPose(
+      -92 * celebrationLift + 6 * armPump,
+      0,
+      -24 * celebrationLift
+    );
+    offsets.RightArm = actionPose(
+      -92 * celebrationLift - 6 * armPump,
+      0,
+      24 * celebrationLift
+    );
+    offsets.LeftForeArm = actionPose(-18 * celebrationLift, 0, -6 * celebrationLift);
+    offsets.RightForeArm = actionPose(-18 * celebrationLift, 0, 6 * celebrationLift);
+    offsets.LeftHand = actionPose(-7 * celebrationLift, 0, -3 * celebrationLift);
+    offsets.RightHand = actionPose(-7 * celebrationLift, 0, 3 * celebrationLift);
+    offsets.LeftUpLeg = actionPose(4 * celebrationHold, 0, -2 * armPump);
+    offsets.RightUpLeg = actionPose(4 * celebrationHold, 0, 2 * armPump);
+    offsets.Neck = actionPose(-3 * celebrationLift, 0, 0);
+    offsets.Head = actionPose(-2 * celebrationLift, 0, 0);
+  } else if (gkLeft || gkRight || isKeeperTipOver) {
     const diveSide = gkLeft ? -1 : 1;
     const highReach = isKeeperHighDive || isKeeperTipOver;
     const launch = smoothstep(0.0, highReach ? 0.18 : 0.22, actionProgress);
@@ -1051,6 +1090,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   // Hand pose is independent from the arm clip: keeper catch needs open fingers,
   // while a punch must close into a fist even when the procedural fallback clip is active.
   const handAction = input.handAction ?? input.activeAction;
+  const isGoalCelebration = handAction === 'celebration_goal';
   const isKeeperClaim = handAction === 'goalkeeper_claim';
   const isKeeperDive =
     handAction === 'goalkeeper_dive_left' ||
@@ -1075,13 +1115,13 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const tackleHandRecovery = isDefenderTackle ? smoothstep(0.58, 0.9, actionProgress) : 0;
   const claimClosure = smoothstep(0.46, 0.9, actionProgress);
   const punchClosure = smoothstep(0.2, 0.58, actionProgress);
-  const handCurl = isKeeperPunch ? 8 + 15 * punchClosure :
+  const handCurl = isGoalCelebration ? -4 : isKeeperPunch ? 8 + 15 * punchClosure :
     isKeeperClaim ? -7 + 16 * claimClosure :
     isKeeperTip ? -5 : isKeeperParry ? -2 : isKeeperDive ? 1 :
     isDefenderBlock ? 5 :
     isDefensiveLunge ? 14 - 11 * tackleHandRecovery : input.isShielding || input.isIntercepting ? 14 :
     run * 9;
-  const handSpread = isKeeperClaim ? 5.2 * (1 - 0.45 * claimClosure) :
+  const handSpread = isGoalCelebration ? 5.5 : isKeeperClaim ? 5.2 * (1 - 0.45 * claimClosure) :
     isKeeperTip ? 6.4 : isKeeperParry ? 5.8 : isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
   const fingerLateral = [-1.35, -0.5, 0.5, 1.35] as const;
 
