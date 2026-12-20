@@ -4,6 +4,7 @@ import { BallInteractionEngine } from './ballInteractionEngine';
 import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
+import { resolveSafeClearanceTarget } from './defensiveMath';
 import { solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
@@ -325,21 +326,18 @@ export function executeScenarioCommandOnActors(
         cmd.targetZ
       );
     } else if (cmd.type === 'defender_clear') {
-      if (cmd.targetX !== undefined && cmd.targetZ !== undefined) {
-        contactTarget = { x: cmd.targetX, z: cmd.targetZ };
-      } else {
-        const st = actor.getAgentState();
-        const heading = (st.headingDeg * Math.PI) / 180;
-        const rightX = Math.cos(heading);
-        const rightZ = -Math.sin(heading);
-        const forwardX = Math.sin(heading);
-        const forwardZ = Math.cos(heading);
-        const lateral = cmd.direction === 'left' ? -3.2 : cmd.direction === 'right' ? 3.2 : 0;
-        contactTarget = {
-          x: st.x + forwardX * 17 + rightX * lateral,
-          z: st.z + forwardZ * 17 + rightZ * lateral,
-        };
-      }
+      const st = actor.getAgentState();
+      const resolvedClear = resolveSafeClearanceTarget({
+        actorX: st.x,
+        actorZ: st.z,
+        attackDirection: getTeamAttackDir(actor.team),
+        bounds,
+        targetX: cmd.targetX,
+        targetZ: cmd.targetZ,
+        direction: cmd.direction,
+        preferredForwardDistanceM: 17,
+      });
+      contactTarget = { x: resolvedClear.x, z: resolvedClear.z };
     }
     ballEngine.queueContactAction({
       actorId: actor.id,
@@ -606,8 +604,23 @@ export function executeScenarioCommandOnActors(
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.0);
     const side = sideFromBall();
     const ball = ballEngine.getState();
-    const targetX = cmd.targetX ?? ball.x + (side === 'left' ? -2.5 : 2.5);
-    const targetZ = cmd.targetZ ?? ball.z + 8;
+    const rawTargetX = cmd.targetX ?? ball.x + (side === 'left' ? -2.5 : 2.5);
+    const rawTargetZ = cmd.targetZ ?? ball.z + getTeamAttackDir(actor.team) * 8;
+    const isDefensiveHeader = ['CB', 'RB', 'LB', 'CDM'].includes(actor.role);
+    const safeHeaderTarget = isDefensiveHeader
+      ? resolveSafeClearanceTarget({
+          actorX: ball.x,
+          actorZ: ball.z,
+          attackDirection: getTeamAttackDir(actor.team),
+          bounds: options?.bounds ?? MAYDAN_3D_PITCH_BOUNDS,
+          targetX: rawTargetX,
+          targetZ: rawTargetZ,
+          direction: cmd.direction,
+          preferredForwardDistanceM: 8,
+        })
+      : { x: rawTargetX, z: rawTargetZ };
+    const targetX = safeHeaderTarget.x;
+    const targetZ = safeHeaderTarget.z;
     const st = actor.getAgentState();
     const headingDeg = (Math.atan2(targetX - st.x, targetZ - st.z) * 180) / Math.PI;
     actor.setMoveCommand({
