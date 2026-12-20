@@ -19,7 +19,7 @@ Motion provenance is intentionally surfaced in the director metadata. In particu
 ## Requirements
 
 - Node.js 22 or newer.
-- npm (or Bun, using the checked-in `bun.lock`).
+- npm (the verified installation path used by the release workflow).
 - A modern browser with WebGL 2 for the 3D workspace.
 - A Gemini API key for server-side AI script, narration, or related Gemini-backed features. Core editing and local scene tools do not require a key.
 
