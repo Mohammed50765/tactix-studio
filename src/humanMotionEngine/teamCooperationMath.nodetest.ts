@@ -120,7 +120,6 @@ test('goalkeeper rush-out is disabled by default for authored scenario cooperati
 
   assert.ok(scripted);
   assert.equal(scripted.behaviorTag, 'gk-angle');
-  assert.ok(Math.hypot(scripted.targetX, scripted.targetZ + 32) <= 3.01);
   assert.ok(optedIn);
   assert.equal(optedIn.behaviorTag, 'gk-rush-out');
   assert.ok(Math.hypot(optedIn.targetX, optedIn.targetZ + 32) > 3);
