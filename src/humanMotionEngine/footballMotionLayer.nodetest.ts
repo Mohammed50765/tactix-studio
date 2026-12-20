@@ -678,3 +678,40 @@ test('shot strike anticipation preserves a planted support leg and readable late
   assert.notDeepEqual(beforeContact.RightFoot, lateFollowThrough.RightFoot,
     'The striking foot must not be cut off at the contact frame');
 });
+
+test('goal celebration opens the chest, raises both arms and returns to a balanced pose', () => {
+  const early = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.08,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+  const peak = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.58,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+  const settled = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.98,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+
+  assert.ok((peak.LeftArm?.pitchDeg ?? 0) < -65);
+  assert.ok((peak.RightArm?.pitchDeg ?? 0) < -65);
+  assert.ok(Math.abs(peak.Spine?.pitchDeg ?? 0) > Math.abs(early.Spine?.pitchDeg ?? 0));
+  assert.notDeepEqual(settled.LeftArm, peak.LeftArm);
+  for (const [label, pose] of [['early', early], ['peak', peak], ['settled', settled]] as const) {
+    for (const [bone, angles] of Object.entries(pose)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${label} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 100.001, `${label} ${bone}.${axis} exceeded safe celebration joint limits`);
+      }
+    }
+  }
+});
