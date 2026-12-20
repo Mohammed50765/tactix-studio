@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 
@@ -13,7 +13,7 @@ const httpErrors = [];
 
 await mkdir(artifactDir, { recursive: true });
 
-function createToneWav(path, durationSec, sampleRate = 48000) {
+async function createToneWav(path, durationSec, sampleRate = 48000) {
   const sampleCount = Math.round(durationSec * sampleRate);
   const pcm = Buffer.alloc(sampleCount * 2);
   for (let i = 0; i < sampleCount; i += 1) {
@@ -38,11 +38,7 @@ function createToneWav(path, durationSec, sampleRate = 48000) {
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
   header.writeUInt32LE(pcm.length, 40);
-  awaitWriteFile(path, Buffer.concat([header, pcm]));
-}
-
-function awaitWriteFile(path, data) {
-  return import("node:fs/promises").then((fs) => fs.writeFile(path, data));
+  await writeFile(path, Buffer.concat([header, pcm]));
 }
 
 function run(binary, args) {
