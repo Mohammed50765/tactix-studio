@@ -594,7 +594,7 @@ export type ShotTechniqueOneShotState =
   | 'half_volley_shot';
 
 export function isShotTechniqueOneShotState(
-  state: FootballOneShotState | null | undefined
+  state: FootballOneShotState | HumanLocomotionState | null | undefined
 ): state is ShotTechniqueOneShotState {
   return state === 'power_shot' ||
     state === 'finesse_shot' ||
