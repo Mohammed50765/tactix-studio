@@ -41,3 +41,25 @@ test('power-shot contact marker is reached by the deterministic pre-shot wind-up
   assert.ok(active.normalizedTime <= shot.contactNormalizedTime + 0.03);
   assert.equal(active.foot, 'left');
 });
+
+test('goalkeeper dive, parry and tip-over one-shots have deterministic fallback contact timing', () => {
+  const controller = new AnimationController();
+  const states = [
+    'goalkeeper_dive_left_low',
+    'goalkeeper_dive_left_high',
+    'goalkeeper_dive_right_low',
+    'goalkeeper_dive_right_high',
+    'goalkeeper_parry_left',
+    'goalkeeper_parry_right',
+    'goalkeeper_tip_over_left',
+    'goalkeeper_tip_over_right',
+  ] as const;
+
+  for (const state of states) {
+    const action = controller.triggerOneShot(state, true, 'right');
+    assert.ok(action.durationSec >= 0.72 && action.durationSec <= 0.95, state);
+    assert.ok(action.contactNormalizedTime >= 0.5 && action.contactNormalizedTime <= 0.7, state);
+    assert.equal(controller.getActiveOneShotName(), state);
+    controller.resetForTimeline();
+  }
+});
