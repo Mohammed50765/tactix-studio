@@ -65,6 +65,10 @@ export interface AthleteAwarenessState {
   prevTargetX: number | null;
   prevTargetZ: number | null;
   instructionTimerSec: number;
+  /** Deterministic short stumble/recovery triggered when a close defender is beaten by a feint. */
+  stumbleTimerSec: number;
+  stumbleCooldownSec: number;
+  stumbleDirection: -1 | 1;
 }
 
 export function createInitialAthleteAwarenessState(): AthleteAwarenessState {
@@ -93,6 +97,9 @@ export function createInitialAthleteAwarenessState(): AthleteAwarenessState {
     prevTargetX: null,
     prevTargetZ: null,
     instructionTimerSec: 0,
+    stumbleTimerSec: 0,
+    stumbleCooldownSec: 0,
+    stumbleDirection: 1,
   };
 }
 
@@ -330,6 +337,41 @@ export function stepAthleteAwareness(params: {
     feintTimerSec = 0.46;
   }
 
+  // A close defender can lose balance when the carrier's deterministic skill touch
+  // crosses their body line. This is a timed stumble/recovery, not a ragdoll or teleport.
+  let stumbleTimerSec = Math.max(0, prev.stumbleTimerSec - dt);
+  let stumbleCooldownSec = Math.max(0, prev.stumbleCooldownSec - dt);
+  let stumbleDirection = prev.stumbleDirection;
+  const feintStyles: readonly DribbleStyle[] = [
+    'body-feint', 'stepover', 'beat-defender', 'inside-cut',
+    'outside-cut', 'cut-inside', 'cut-outside', 'turn-with-ball',
+    'heavy-touch-recover',
+  ];
+  const carrierDistance = ownerPeer
+    ? Math.hypot(ownerPeer.x - actor.x, ownerPeer.z - actor.z)
+    : Infinity;
+  const carrierIsBeatingDefender =
+    !actor.hasBall &&
+    currentOwnerTeam !== null &&
+    currentOwnerTeam !== actor.team &&
+    ownerPeer !== null &&
+    ball.ownerActorId === ownerPeer.id &&
+    carrierDistance < 1.65 &&
+    ownerPeer.speedMps > 1.35 &&
+    feintStyles.includes(ball.activeDribbleStyle ?? 'close-control');
+  if (carrierIsBeatingDefender && stumbleCooldownSec <= 0) {
+    const carrierLateralVelocity = ownerPeer.vx * rightX + ownerPeer.vz * rightZ;
+    const carrierLateralPosition =
+      (ownerPeer.x - actor.x) * rightX + (ownerPeer.z - actor.z) * rightZ;
+    const lateralCue = Math.abs(carrierLateralVelocity) > 0.25
+      ? carrierLateralVelocity
+      : carrierLateralPosition;
+    // The defender's body is pulled away from the carrier's exit lane.
+    stumbleDirection = lateralCue >= 0 ? -1 : 1;
+    stumbleTimerSec = 1.15;
+    stumbleCooldownSec = 2.6;
+  }
+
   // 5) Resolve primary semantic reaction & target posture adjustments
   const scanClockSec = prev.scanClockSec + dt;
   let reactionTag: AthleteReactionTag = 'idle-scan';
@@ -364,6 +406,16 @@ export function stepAthleteAwareness(params: {
     desiredCrouchM = 0.032 * Math.abs(wave);
     desiredHeadYawDeg = clamp(ballRelYawDeg * 0.35 - feintDirSign * 14 * (1 - phase), -28, 28);
     desiredUrgency = 1.06;
+  } else if (stumbleTimerSec > 0) {
+    reactionTag = 'stumble-recover';
+    const progress = clamp(1 - stumbleTimerSec / 1.15, 0, 1);
+    const recoveryWave = Math.sin(Math.PI * progress) * (1 - 0.28 * progress);
+    desiredHeadYawDeg = clamp(ballRelYawDeg * 0.4, -26, 26);
+    desiredTorsoLeanRad = 0.12 * recoveryWave;
+    desiredTorsoBankRad = stumbleDirection * 0.2 * recoveryWave;
+    desiredTorsoTwistRad = -stumbleDirection * 0.13 * recoveryWave;
+    desiredCrouchM = 0.028 + 0.022 * recoveryWave;
+    desiredUrgency = 0.94 + 0.06 * progress;
   } else if (deflectionTimerSec > 0) {
     reactionTag = 'react-deflection';
     desiredHeadYawDeg = clamp(ballRelYawDeg * 0.85, -34, 34);
@@ -479,5 +531,8 @@ export function stepAthleteAwareness(params: {
     prevTargetX: actor.targetX,
     prevTargetZ: actor.targetZ,
     instructionTimerSec,
+    stumbleTimerSec,
+    stumbleCooldownSec,
+    stumbleDirection,
   };
 }
