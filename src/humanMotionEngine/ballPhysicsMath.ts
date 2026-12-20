@@ -1244,12 +1244,14 @@ export function stepBallPhysics(
             actor.activeAction === 'goalkeeper_dive_left' ||
             actor.activeAction === 'goalkeeper_dive_left_low' ||
             actor.activeAction === 'goalkeeper_dive_left_high' ||
-            actor.activeAction === 'goalkeeper_parry_left';
+            actor.activeAction === 'goalkeeper_parry_left' ||
+            actor.activeAction === 'goalkeeper_tip_over_left';
           const isRightResponse =
             actor.activeAction === 'goalkeeper_dive_right' ||
             actor.activeAction === 'goalkeeper_dive_right_low' ||
             actor.activeAction === 'goalkeeper_dive_right_high' ||
-            actor.activeAction === 'goalkeeper_parry_right';
+            actor.activeAction === 'goalkeeper_parry_right' ||
+            actor.activeAction === 'goalkeeper_tip_over_right';
           const responseSide = isLeftResponse ? -1 : isRightResponse ? 1 : swept.x >= actor.x ? 1 : -1;
           const isTipOver =
           actor.activeAction === 'goalkeeper_tip_over' ||
