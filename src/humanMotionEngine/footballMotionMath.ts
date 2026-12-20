@@ -724,46 +724,60 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.RightLeg = pose((offsets.RightLeg?.pitchDeg ?? 0) + 10 * stumbleWeight, 0, 0);
   }
 
-  // Goalkeeper actions are explicit script commands with one shared normalized-time clock.
-  // They are additive on full mocap rigs and a full procedural fallback when no authored clip exists.
-  if (input.activeAction === 'goalkeeper_dive_left' || input.activeAction === 'goalkeeper_dive_right') {
-    const diveSide = input.activeAction === 'goalkeeper_dive_left' ? -1 : 1;
-    // Explosive launch, extended horizontal stretch across the goal mouth, soft landing brace & quick get-up.
-    const launch = smoothstep(0.0, 0.22, actionProgress);
-    const reach = launch * (1 - smoothstep(0.64, 0.84, actionProgress));
+  // Goalkeeper save variants share one normalized-time clock but retain different silhouettes.
+  // Every state is procedural over the current clip, so existing rigs need no new asset to run.
+  const gkAction = input.activeAction;
+  const gkLeft = gkAction === 'goalkeeper_dive_left' ||
+    gkAction === 'goalkeeper_dive_left_low' ||
+    gkAction === 'goalkeeper_dive_left_high' ||
+    gkAction === 'goalkeeper_parry_left';
+  const gkRight = gkAction === 'goalkeeper_dive_right' ||
+    gkAction === 'goalkeeper_dive_right_low' ||
+    gkAction === 'goalkeeper_dive_right_high' ||
+    gkAction === 'goalkeeper_parry_right';
+  const isKeeperParry = gkAction === 'goalkeeper_parry_left' || gkAction === 'goalkeeper_parry_right';
+  const isKeeperTipOver = gkAction === 'goalkeeper_tip_over';
+  const isKeeperHighDive = gkAction === 'goalkeeper_dive_left_high' || gkAction === 'goalkeeper_dive_right_high';
+  const isKeeperLowDive = gkAction === 'goalkeeper_dive_left_low' || gkAction === 'goalkeeper_dive_right_low';
+  if (gkLeft || gkRight || isKeeperTipOver) {
+    const diveSide = gkLeft ? -1 : 1;
+    const highReach = isKeeperHighDive || isKeeperTipOver;
+    const launch = smoothstep(0.0, highReach ? 0.18 : 0.22, actionProgress);
+    const reach = launch * (1 - smoothstep(highReach ? 0.68 : 0.64, highReach ? 0.88 : 0.84, actionProgress));
     const brace = smoothstep(0.58, 0.74, actionProgress) * (1 - smoothstep(0.92, 0.99, actionProgress));
     const recovery = smoothstep(0.7, 0.95, actionProgress) * (1 - smoothstep(0.97, 1, actionProgress));
+    const extension = isKeeperTipOver ? 1.18 : isKeeperHighDive ? 1.12 : isKeeperLowDive ? 0.92 : 1;
     offsets.Hips = actionPose(
-      (offsets.Hips?.pitchDeg ?? 0) + 10 * reach + 8 * recovery,
+      (offsets.Hips?.pitchDeg ?? 0) + (10 + (highReach ? -5 : 0)) * reach + 8 * recovery,
       diveSide * 6 * reach,
       diveSide * (78 * reach + 18 * brace)
     );
-    // Align Spine & Spine1 WITH the horizontal dive roll (do NOT cancel Hips roll!)
+    // Align Spine & Spine1 WITH the horizontal dive roll (do NOT cancel Hips roll!).
     offsets.Spine = actionPose(
-      (offsets.Spine?.pitchDeg ?? 0) + 6 * reach - 8 * brace + 6 * recovery,
+      (offsets.Spine?.pitchDeg ?? 0) + (6 + (highReach ? 8 : 0)) * reach - 8 * brace + 6 * recovery,
       -diveSide * 10 * reach,
       diveSide * (12 * reach + 4 * brace)
     );
     offsets.Spine1 = actionPose(
-      3 * reach - 5 * brace + 3 * recovery,
+      (3 + (isKeeperTipOver ? -8 : highReach ? -4 : 0)) * reach - 5 * brace + 3 * recovery,
       -diveSide * 6 * reach,
       diveSide * 6 * reach
     );
     offsets.LeftArm = actionPose(
-      diveSide < 0 ? -108 * reach + 16 * brace : -82 * reach + 18 * brace,
-      0,
+      diveSide < 0 ? -(isKeeperParry ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
+      isKeeperTipOver ? -10 * reach : 0,
       diveSide < 0 ? -78 * reach - 8 * brace : -18 * reach
     );
     offsets.RightArm = actionPose(
-      diveSide > 0 ? -108 * reach + 16 * brace : -82 * reach + 18 * brace,
-      0,
+      diveSide > 0 ? -(isKeeperParry ? 118 : 108) * reach + 16 * brace : -(isKeeperTipOver ? 108 : 82) * reach + 18 * brace,
+      isKeeperTipOver ? 10 * reach : 0,
       diveSide > 0 ? 78 * reach + 8 * brace : 18 * reach
     );
     offsets.LeftForeArm = actionPose(-8 * reach + 30 * brace, 0, diveSide < 0 ? -10 * reach : -6 * brace);
     offsets.RightForeArm = actionPose(-8 * reach + 30 * brace, 0, diveSide > 0 ? 10 * reach : 6 * brace);
-    offsets.LeftHand = actionPose(-14 * reach + 14 * brace, 0, diveSide < 0 ? -16 * reach : -4 * brace);
-    offsets.RightHand = actionPose(-14 * reach + 14 * brace, 0, diveSide > 0 ? 16 * reach : 4 * brace);
-    // Scissor leg extension: upper trail leg straight, lead hip slightly bent for athletic flight balance
+    offsets.LeftHand = actionPose(-(isKeeperTipOver ? 22 : 14) * reach + 14 * brace, 0, diveSide < 0 ? -16 * reach : -4 * brace);
+    offsets.RightHand = actionPose(-(isKeeperTipOver ? 22 : 14) * reach + 14 * brace, 0, diveSide > 0 ? 16 * reach : 4 * brace);
+    // Scissor leg extension: high saves reach farther upward; low saves keep the body closer to the turf.
     offsets.LeftUpLeg = actionPose((diveSide < 0 ? -22 : 28) * reach + 18 * recovery, 0, -diveSide * 14 * reach);
     offsets.RightUpLeg = actionPose((diveSide > 0 ? -22 : 28) * reach + 24 * recovery, 0, diveSide * 12 * reach);
     offsets.LeftLeg = actionPose((diveSide < 0 ? 8 : 48) * reach + 42 * recovery, 0, 0);
@@ -772,6 +786,14 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     offsets.RightFoot = actionPose(-16 * reach + 6 * recovery, 0, 0);
     offsets.Neck = actionPose(-10 * reach - 5 * brace + 3 * recovery, diveSide * 10 * reach, -diveSide * 12 * reach);
     offsets.Head = actionPose(-12 * reach + 3 * recovery, -diveSide * 12 * reach, -diveSide * 18 * reach);
+    if (isKeeperTipOver) {
+      // Tip-over reaches high with open palms and a slight shoulder lift over the crossbar.
+      offsets.LeftArm = actionPose(-116 * reach + 14 * brace, -8 * reach, -56 * reach);
+      offsets.RightArm = actionPose(-116 * reach + 14 * brace, 8 * reach, 56 * reach);
+      offsets.LeftForeArm = actionPose(-22 * reach + 22 * brace, 0, -8 * reach);
+      offsets.RightForeArm = actionPose(-22 * reach + 22 * brace, 0, 8 * reach);
+    }
+    void extension;
   } else if (input.activeAction === 'goalkeeper_claim') {
     const reach = Math.sin(actionProgress * Math.PI);
     const lift = smoothstep(0.04, 0.44, actionProgress) * (1 - smoothstep(0.7, 1, actionProgress));
@@ -1025,7 +1047,18 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   // while a punch must close into a fist even when the procedural fallback clip is active.
   const handAction = input.handAction ?? input.activeAction;
   const isKeeperClaim = handAction === 'goalkeeper_claim';
-  const isKeeperDive = handAction === 'goalkeeper_dive_left' || handAction === 'goalkeeper_dive_right';
+  const isKeeperDive =
+    handAction === 'goalkeeper_dive_left' ||
+    handAction === 'goalkeeper_dive_right' ||
+    handAction === 'goalkeeper_dive_left_low' ||
+    handAction === 'goalkeeper_dive_left_high' ||
+    handAction === 'goalkeeper_dive_right_low' ||
+    handAction === 'goalkeeper_dive_right_high' ||
+    handAction === 'goalkeeper_parry_left' ||
+    handAction === 'goalkeeper_parry_right' ||
+    handAction === 'goalkeeper_tip_over';
+  const isKeeperParry = handAction === 'goalkeeper_parry_left' || handAction === 'goalkeeper_parry_right';
+  const isKeeperTip = handAction === 'goalkeeper_tip_over';
   const isKeeperPunch = handAction === 'goalkeeper_punch';
   const isDefenderBlock = handAction === 'defender_block';
   const isDefenderTackle = handAction === 'defender_tackle_left' || handAction === 'defender_tackle_right';
@@ -1035,12 +1068,12 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const punchClosure = smoothstep(0.2, 0.58, actionProgress);
   const handCurl = isKeeperPunch ? 8 + 15 * punchClosure :
     isKeeperClaim ? -7 + 16 * claimClosure :
-    isKeeperDive ? 1 :
+    isKeeperTip ? -5 : isKeeperParry ? -2 : isKeeperDive ? 1 :
     isDefenderBlock ? 5 :
     isDefensiveLunge ? 14 - 11 * tackleHandRecovery : input.isShielding || input.isIntercepting ? 14 :
     run * 9;
   const handSpread = isKeeperClaim ? 5.2 * (1 - 0.45 * claimClosure) :
-    isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
+    isKeeperTip ? 6.4 : isKeeperParry ? 5.8 : isKeeperDive ? 3.8 : isDefenderBlock ? 2.8 : 0;
   const fingerLateral = [-1.35, -0.5, 0.5, 1.35] as const;
 
   for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const) {
