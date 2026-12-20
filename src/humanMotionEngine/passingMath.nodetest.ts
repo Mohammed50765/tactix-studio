@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePassAccuracy, solveBallisticPass, solveGoalShot } from './passingMath';
+import { computePassAccuracy, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 
 test('pass accuracy is deterministic and increases with pressure, angle error and weak foot', () => {
   const calm = computePassAccuracy({
@@ -89,6 +89,48 @@ test('simulation accuracy changes the solved target deterministically without ch
   );
 });
 
+
+test('backheel pass remains low, short and behind the passer across world headings', () => {
+  const facingPositiveZ = solveBackheelPass({
+    fromX: 0,
+    fromZ: 0,
+    headingDeg: 0,
+    targetX: 0.4,
+    targetZ: -2.8,
+  });
+  assert.ok(facingPositiveZ.targetZ < -0.5);
+  assert.ok(facingPositiveZ.powerMps >= 6.5 && facingPositiveZ.powerMps <= 11.5);
+  assert.ok(facingPositiveZ.loftMps <= 0.2);
+  assert.ok(facingPositiveZ.flightDurationSec > 0.2 && facingPositiveZ.flightDurationSec < 0.9);
+
+  // Heading 90° faces +X, so the backheel must be placed toward -X.
+  const facingPositiveX = solveBackheelPass({
+    fromX: 0,
+    fromZ: 0,
+    headingDeg: 90,
+    targetX: -2.2,
+    targetZ: 0.25,
+  });
+  assert.ok(facingPositiveX.targetX < -0.5);
+  assert.ok(facingPositiveX.loftMps <= 0.2);
+});
+
+test('backheel pass rejects an ahead target and deterministically falls back into the rear hemisphere', () => {
+  const input = {
+    fromX: 1.5,
+    fromZ: -2,
+    headingDeg: 0,
+    targetX: 1.5,
+    targetZ: 5,
+  };
+  const first = solveBackheelPass(input);
+  const second = solveBackheelPass(input);
+
+  assert.deepEqual(first, second);
+  assert.ok(first.targetZ < input.fromZ);
+  assert.ok(first.powerMps <= 11.5);
+  assert.ok(Math.abs(first.curveSpin) <= 8);
+});
 
 test('goal shot techniques produce deterministic power, placement, loft and curve profiles', () => {
   const base = {
