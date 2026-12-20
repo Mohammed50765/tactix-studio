@@ -6,6 +6,7 @@ import { BallStateSnapshot } from './types';
 import { isAirborneHeaderPhase } from './footIkMath';
 import { resolveSafeClearanceTarget } from './defensiveMath';
 import { MAYDAN_3D_PITCH_BOUNDS } from './types';
+import { shouldReleaseBothFeetForAction } from './motionLabActions';
 
 const base: FootballMotionInput = {
   phase: 0.3,
@@ -145,6 +146,25 @@ test('goalkeeper shot decisions map to distinct low/high dive, parry and tip-ove
   assert.equal(resolveGoalkeeperSaveOneShotState(highRight), 'goalkeeper_dive_right_high');
   assert.equal(resolveGoalkeeperSaveOneShotState(fastWideParry), 'goalkeeper_parry_right');
   assert.equal(resolveGoalkeeperSaveOneShotState(topCornerTip), 'goalkeeper_tip_over_right');
+});
+
+test('airborne goalkeeper save variants release both stance-foot locks during the dive', () => {
+  const states = [
+    'goalkeeper_dive_left_low',
+    'goalkeeper_dive_left_high',
+    'goalkeeper_dive_right_low',
+    'goalkeeper_dive_right_high',
+    'goalkeeper_parry_left',
+    'goalkeeper_parry_right',
+    'goalkeeper_tip_over_left',
+    'goalkeeper_tip_over_right',
+  ] as const;
+  for (const state of states) {
+    assert.equal(shouldReleaseBothFeetForAction(state), true, state);
+  }
+  assert.equal(shouldReleaseBothFeetForAction('goalkeeper_claim'), true);
+  assert.equal(shouldReleaseBothFeetForAction('goalkeeper_punch'), true);
+  assert.equal(shouldReleaseBothFeetForAction('pass'), false);
 });
 
 test('defensive clearances and defensive headers can never target back toward their own goal', () => {
