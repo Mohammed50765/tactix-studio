@@ -153,6 +153,9 @@ try {
   assert.equal(renderDiagnostics.isSkinned, "true", "The production skinned athlete did not load.");
   assert.ok(Number(renderDiagnostics.actorCount) >= 1, "The player actor was not mounted.");
 
+  await page.waitForTimeout(500);
+  await canvas.screenshot({ path: join(artifactDir, "maydan-human-motion-stage.png") });
+
   await page.locator('[data-testid="camera-preset-broadcast"]').click();
   await page.locator('[data-testid="aspect-16-9-btn"]').click();
   await page.waitForFunction(() =>
@@ -169,9 +172,8 @@ try {
   await pauseButton.click();
   assert.equal(await pauseButton.getAttribute("aria-pressed"), "false", "Resume control did not resume playback.");
 
+  await page.locator('[data-testid="camera-preset-player_track"]').click();
   await page.waitForTimeout(500);
-  await canvas.screenshot({ path: join(artifactDir, "maydan-human-motion-stage.png") });
-
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(500);
   const mobileCanvas = await canvas.boundingBox();
@@ -236,7 +238,7 @@ try {
   const exportSize = (await stat(exportPath)).size;
 
   assert.ok(exportSize > 50000, "Browser export is unexpectedly small (" + exportSize + " bytes).");
-  assert.ok(video, "The exported file has no video stream.");
+  assert.ok(video, "The exported file has no video stream. ffprobe output: " + mediaProbeText);
   assert.ok(audio, "The exported file has no audio stream.");
   assert.equal(filename.toLowerCase().endsWith(".mp4"), true,
     "Expected an MP4 file, but the browser produced " + filename + ".");
