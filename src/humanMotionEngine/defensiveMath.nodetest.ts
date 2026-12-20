@@ -35,12 +35,13 @@ test('parallel shoulder duel selects the lower-momentum runner and caps its nudg
 
 test('shielding brace can change a close shoulder duel momentum winner', () => {
   const result = resolveShoulderDuelImpact(
-    athlete('carrier', 'home', { speedMps: 4.1, vz: 4.1, isShielding: true }),
-    athlete('defender', 'away', { speedMps: 4.25, vz: 4.25 })
+    athlete('carrier', 'home', { speedMps: 4.2, vz: 4.2, isShielding: true }),
+    athlete('defender', 'away', { speedMps: 4.23, vz: 4.23 })
   );
 
   assert.equal(result.contact, true);
   assert.equal(result.loserId, 'defender');
+  assert.ok(result.intensity >= 0.15);
 });
 
 test('shoulder duel rejects stationary, non-parallel, same-team, distant and invalid pairs', () => {
