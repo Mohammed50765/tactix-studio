@@ -651,6 +651,10 @@ export class CharacterActor {
         ? oneShot.state
         : null,
       handAction: oneShot.state,
+      stumbleWeight: this.awarenessState.stumbleTimerSec > 0
+        ? Math.sin(Math.PI * Math.max(0, Math.min(1, 1 - this.awarenessState.stumbleTimerSec / 1.15)))
+        : 0,
+      stumbleDirection: this.awarenessState.stumbleDirection,
       goalkeeperReady: this.goalkeeperReady,
       actionProgress: oneShot.normalizedTime,
       strikeFoot: oneShot.foot,
