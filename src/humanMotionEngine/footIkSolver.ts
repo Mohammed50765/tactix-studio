@@ -2,6 +2,7 @@ import { Skeleton } from '@babylonjs/core/Bones/skeleton';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import {
+  computeFootPlantYawCorrectionDeg,
   computePelvisDropOffset,
   createInitialFootLockState,
   FootLockState,
@@ -97,6 +98,7 @@ export class RuntimeFootIKSolver {
   private readonly tmpVecB = new Vector3();
   private readonly tmpQuatA = new Quaternion();
   private readonly tmpQuatB = new Quaternion();
+  private readonly tmpQuatC = new Quaternion();
   private readonly tmpIdentityQuat = Quaternion.Identity();
   private readonly tmpScale = new Vector3();
   private readonly tmpPos = new Vector3();
@@ -141,6 +143,47 @@ export class RuntimeFootIKSolver {
       node.rotationQuaternion = Quaternion.FromEulerVector(node.rotation);
     }
     return node.rotationQuaternion;
+  }
+
+  private readWorldYawDeg(node: TransformNode): number {
+    node.computeWorldMatrix(true);
+    node.getWorldMatrix().decompose(this.tmpScale, this.tmpQuatA, this.tmpPos);
+    const q = this.tmpQuatA;
+    const sinYaw = 2 * (q.w * q.y + q.x * q.z);
+    const cosYaw = 1 - 2 * (q.y * q.y + q.x * q.x);
+    const yaw = (Math.atan2(sinYaw, cosYaw) * 180) / Math.PI;
+    return Number.isFinite(yaw) ? yaw : 0;
+  }
+
+  /** Keeps a stance boot's world yaw fixed while the pelvis and upper body rotate above it. */
+  private applyLockedFootYaw(node: TransformNode, lock: FootLockState): void {
+    if (!lock.locked || lock.lockWeight <= 0.05 || !node.parent || node.isDisposed()) return;
+    const currentWorldYaw = this.readWorldYawDeg(node);
+    const correctionDeg = computeFootPlantYawCorrectionDeg(
+      currentWorldYaw,
+      lock.lockYawDeg,
+      lock.lockWeight
+    );
+    if (!Number.isFinite(correctionDeg) || Math.abs(correctionDeg) < 0.05) return;
+
+    node.computeWorldMatrix(true);
+    node.getWorldMatrix().decompose(this.tmpScale, this.tmpQuatA, this.tmpPos);
+    Quaternion.RotationYawPitchRollToRef(
+      (correctionDeg * Math.PI) / 180,
+      0,
+      0,
+      this.tmpQuatB
+    );
+    // Apply the correction in world Y, then convert the result back through the parent rotation.
+    this.tmpQuatB.multiplyToRef(this.tmpQuatA, this.tmpQuatC);
+
+    const parent = node.parent;
+    parent.computeWorldMatrix(true);
+    parent.getWorldMatrix().decompose(this.tmpScale, this.tmpParentRot, this.tmpPos);
+    this.tmpParentRot.invertInPlace();
+    this.tmpParentRot.multiplyToRef(this.tmpQuatC, this.tmpQuatB);
+    this.ensureNodeQuaternion(node).copyFrom(this.tmpQuatB.normalize());
+    node.computeWorldMatrix(true);
   }
 
   /**
@@ -549,6 +592,7 @@ export class RuntimeFootIKSolver {
       const leftGroundY = this.groundSampler(lAnklePos.x, lAnklePos.z);
       const rightGroundY = this.groundSampler(rAnklePos.x, rAnklePos.z);
 
+      const pivotPinDriftM = Math.abs(params.turnRateDegPerSec) >= 75 ? 0.02 : 0.30;
       const leftStep = updateFootContactLockState({
         prev: this.leftLock,
         currentAnklePos: lAnklePos,
@@ -558,6 +602,8 @@ export class RuntimeFootIKSolver {
         maxLegReachM: leftMaxReach,
         dtSec: safeDt,
         actorSpeedMps: params.speedMps,
+        plantYawDeg: this.readWorldYawDeg(this.leftLeg.ankle),
+        maxPinDriftM: pivotPinDriftM,
         out: this.leftFootStepScratch,
       });
       this.leftLock = leftStep.next;
@@ -571,6 +617,8 @@ export class RuntimeFootIKSolver {
         maxLegReachM: rightMaxReach,
         dtSec: safeDt,
         actorSpeedMps: params.speedMps,
+        plantYawDeg: this.readWorldYawDeg(this.rightLeg.ankle),
+        maxPinDriftM: pivotPinDriftM,
         out: this.rightFootStepScratch,
       });
       this.rightLock = rightStep.next;
@@ -860,6 +908,11 @@ export class RuntimeFootIKSolver {
           }
         }
       }
+
+      // Hold the real world-space boot direction while the support foot remains locked.
+      // During sharp pivots the stance anchor releases only after 2cm of horizontal drift.
+      this.applyLockedFootYaw(this.leftLeg.ankle, this.leftLock);
+      this.applyLockedFootYaw(this.rightLeg.ankle, this.rightLock);
 
       // Biomechanical upper-body balance + event-driven athletic posture
       // Applied strictly relative to pre-IK spine/neck/head poses so repeated/paused frames remain 100% idempotent.
