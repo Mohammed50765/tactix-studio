@@ -1206,8 +1206,9 @@ export function stepScenarioSubstep(
 
     // 3b) Deterministic automatic first-time outlet / one-two return.
     // Only unscripted receivers are eligible; authored events and actor locks always win.
-    const automaticPassingEnabled = scenario.enableAutomaticPassing ??
-      (scenario.events.length === 0 && scenario.enableTeamCooperation !== false);
+    // Automatic first-time / wall-pass logic is opt-in per scenario. Existing
+    // authored scenes and legacy empty-event tests retain their established choreography.
+    const automaticPassingEnabled = scenario.enableAutomaticPassing === true;
     if (
       automaticPassingEnabled &&
       coopState &&
