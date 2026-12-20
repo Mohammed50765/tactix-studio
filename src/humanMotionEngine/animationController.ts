@@ -235,8 +235,11 @@ export class AnimationController {
     state: HumanLocomotionState | FootballOneShotState,
     preferredFoot?: 'left' | 'right'
   ): ManagedClip | null {
-    let clipState: HumanLocomotionState;
+    let clipState: HumanLocomotionState | 'custom';
     switch (state) {
+      case 'celebration_goal':
+        clipState = 'custom';
+        break;
       case 'power_shot':
       case 'finesse_shot':
       case 'volley_shot':
