@@ -730,13 +730,17 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   const gkLeft = gkAction === 'goalkeeper_dive_left' ||
     gkAction === 'goalkeeper_dive_left_low' ||
     gkAction === 'goalkeeper_dive_left_high' ||
-    gkAction === 'goalkeeper_parry_left';
+    gkAction === 'goalkeeper_parry_left' ||
+    gkAction === 'goalkeeper_tip_over_left';
   const gkRight = gkAction === 'goalkeeper_dive_right' ||
     gkAction === 'goalkeeper_dive_right_low' ||
     gkAction === 'goalkeeper_dive_right_high' ||
-    gkAction === 'goalkeeper_parry_right';
+    gkAction === 'goalkeeper_parry_right' ||
+    gkAction === 'goalkeeper_tip_over_right';
   const isKeeperParry = gkAction === 'goalkeeper_parry_left' || gkAction === 'goalkeeper_parry_right';
-  const isKeeperTipOver = gkAction === 'goalkeeper_tip_over';
+  const isKeeperTipOver = gkAction === 'goalkeeper_tip_over' ||
+    gkAction === 'goalkeeper_tip_over_left' ||
+    gkAction === 'goalkeeper_tip_over_right';
   const isKeeperHighDive = gkAction === 'goalkeeper_dive_left_high' || gkAction === 'goalkeeper_dive_right_high';
   const isKeeperLowDive = gkAction === 'goalkeeper_dive_left_low' || gkAction === 'goalkeeper_dive_right_low';
   if (gkLeft || gkRight || isKeeperTipOver) {
@@ -1055,9 +1059,13 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
     handAction === 'goalkeeper_dive_right_high' ||
     handAction === 'goalkeeper_parry_left' ||
     handAction === 'goalkeeper_parry_right' ||
-    handAction === 'goalkeeper_tip_over';
+    handAction === 'goalkeeper_tip_over' ||
+    handAction === 'goalkeeper_tip_over_left' ||
+    handAction === 'goalkeeper_tip_over_right';
   const isKeeperParry = handAction === 'goalkeeper_parry_left' || handAction === 'goalkeeper_parry_right';
-  const isKeeperTip = handAction === 'goalkeeper_tip_over';
+  const isKeeperTip = handAction === 'goalkeeper_tip_over' ||
+    handAction === 'goalkeeper_tip_over_left' ||
+    handAction === 'goalkeeper_tip_over_right';
   const isKeeperPunch = handAction === 'goalkeeper_punch';
   const isDefenderBlock = handAction === 'defender_block';
   const isDefenderTackle = handAction === 'defender_tackle_left' || handAction === 'defender_tackle_right';
