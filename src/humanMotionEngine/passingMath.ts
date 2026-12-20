@@ -48,6 +48,17 @@ export interface BallisticPassSolution {
   accuracyErrorM: number;
 }
 
+export interface BackheelPassInput {
+  fromX: number;
+  fromZ: number;
+  headingDeg: number;
+  targetX?: number;
+  targetZ?: number;
+  powerMps?: number;
+  accuracy?: BallisticPassInput['accuracy'];
+  bounds?: PitchZoneBounds;
+}
+
 export interface GoalShotInput {
   fromX: number;
   fromZ: number;
@@ -394,6 +405,61 @@ export function solveBallisticPass(input: BallisticPassInput): BallisticPassSolu
     passLoftType,
     accuracyErrorM,
   };
+}
+
+/**
+ * Low, short backheel delivery into the passer's rear hemisphere.
+ * An authored target ahead of the player is rejected and replaced by a safe point
+ * 1.0–3.5m behind the facing axis, preventing an animation/trajectory mismatch.
+ */
+export function solveBackheelPass(input: BackheelPassInput): BallisticPassSolution {
+  const bounds = resolveSafePitchBounds(input.bounds);
+  const from = clampToPitchBounds(
+    finiteOr(input.fromX, 0),
+    finiteOr(input.fromZ, 0),
+    bounds
+  );
+  const headingDeg = finiteOr(input.headingDeg, 0);
+  const headingRad = (headingDeg * Math.PI) / 180;
+  const forwardX = Math.sin(headingRad);
+  const forwardZ = Math.cos(headingRad);
+  const rightX = Math.cos(headingRad);
+  const rightZ = -Math.sin(headingRad);
+
+  const rawTargetX = input.targetX !== undefined && Number.isFinite(input.targetX)
+    ? input.targetX
+    : Number.NaN;
+  const rawTargetZ = input.targetZ !== undefined && Number.isFinite(input.targetZ)
+    ? input.targetZ
+    : Number.NaN;
+  const hasAuthoredTarget = Number.isFinite(rawTargetX) && Number.isFinite(rawTargetZ);
+  const offsetX = hasAuthoredTarget ? rawTargetX - from.x : 0;
+  const offsetZ = hasAuthoredTarget ? rawTargetZ - from.z : 0;
+  const forwardProjection = offsetX * forwardX + offsetZ * forwardZ;
+  const lateralProjection = offsetX * rightX + offsetZ * rightZ;
+
+  const fallbackDistance = hasAuthoredTarget
+    ? clampFinite(Math.abs(forwardProjection), 1.0, 3.5)
+    : 2.4;
+  const targetX = forwardProjection < -0.25
+    ? rawTargetX
+    : from.x - forwardX * fallbackDistance + rightX * clampFinite(lateralProjection, -0.45, 0.45);
+  const targetZ = forwardProjection < -0.25
+    ? rawTargetZ
+    : from.z - forwardZ * fallbackDistance + rightZ * clampFinite(lateralProjection, -0.45, 0.45);
+  const clampedTarget = clampToPitchBounds(targetX, targetZ, bounds);
+
+  return solveBallisticPass({
+    fromX: from.x,
+    fromZ: from.z,
+    targetX: clampedTarget.x,
+    targetZ: clampedTarget.z,
+    passLoftType: 'ground-short',
+    explicitPowerMps: clampFinite(finiteOr(input.powerMps, 8.8), 6.5, 11.5),
+    explicitLoftMps: 0.10,
+    accuracy: input.accuracy,
+    bounds,
+  });
 }
 
 /**
