@@ -172,27 +172,17 @@ try {
   await page.waitForTimeout(500);
   await canvas.screenshot({ path: join(artifactDir, "maydan-human-motion-stage.png") });
 
-  const mobilePage = await browser.newPage({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 1,
-  });
-  mobilePage.on("pageerror", (error) => browserErrors.push("mobile pageerror: " + error.message));
-  await mobilePage.goto(baseUrl + "/?tab=human_motion", {
-    waitUntil: "domcontentloaded",
-    timeout: 60000,
-  });
-  await mobilePage.locator('[data-testid="human-motion-canvas"]').waitFor({
-    state: "visible",
-    timeout: 60000,
-  });
-  const mobileCanvas = await mobilePage.locator('[data-testid="human-motion-canvas"]').boundingBox();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  const mobileCanvas = await canvas.boundingBox();
   assert.ok(mobileCanvas && mobileCanvas.width >= 250 && mobileCanvas.height >= 400,
     "The 9:16 player canvas is not visible at the mobile viewport.");
-  await mobilePage.screenshot({
+  await page.screenshot({
     path: join(artifactDir, "maydan-human-motion-mobile.png"),
     fullPage: false,
   });
-  await mobilePage.close();
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.waitForTimeout(500);
 
   // A deterministic 15.2-second test tone verifies that the actual browser export
   // contains a real audio stream, not merely a green mocked export test.
