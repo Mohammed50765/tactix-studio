@@ -384,7 +384,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       const result = await onExportDirectedVideo(includeVoiceover);
       if (result.ok) {
         setStatusMessage(
-          isEn ? 'MP4 export completed successfully.' : 'اكتمل تصدير الفيديو MP4 بنجاح.'
+          isEn ? 'Video export completed successfully.' : 'اكتمل تصدير الفيديو بنجاح.'
         );
       } else {
         setStatusMessage(
