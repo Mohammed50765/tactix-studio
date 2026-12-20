@@ -152,9 +152,9 @@ export function resolveGoalkeeperRushOutTarget(
     lateral <= penaltyHalfWidthM;
   if (!ballInsidePenaltyArea) return null;
 
-  const threatActor = input.ownerActor?.team !== input.keeperTeam
+  const threatActor = input.ownerActor && input.ownerActor.team !== input.keeperTeam
     ? input.ownerActor
-    : input.intendedReceiver?.team !== input.keeperTeam
+    : input.intendedReceiver && input.intendedReceiver.team !== input.keeperTeam
       ? input.intendedReceiver
       : null;
   if (!threatActor) return null;
