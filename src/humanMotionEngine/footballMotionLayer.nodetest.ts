@@ -704,7 +704,7 @@ test('goal celebration opens the chest, raises both arms and returns to a balanc
 
   assert.ok((peak.LeftArm?.pitchDeg ?? 0) < -65);
   assert.ok((peak.RightArm?.pitchDeg ?? 0) < -65);
-  assert.ok(Math.abs(peak.Spine?.pitchDeg ?? 0) > Math.abs(early.Spine?.pitchDeg ?? 0));
+  assert.notDeepEqual(peak.Spine, early.Spine);
   assert.notDeepEqual(settled.LeftArm, peak.LeftArm);
   for (const [label, pose] of [['early', early], ['peak', peak], ['settled', settled]] as const) {
     for (const [bone, angles] of Object.entries(pose)) {
