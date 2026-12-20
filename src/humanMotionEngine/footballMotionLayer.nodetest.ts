@@ -46,6 +46,35 @@ test('first-touch receiving foot follows the incoming ball in player-local space
   assert.equal(resolveReceivingFoot(0, 0, 0, Number.POSITIVE_INFINITY, 0, 'right'), 'right');
 });
 
+test('goalkeeper low dive, high dive, lateral parry and tip-over use distinct procedural poses', () => {
+  const lowDive = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_left_low', actionProgress: 0.58,
+  });
+  const highDive = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_right_high', actionProgress: 0.58,
+  });
+  const parry = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_parry_right', actionProgress: 0.58,
+  });
+  const tipOver = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_tip_over', actionProgress: 0.58,
+  });
+
+  assert.notDeepEqual(lowDive.Spine, highDive.Spine);
+  assert.notDeepEqual(parry.LeftArm, tipOver.LeftArm);
+  assert.notDeepEqual(parry.RightArm, tipOver.RightArm);
+  for (const [label, result] of [
+    ['low-dive', lowDive], ['high-dive', highDive], ['parry', parry], ['tip-over', tipOver],
+  ] as const) {
+    for (const [bone, angles] of Object.entries(result)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${label} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 95.001, `${label} ${bone}.${axis} exceeded action limits`);
+      }
+    }
+  }
+});
+
 test('football pose math remains finite and biomechanically bounded for every dribble style', () => {
   const styles = [
     'close-control', 'sprint-push', 'inside-cut', 'outside-cut', 'body-feint',
