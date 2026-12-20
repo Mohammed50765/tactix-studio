@@ -468,6 +468,8 @@ export interface ScenarioEventCommand {
   passLoftType?: PassLoftType;
   /** Optional grounded pass style. Backheel is constrained to the passer's rear hemisphere. */
   passTechnique?: 'standard' | 'backheel';
+  /** Selects a grounded standing challenge or committed slide; defaults to standing. */
+  tackleTechnique?: 'standing' | 'slide';
   /** Defaults to scripted/perfect so existing authored Reels retain exact target points. */
   accuracyMode?: 'scripted' | 'simulation';
   weakFoot?: boolean;
