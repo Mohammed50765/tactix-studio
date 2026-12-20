@@ -446,6 +446,8 @@ export interface ScenarioEventCommand {
   ready?: boolean;
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
+  /** Optional grounded pass style. Backheel is constrained to the passer's rear hemisphere. */
+  passTechnique?: 'standard' | 'backheel';
   /** Defaults to scripted/perfect so existing authored Reels retain exact target points. */
   accuracyMode?: 'scripted' | 'simulation';
   weakFoot?: boolean;
