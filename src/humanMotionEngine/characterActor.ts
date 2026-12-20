@@ -14,6 +14,7 @@ import { loadDefaultSkinnedHumanoid } from './characterAssetLoader';
 import { createPlayerTacticalBadge, retintActorKitMaterials } from './characterRegistry';
 import { RuntimeFootIKSolver } from './footIkSolver';
 import { FootballMotionLayer } from './footballMotionLayer';
+import { resolveReceivingFoot } from './footballMotionMath';
 import { ActorAgentState, stepActorAgentLocomotion } from './locomotionMath';
 import { createProceduralFootballerRig, LoadedCharacterRig } from './proceduralFootballRig';
 import { shouldReleaseBothFeetForAction } from './motionLabActions';
@@ -699,7 +700,17 @@ export class CharacterActor {
           : oneShot.state === 'kick' || oneShot.state === 'pass' || oneShot.state === 'receive'
             ? oneShot.state
             : null;
-    this.tmpActionContext.strikeFoot = oneShot.foot;
+    const hasProceduralReceiveCue = this.receiveCushionTimerSec > 0 && Boolean(ballPos);
+    this.tmpActionContext.strikeFoot = hasProceduralReceiveCue && ballPos
+      ? resolveReceivingFoot(
+          this.agentState.headingDeg,
+          this.agentState.x,
+          this.agentState.z,
+          ballPos.x,
+          ballPos.z,
+          oneShot.foot
+        )
+      : oneShot.foot;
     this.tmpActionContext.actionNormalizedTime = oneShot.normalizedTime;
     this.tmpActionContext.ballPos = ballPos ?? null;
     this.tmpActionContext.receiveCushionWeight = this.getReceiveCushionWeight();
