@@ -594,7 +594,7 @@ export function computeTeamCooperationDirectives(params: {
         memory?.keeperRushUntilByActorId.delete(actor.id);
       }
       facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-      behaviorTag = 'gk-angle';
+      if (!rushTarget) behaviorTag = 'gk-angle';
     }
     // --- 2) ATTACKING TEAM COOPERATION ---
     else if (actor.team === possessingTeam) {
