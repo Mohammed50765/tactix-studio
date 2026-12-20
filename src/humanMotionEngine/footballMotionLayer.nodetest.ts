@@ -150,6 +150,38 @@ test('velocity-aware football poses distinguish acceleration, braking, backpedal
   }
 });
 
+test('stumble recovery adds a bounded balance-loss pose without contaminating one-shot actions', () => {
+  const steady = computeFootballMotionPose({
+    ...baseInput, role: 'CB', speedMps: 2.8, locomotionState: 'jog',
+  });
+  const stumbling = computeFootballMotionPose({
+    ...baseInput, role: 'CB', speedMps: 2.8, locomotionState: 'jog',
+    stumbleWeight: 0.9, stumbleDirection: -1,
+  });
+  const kickWithStumble = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'kick', handAction: 'kick',
+    stumbleWeight: 0.9, stumbleDirection: -1,
+  });
+  const kickWithoutStumble = computeFootballMotionPose({
+    ...baseInput, role: 'CB', activeAction: 'kick', handAction: 'kick',
+    stumbleWeight: 0, stumbleDirection: -1,
+  });
+
+  assert.notDeepEqual(stumbling.Spine, steady.Spine,
+    'The stumble must visibly counter-balance the trunk');
+  assert.notDeepEqual(stumbling.LeftArm, steady.LeftArm,
+    'The stumble must use a distinct arm balance response');
+  assert.deepEqual(kickWithStumble, kickWithoutStumble,
+    'A stumble overlay must never alter a committed kick one-shot');
+
+  for (const [bone, angles] of Object.entries(stumbling)) {
+    for (const [axis, value] of Object.entries(angles ?? {})) {
+      assert.ok(Number.isFinite(value), `stumble ${bone}.${axis} must be finite`);
+      assert.ok(Math.abs(value) <= 32.001, `stumble ${bone}.${axis} exceeded safe joint limits`);
+    }
+  }
+});
+
 test('football pose distinguishes defensive jockey, shielding and strike follow-through', () => {
   const running = computeFootballMotionPose(baseInput);
   const defending = computeFootballMotionPose({
