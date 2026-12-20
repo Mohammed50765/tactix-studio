@@ -29,6 +29,14 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Install Chromium and media inspection tools
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
       - name: TypeScript validation
         run: npm run typecheck
       - name: Vitest and Node test suites
@@ -80,3 +88,14 @@ jobs:
           while IFS= read -r asset; do
             curl --silent --show-error --fail "http://127.0.0.1:4317${asset}" -o /dev/null
           done < /tmp/maydan-pwa-icons.txt
+          mkdir -p artifacts
+          node scripts/maydan-browser-smoke.mjs
+
+      - name: Upload browser screenshots and verified MP4
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maydan-browser-and-mp4-smoke
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
