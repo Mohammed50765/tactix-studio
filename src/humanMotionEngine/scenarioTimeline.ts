@@ -944,6 +944,8 @@ export function stepScenarioSubstep(
           coopState && coopState.lastPassTimeSec >= 0
             ? Math.max(0, simTimeSec - coopState.lastPassTimeSec)
             : 99,
+        enableGoalkeeperRushOut: scenario.enableGoalkeeperRushOut ??
+          scenario.events.length === 0,
       });
 
       for (const dir of directives) {
