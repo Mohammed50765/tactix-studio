@@ -61,7 +61,7 @@ export class AnimationController {
   private currentNormalizedTime = 0;
   private firedOneShotEventIds = new Set<string>();
   private contactListeners = new Set<AnimationContactEventListener>();
-  private blendDurationSec = 0.16;
+  private blendDurationSec = 0.24;
   private playbackSpeed = 1.0;
   private effectiveCadenceRatio = 1.0;
   private paused = false;
