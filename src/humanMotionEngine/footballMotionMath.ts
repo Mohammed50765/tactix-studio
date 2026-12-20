@@ -403,7 +403,7 @@ export function computeFootballMotionPose(input: FootballMotionInput): FootballP
   // Velocity-aware footwork layer. Unlike a generic run-cycle offset, this reacts to
   // signed travel direction and acceleration so backpedals, lateral shuffles, explosive
   // first steps, hard stops and planted turns each have a recognizably different silhouette.
-  if (!input.activeAction) {
+  if (!input.activeAction && !input.handAction) {
     if (accelerationLoad > 0.01) {
       offsets.Hips = pose(
         (offsets.Hips?.pitchDeg ?? 0) + 1.8 * accelerationLoad,
