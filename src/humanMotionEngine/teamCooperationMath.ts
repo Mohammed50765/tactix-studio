@@ -85,6 +85,49 @@ export function resetTeamCoopMemoryState(memory: TeamCoopMemoryState): void {
 
 const PRESSER_SWITCH_HYSTERESIS_M = 1.2;
 
+export interface GoalkeeperSetPositionInput {
+  ballX: number;
+  ballZ: number;
+  goalLineZ: number;
+  attackDirection: -1 | 1;
+  goalHalfWidthM: number;
+}
+
+export interface GoalkeeperSetPosition {
+  x: number;
+  z: number;
+  ballDistanceFromGoalM: number;
+  setDepthM: number;
+}
+
+/**
+ * Deterministic angle-bisector set position for a goalkeeper.
+ * The keeper stays 1–3m from the goal centre along the ball-to-goal ray,
+ * with the lateral component clamped to the playable goal mouth.
+ */
+export function computeGoalkeeperSetPosition(
+  input: GoalkeeperSetPositionInput
+): GoalkeeperSetPosition {
+  const ballX = Number.isFinite(input.ballX) ? input.ballX : 0;
+  const ballZ = Number.isFinite(input.ballZ) ? input.ballZ : input.goalLineZ;
+  const goalLineZ = Number.isFinite(input.goalLineZ) ? input.goalLineZ : 0;
+  const halfWidth = Number.isFinite(input.goalHalfWidthM)
+    ? Math.max(0.6, input.goalHalfWidthM)
+    : 2.8;
+  const dx = ballX;
+  const dz = Math.max(0, (ballZ - goalLineZ) * input.attackDirection);
+  const ballDistanceFromGoalM = Math.hypot(dx, dz);
+  const setDepthM = clamp(1 + 0.02 * ballDistanceFromGoalM, 1, 3);
+  const safeDistance = Math.max(0.001, ballDistanceFromGoalM);
+  const x = clamp((dx / safeDistance) * setDepthM, -halfWidth, halfWidth);
+  const forwardFraction = ballDistanceFromGoalM > 0.001
+    ? dz / safeDistance
+    : 1;
+  const z = goalLineZ + input.attackDirection * Math.max(0.25, forwardFraction * setDepthM);
+
+  return { x, z, ballDistanceFromGoalM, setDepthM };
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -372,8 +415,16 @@ export function computeTeamCooperationDirectives(params: {
       const ownGoalBounds = getGoalMouthBounds(actor.team, bounds, params.goalDimensions);
       const gkGoalZ = ownGoalBounds.goalLineZ;
       const gkMaxX = Math.max(0.6, ownGoalBounds.halfWidthM - 0.35);
+      const setPosition = computeGoalkeeperSetPosition({
+        ballX: ball.x,
+        ballZ: ball.z,
+        goalLineZ: gkGoalZ,
+        attackDirection: attackDir,
+        goalHalfWidthM: gkMaxX,
+      });
 
-      // If an active shot is travelling toward this goalkeeper's goal, intercept along goal line
+      // During a live shot, move to its predicted goal-plane intersection.
+      // Otherwise hold an angle-bisector set position 1–3m from the goal centre.
       const isIncomingShot =
         ball.fsmState === 'SHOT_FLIGHT' &&
         ball.vz * (gkGoalZ - ball.z) > 0.01 &&
@@ -384,26 +435,18 @@ export function computeTeamCooperationDirectives(params: {
           targetX = clamp(ball.x + ball.vx * tToLine, -gkMaxX, gkMaxX);
           targetZ = gkGoalZ + attackDir * 0.85;
           pace = 'sprint';
-          facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-          behaviorTag = 'gk-angle';
         } else {
-          const ballFracZ = clamp(((ball.z - gkGoalZ) * attackDir) / (bounds.halfLengthM * 2), 0, 1);
-          const stepOutM = actor.team === possessingTeam ? 2.4 + ballFracZ * 4.2 : 1.6 + ballFracZ * 2.5;
-          targetX = clamp(ball.x * 0.24, -Math.min(2.3 * scaleX, gkMaxX), Math.min(2.3 * scaleX, gkMaxX));
-          targetZ = gkGoalZ + attackDir * stepOutM;
+          targetX = setPosition.x;
+          targetZ = setPosition.z;
           pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
-          facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-          behaviorTag = 'gk-angle';
         }
       } else {
-        const ballFracZ = clamp(((ball.z - gkGoalZ) * attackDir) / (bounds.halfLengthM * 2), 0, 1);
-        const stepOutM = actor.team === possessingTeam ? 2.4 + ballFracZ * 4.2 : 1.6 + ballFracZ * 2.5;
-        targetX = clamp(ball.x * 0.24, -Math.min(2.3 * scaleX, gkMaxX), Math.min(2.3 * scaleX, gkMaxX));
-        targetZ = gkGoalZ + attackDir * stepOutM;
+        targetX = setPosition.x;
+        targetZ = setPosition.z;
         pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
-        facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-        behaviorTag = 'gk-angle';
       }
+      facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
+      behaviorTag = 'gk-angle';
     }
     // --- 2) ATTACKING TEAM COOPERATION ---
     else if (actor.team === possessingTeam) {
