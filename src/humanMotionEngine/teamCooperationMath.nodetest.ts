@@ -98,6 +98,18 @@ test('goalkeeper may rush beyond 3m only for an unmarked 1v1 breakaway inside th
   assert.equal(target.cooldownUntilSec, 4.8);
 });
 
+test('goalkeeper does not rush through a teammate who occupies the direct goal-to-ball lane', () => {
+  const laneDefender: TeamCoopActorInput = {
+    ...defender,
+    x: 0.3,
+    z: -28,
+  };
+  assert.equal(
+    resolveGoalkeeperRushOutTarget(input({ defendingOutfield: [laneDefender] })),
+    null
+  );
+});
+
 test('goalkeeper does not rush when a defender is within 2m of the breakaway attacker', () => {
   const closeDefender = { ...defender, x: attacker.x + 1.4, z: attacker.z + 0.2 };
   assert.equal(
