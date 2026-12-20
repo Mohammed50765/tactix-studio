@@ -387,12 +387,16 @@ export function executeScenarioCommandOnActors(
       targetZ: contactTarget?.z,
       powerMps: cmd.powerMps ?? (
         cmd.type === 'defender_clear' ? 17 :
+        keeperDecision?.action === 'tip' ? 8.8 :
+        keeperDecision?.action === 'parry' ? 6.8 :
         cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 7.8 : 5.2
       ),
       loftMps: cmd.loftMps ?? (
         cmd.type === 'defender_clear'
           ? (cmd.direction === 'high' ? 3.4 : 2.2)
-          : cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 2.7 : 0.25
+          : keeperDecision?.action === 'tip' ? 4.2 :
+          keeperDecision?.action === 'parry' ? 0.9 :
+          cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 2.7 : 0.25
       ),
       curveSpin: cmd.curveSpin ?? 0,
       strikeFoot: triggerInfo.foot,
