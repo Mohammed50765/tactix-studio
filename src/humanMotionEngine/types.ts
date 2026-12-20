@@ -434,6 +434,9 @@ export interface ScenarioEventCommand {
   ready?: boolean;
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
+  /** Defaults to scripted/perfect so existing authored Reels retain exact target points. */
+  accuracyMode?: 'scripted' | 'simulation';
+  weakFoot?: boolean;
   desiredApexM?: number;
   positions?: Array<{ actorId: string; x: number; z: number; headingDeg: number }>;
   noteAr?: string;
