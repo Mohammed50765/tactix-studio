@@ -6,7 +6,7 @@ import { Bone } from '@babylonjs/core/Bones/bone';
 import { Skeleton } from '@babylonjs/core/Bones/skeleton';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
+import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput, resolveReceivingFoot } from './footballMotionMath';
 import { FootballMotionLayer } from './footballMotionLayer';
 import { resolveKitPalette } from './characterRegistry';
 import { MATCH_FORMAT_PRESETS } from './matchFormats';
@@ -27,6 +27,24 @@ const baseInput: FootballMotionInput = {
   actionProgress: 0,
   strikeFoot: 'right',
 };
+
+test('first-touch receiving foot follows the incoming ball in player-local space', () => {
+  // Heading 0: local right maps to +X and local left maps to -X.
+  assert.equal(resolveReceivingFoot(0, 0, 0, 0.6, 0), 'right');
+  assert.equal(resolveReceivingFoot(0, 0, 0, -0.6, 0), 'left');
+
+  // Heading 90: local right maps to -Z, proving the resolver is not world-axis based.
+  assert.equal(resolveReceivingFoot(90, 0, 0, 0, -0.6), 'right');
+  assert.equal(resolveReceivingFoot(90, 0, 0, 0, 0.6), 'left');
+
+  // A nearly central contact does not cause noisy left/right foot switching.
+  assert.equal(resolveReceivingFoot(0, 0, 0, 0.05, 0, 'left'), 'left');
+  assert.equal(resolveReceivingFoot(0, 0, 0, -0.05, 0, 'right'), 'right');
+
+  // Invalid pose/ball samples preserve a safe deterministic fallback.
+  assert.equal(resolveReceivingFoot(Number.NaN, 0, 0, 1, 0, 'left'), 'left');
+  assert.equal(resolveReceivingFoot(0, 0, 0, Number.POSITIVE_INFINITY, 0, 'right'), 'right');
+});
 
 test('football pose math remains finite and biomechanically bounded for every dribble style', () => {
   const styles = [
