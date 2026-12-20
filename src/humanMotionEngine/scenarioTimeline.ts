@@ -359,7 +359,9 @@ export function executeScenarioCommandOnActors(
     actor.setMoveCommand({
       targetX: cmd.targetX ?? actor.getAgentState().x,
       targetZ: cmd.targetZ ?? actor.getAgentState().z,
-      pace: cmd.pace ?? (cmd.type === 'press' ? 'sprint' : 'jog'),
+      pace: cmd.dribbleStyle === 'heavy-touch-recover'
+        ? 'sprint'
+        : cmd.pace ?? (cmd.type === 'press' ? 'sprint' : 'jog'),
       facingOverrideDeg: cmd.facingDeg ?? null,
       isShielding: false,
       isIntercepting: false,
