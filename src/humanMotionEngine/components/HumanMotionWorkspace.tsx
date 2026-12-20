@@ -1139,7 +1139,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-black text-[#F5C518]">
-                      {isEn ? 'Video Ready to Publish' : 'الفيديو جاهز للنشر'}
+                      {exportedVideo.formatLabel === 'MP4' ? (isEn ? 'MP4 Ready for Publishing' : 'ملف MP4 جاهز للتجهيز للنشر') : (isEn ? 'Video Ready to Preview / Download' : 'الفيديو جاهز للمعاينة والتنزيل')}
                     </span>
                     <span
                       dir="ltr"
@@ -1181,6 +1181,20 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                     </button>
                   </div>
                 </div>
+                {exportedVideo.formatLabel === 'WEBM' && (
+                  <div role="status" className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-[10px] leading-5 text-amber-200">
+                    {isEn
+                      ? 'This fallback is WEBM, not MP4. Convert it to MP4 (H.264/AAC) before uploading to Instagram.'
+                      : 'هذه النسخة بصيغة WEBM وليست MP4. حوّلها إلى MP4 بترميز H.264/AAC قبل رفعها إلى إنستغرام.'}
+                  </div>
+                )}
+                {!exportedVideo.narrationIncluded && (
+                  <div role="status" className="rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2 text-[10px] leading-5 text-amber-200">
+                    {isEn
+                      ? 'No voiceover narration was included. Generate or upload narration, or enable the Director voiceover option, then export again.'
+                      : 'لم يُدمج تعليق صوتي. ولإضافة التعليق، ولّد الصوت أو ارفع ملفاً صوتياً أو فعّل خيار التعليق في المخرج ثم أعد التصدير.'}
+                  </div>
+                )}
                 <video
                   data-testid="exported-video-preview"
                   src={exportedVideo.url}
