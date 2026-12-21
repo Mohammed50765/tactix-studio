@@ -1,5 +1,6 @@
 import { AnimationController } from './animationController';
 import { BallInteractionEngine } from './ballInteractionEngine';
+import { ActionCameraBeat, resolveActionCameraBeat } from './cameraActionDirector';
 import { BallActorProxy, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { loadGlbCharacterFromFile } from './characterAssetLoader';
@@ -43,6 +44,7 @@ import { DebugOverlayFlags, MotionDebugOverlays } from './debugOverlays';
 import { TacticalPitchOverlays } from './tacticalPitchOverlays';
 import {
   AnimationControllerState,
+  BallFsmState,
   CameraPresetId,
   EngineDiagnosticsSnapshot,
   FootballDrillId,
@@ -102,6 +104,9 @@ export class HumanMotionEngine {
   private sceneManager: SceneManager | null = null;
   private actors: CharacterActor[] = [];
   private cameraPreset: CameraPresetId = 'player_track';
+  private lastActionCameraBallState: BallFsmState | null = null;
+  private activeActionCameraBeat: ActionCameraBeat | null = null;
+  private actionCameraBeatRemainingSec = 0;
   private presentationMode: StadiumPresentationMode = 'cinematic';
   private aspectMode: ProductionViewportAspect = '9:16';
   private focusActorId: string | 'ball' | 'centroid' = 'player_1';
@@ -220,6 +225,8 @@ export class HumanMotionEngine {
   }
 
   private computeCameraFocusPoint(): { x: number; z: number } {
+    const activeCameraPreset = this.activeActionCameraBeat?.preset ?? this.cameraPreset;
+    const activeFocusActorId = this.activeActionCameraBeat?.focusActorId ?? this.focusActorId;
     const lookAheadSec = (() => {
       switch (this.cameraPreset) {
         case 'broadcast': return 0.28;
@@ -241,8 +248,8 @@ export class HumanMotionEngine {
       z: Number.isFinite(z) ? z : safeBallZ,
     });
 
-    if (this.focusActorId === 'ball') {
-      const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId;
+    if (activeFocusActorId === 'ball') {
+      const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId ?? ball.lastTouchActorId;
       const anchorActor = anchorActorId
         ? this.actors.find((a) => a.id === anchorActorId) ?? null
         : null;
@@ -258,7 +265,7 @@ export class HumanMotionEngine {
       }
       return withCameraLead(safeBallX, safeBallZ, ball.vx, ball.vz);
     }
-    if (this.focusActorId === 'centroid' && this.actors.length > 0) {
+    if (activeFocusActorId === 'centroid' && this.actors.length > 0) {
       const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId;
       const anchorActor = anchorActorId
         ? this.actors.find((a) => a.id === anchorActorId) ?? null
@@ -300,13 +307,13 @@ export class HumanMotionEngine {
       return withCameraLead(safeBallX, safeBallZ, ball.vx, ball.vz);
     }
     const targetActor =
-      this.actors.find((a) => a.id === this.focusActorId) ?? this.getPrimaryActor();
+      this.actors.find((a) => a.id === activeFocusActorId) ?? this.getPrimaryActor();
     if (targetActor) {
       const st = targetActor.getAgentState();
       if (
-        this.cameraPreset === 'broadcast' ||
-        this.cameraPreset === 'follow' ||
-        this.cameraPreset === 'touchline'
+        activeCameraPreset === 'broadcast' ||
+        activeCameraPreset === 'follow' ||
+        activeCameraPreset === 'touchline'
       ) {
         const point = safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
         return withCameraLead(
@@ -322,6 +329,75 @@ export class HumanMotionEngine {
     const loc = this.movementController.getSnapshot();
     const point = safePoint(loc.x, loc.z);
     return withCameraLead(point.x, point.z, loc.vx, loc.vz);
+  }
+
+
+  /**
+   * Applies short cinematic camera beats from authoritative ball-state transitions.
+   * This is intentionally limited to the single-player lab; authored tactical episodes
+   * already contain explicit director camera cues that must remain authoritative.
+   */
+  private updateActionCameraDirector(
+    dtSec: number,
+    ballState: ReturnType<BallInteractionEngine['getState']>
+  ): void {
+    const currentState = ballState.fsmState ?? 'LOOSE';
+    const isSinglePlayerLab =
+      this.scenarioEngine.getScenario().id === 'single-player-lab' &&
+      this.activeSceneGraph === null;
+
+    if (!isSinglePlayerLab || !this.sceneManager) {
+      this.lastActionCameraBallState = currentState;
+      this.activeActionCameraBeat = null;
+      this.actionCameraBeatRemainingSec = 0;
+      return;
+    }
+
+    const previousState = this.lastActionCameraBallState;
+    const nextBeat = resolveActionCameraBeat(previousState, ballState);
+    this.lastActionCameraBallState = currentState;
+
+    if (this.activeActionCameraBeat) {
+      this.actionCameraBeatRemainingSec = Math.max(
+        0,
+        this.actionCameraBeatRemainingSec - sanitizeSimulationDeltaSeconds(dtSec)
+      );
+    }
+
+    if (
+      nextBeat &&
+      (!this.activeActionCameraBeat || nextBeat.priority >= this.activeActionCameraBeat.priority)
+    ) {
+      this.activeActionCameraBeat = nextBeat;
+      this.actionCameraBeatRemainingSec = nextBeat.durationSec;
+      this.sceneManager.setCameraPreset(
+        nextBeat.preset,
+        this.computeCameraFocusPoint(),
+        true
+      );
+      this.diagnostics.log(
+        'info',
+        'Camera',
+        `Action beat: ${nextBeat.kind} → ${nextBeat.preset}`
+      );
+      return;
+    }
+
+    if (this.activeActionCameraBeat && this.actionCameraBeatRemainingSec <= 0) {
+      this.activeActionCameraBeat = null;
+      this.actionCameraBeatRemainingSec = 0;
+      this.sceneManager.setCameraPreset(
+        this.cameraPreset,
+        this.computeCameraFocusPoint(),
+        true
+      );
+    }
+  }
+
+  private resetActionCameraDirector(): void {
+    this.activeActionCameraBeat = null;
+    this.actionCameraBeatRemainingSec = 0;
+    this.lastActionCameraBallState = this.ballEngine.getState().fsmState ?? 'LOOSE';
   }
 
   private tickFrame(rawDtSec: number): void {
@@ -391,6 +467,7 @@ export class HumanMotionEngine {
           if (primary) {
             primary.updateAwareness([], ballAfterStep, FIXED_SIM_DT_SEC);
           }
+          this.updateActionCameraDirector(FIXED_SIM_DT_SEC, ballAfterStep);
         }
       }
       this.sceneManager.setWaypointMarker(this.movementController.getWaypoint());
@@ -693,6 +770,7 @@ export class HumanMotionEngine {
 
   public async loadScenario(scenarioId: string): Promise<void> {
     if (!this.sceneManager || this.disposed || this.isExportingVideo) return;
+    this.resetActionCameraDirector();
     this.activeSceneGraph = null;
     this.tacticalPitchOverlays?.hideAll();
     const scenario = this.scenarioEngine.loadScenario(scenarioId);
@@ -723,6 +801,7 @@ export class HumanMotionEngine {
       return;
     }
 
+    this.resetActionCameraDirector();
     this.activeSceneGraph = null;
     this.tacticalPitchOverlays?.hideAll();
     const def = buildCustomMatchFormatScenario({
@@ -740,6 +819,7 @@ export class HumanMotionEngine {
    */
   public async loadSceneGraph(graph: TacticalSceneGraph): Promise<void> {
     if (!this.sceneManager || this.disposed || this.isExportingVideo) return;
+    this.resetActionCameraDirector();
     this.activeSceneGraph = graph;
     this.aspectMode = graph.aspect;
     this.sceneManager.setAspectMode(graph.aspect);
@@ -873,6 +953,7 @@ export class HumanMotionEngine {
       this.sceneManager.ballNode,
       this.sceneManager.ballShadowDisc
     );
+    this.resetActionCameraDirector();
     this.debugOverlays?.resetBallTrail();
 
     if (!isMulti) {
@@ -971,6 +1052,7 @@ export class HumanMotionEngine {
     if (this.scenarioEngine.getScenario().id === 'single-player-lab') {
       this.scenarioEngine.resetTimeline();
       this.resetActorsToCurrentScenario();
+      this.resetActionCameraDirector();
       this.movementController.reset();
       this.refreshDiagnosticsSnapshot();
       this.diagnostics.log('info', 'Timeline', `Replayed "${this.scenarioEngine.getScenario().titleEn}"`);
@@ -1313,6 +1395,8 @@ export class HumanMotionEngine {
   }
 
   public setCameraPreset(preset: CameraPresetId): void {
+    this.activeActionCameraBeat = null;
+    this.actionCameraBeatRemainingSec = 0;
     this.cameraPreset = preset;
     this.sceneManager?.setCameraPreset(preset, this.computeCameraFocusPoint(), true);
     this.diagnostics.log('info', 'Camera', `Switched camera preset to "${preset}"`);
@@ -1382,6 +1466,7 @@ export class HumanMotionEngine {
       scenarioTimeSec: this.scenarioEngine.getCurrentTimeSec(),
       focusActorId: this.focusActorId,
       cameraPreset: this.cameraPreset,
+      hadActiveActionCameraBeat: this.activeActionCameraBeat !== null,
       cameraSnap: this.sceneManager.getCameraSnapshot(),
       activeDrillId: this.movementController.getSnapshot().activeDrillId,
     };
@@ -1452,6 +1537,7 @@ export class HumanMotionEngine {
         this.scenarioStepAccumulator = 0;
         simStepsExecuted = 0;
         this.normTimeMap.clear();
+        this.resetActionCameraDirector();
 
         if (isSinglePlayerLab) {
           this.movementController.reset();
@@ -1514,6 +1600,7 @@ export class HumanMotionEngine {
         if (primary && stepDt > 0) {
           primary.updateAwareness([], ballAfterStep, stepDt);
         }
+        this.updateActionCameraDirector(stepDt, ballAfterStep);
       };
 
       const result = await exportHumanMotion3DVideo({
@@ -1650,10 +1737,18 @@ export class HumanMotionEngine {
         this.aspectMode = savedPreview.aspectMode;
         this.focusActorId = savedPreview.focusActorId;
         this.cameraPreset = savedPreview.cameraPreset;
+        this.resetActionCameraDirector();
         this.sceneManager.setAspectMode(savedPreview.aspectMode);
         this.sceneManager.restoreSizeAfterExport();
         this.sceneManager.applyPerformancePreset(this.performancePreset);
         this.sceneManager.restoreCameraSnapshot(savedPreview.cameraSnap);
+        if (savedPreview.hadActiveActionCameraBeat) {
+          this.sceneManager.setCameraPreset(
+            savedPreview.cameraPreset,
+            this.computeCameraFocusPoint(),
+            false
+          );
+        }
         this.syncFootIkBudgetAndDiagnostics(true);
         this.refreshDiagnosticsSnapshot();
         this.isReconstructingTimeline = false;
