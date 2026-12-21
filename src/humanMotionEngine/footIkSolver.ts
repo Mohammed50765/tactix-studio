@@ -25,6 +25,28 @@ interface LegChainNodes {
 export type GroundHeightSampler = (x: number, z: number) => number;
 
 /**
+ * Samples terrain defensively. A broken custom sampler must never inject NaN/Infinity
+ * into the skeleton transforms; fall back to the current foot's implied ground height
+ * so the pose remains stable for this frame.
+ */
+export function sampleGroundHeightSafely(
+  sampler: GroundHeightSampler,
+  x: number,
+  z: number,
+  fallbackY: number
+): number {
+  const safeFallbackY = Number.isFinite(fallbackY) ? fallbackY : 0;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return safeFallbackY;
+
+  try {
+    const sampledY = sampler(x, z);
+    return Number.isFinite(sampledY) ? sampledY : safeFallbackY;
+  } catch {
+    return safeFallbackY;
+  }
+}
+
+/**
  * Runtime post-animation Two-Bone Foot IK & biomechanical posture solver.
  * Executes strictly AFTER Babylon skeletal animation evaluation (`scene.onBeforeRenderObservable`),
  * solving Left and Right Hip->Knee->Ankle chains independently with stance-foot locking and
@@ -546,8 +568,18 @@ export class RuntimeFootIKSolver {
       const rightMaxReach =
         Vector3.Distance(rHipPos, rKneePos) + Vector3.Distance(rKneePos, rAnklePos);
 
-      const leftGroundY = this.groundSampler(lAnklePos.x, lAnklePos.z);
-      const rightGroundY = this.groundSampler(rAnklePos.x, rAnklePos.z);
+      const leftGroundY = sampleGroundHeightSafely(
+        this.groundSampler,
+        lAnklePos.x,
+        lAnklePos.z,
+        lAnklePos.y - this.soleOffsetM
+      );
+      const rightGroundY = sampleGroundHeightSafely(
+        this.groundSampler,
+        rAnklePos.x,
+        rAnklePos.z,
+        rAnklePos.y - this.soleOffsetM
+      );
 
       const leftStep = updateFootContactLockState({
         prev: this.leftLock,
