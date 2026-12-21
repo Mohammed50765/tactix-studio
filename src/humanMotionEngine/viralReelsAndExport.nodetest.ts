@@ -19,6 +19,7 @@ import {
   pickMediaRecorderMimeType,
 } from './productionExporter';
 import { getCriticalQualityBlockers } from './director/qualityControl';
+import { buildOffBallDecoyRunEpisode } from './director/offBallDecoyRunEpisode';
 import {
   createScenarioCoopRuntimeState,
   reconstructScenarioAtTime,
@@ -30,6 +31,39 @@ import {
   FIXED_SCENARIO_STEP_DT_SEC,
   TacticalScenarioEngine,
 } from './tacticalScenarioEngine';
+
+test('MAYDAN 38s off-ball decoy Reel has a valid 7v7 scene and never gives the ball to the decoy', () => {
+  const graph = buildOffBallDecoyRunEpisode({ language: 'ar', aspect: '9:16' });
+  assert.equal(graph.id, 'ep-7v7-off-ball-decoy-run');
+  assert.equal(graph.durationSec, 38);
+  assert.equal(graph.aspect, '9:16');
+  assert.equal(graph.players.length, 14);
+  assert.equal(graph.beats.length, 6);
+  assert.equal(graph.matchFormat, '7v7');
+
+  const decoyPasses = graph.actions.filter(
+    (item) => item.type === 'pass' && (item.actorId === 'home_st_9' || item.targetActorId === 'home_st_9')
+  );
+  assert.equal(decoyPasses.length, 0, 'the decoy runner must never touch or receive the ball');
+
+  const decoyRun = graph.actions.find((item) => item.id === 'decoy_start_run')!;
+  const markerRun = graph.actions.find((item) => item.id === 'marker_follows_decoy')!;
+  assert.ok(decoyRun.timeSec < markerRun.timeSec, 'the defender must react after the decoy starts moving');
+
+  assert.ok(graph.tacticalOverlays?.some((item) => item.id === 'decoy_open_zone'));
+  assert.ok(graph.tacticalOverlays?.some((item) => item.id === 'decoy_run_arrow'));
+  assert.ok(graph.actions.some((item) => item.id === 'midfielder_through_ball' && item.targetActorId === 'home_rw_11'));
+  assert.ok(graph.actions.some((item) => item.type === 'shoot' && item.actorId === 'home_rw_11'));
+
+  const compiled = compileSceneGraphToScenario(graph);
+  assert.equal(compiled.enableLeadTimeWindup, true);
+  assert.equal(compiled.players.length, 14);
+  assert.equal(compiled.events.some((event) => event.actorId === 'home_st_9' && event.type === 'pass'), false);
+  for (const player of compiled.players) {
+    assert.ok(Math.abs(player.startX) <= compiled.pitchBounds!.halfWidthM - 0.3);
+    assert.ok(Math.abs(player.startZ) <= compiled.pitchBounds!.halfLengthM - 0.3);
+  }
+});
 
 test('export readiness: canStartVideoExport only disables while exporting or before engine ready', () => {
   assert.equal(canStartVideoExport({ isExporting: false, engineReady: true }), true);
