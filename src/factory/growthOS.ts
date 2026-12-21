@@ -23,6 +23,7 @@ export interface GrowthQueueItem {
 
 export interface GrowthProductionInput {
   title: string;
+  hook: string;
   script: string;
   pillar: PillarId;
   pitchFormat: PitchFormat;
