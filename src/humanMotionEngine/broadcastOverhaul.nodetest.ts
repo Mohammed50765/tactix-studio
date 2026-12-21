@@ -18,7 +18,7 @@ import { VERIFIED_CMU_MOCAP_CLIPS } from './animationLibrary';
 import { AnimationController } from './animationController';
 import { parseBvhText } from './bvhParser';
 import { retargetParsedBvhToSkeleton } from './bvhRetargeter';
-import { applyTeamAthleticKitFinish } from './characterRegistry';
+import { applyTeamAthleticKitFinish, MAYDAN_FACELESS_SKIN_COLOR } from './characterRegistry';
 import { compileSceneGraphToScenario, TacticalSceneGraph } from './director/sceneGraph';
 import { buildAllViralReelEpisodes } from './director/viralReelsEpisodes';
 import { computeFootballMotionPose } from './footballMotionMath';
@@ -159,9 +159,19 @@ test('broadcastOverhaul: Home kit keeps pure white albedoColor multiplier with b
 
     for (const mesh of meshes) {
       const mat = mesh.material as PBRMaterial;
-      assert.equal(mat.albedoColor.r, 1, `${mat.name} albedoColor.r must be 1`);
-      assert.equal(mat.albedoColor.g, 1, `${mat.name} albedoColor.g must be 1`);
-      assert.equal(mat.albedoColor.b, 1, `${mat.name} albedoColor.b must be 1`);
+      if (mat.name.includes('body_porcelain')) {
+        assert.equal(
+          mat.albedoColor.toHexString().toUpperCase(),
+          MAYDAN_FACELESS_SKIN_COLOR,
+          'Faceless body must use the matte natural skin tint'
+        );
+        assert.equal(mat.roughness, 0.82);
+        assert.equal(mat.metallic, 0);
+      } else {
+        assert.equal(mat.albedoColor.r, 1, `${mat.name} albedoColor.r must be 1`);
+        assert.equal(mat.albedoColor.g, 1, `${mat.name} albedoColor.g must be 1`);
+        assert.equal(mat.albedoColor.b, 1, `${mat.name} albedoColor.b must be 1`);
+      }
       assert.equal(mat.sheen.isEnabled, false, `${mat.name} sheen must be disabled`);
       assert.ok((mat.metallic ?? 0) <= 0.55, `${mat.name} metallic must be <= 0.55`);
     }
