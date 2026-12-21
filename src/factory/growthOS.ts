@@ -80,7 +80,7 @@ function normalizeHeader(value: string): string {
     .trim()
     .toLowerCase()
     .normalize('NFKC')
-    .replace(/[\s_\-./()[\]{}%:]+/g, '')
+    .replace(/[\s_\-./()%:]+/g, '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/ى/g, 'ي');
 }
@@ -125,6 +125,7 @@ function numberFromCell(value: string | undefined): number {
     .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
     .replace(/[%\s]/g, '')
     .replace(/,(?=\d{3}(?:\D|$))/g, '')
+    .replace(/\.(?=\d{3}(?:\D|$))/g, '')
     .replace(/٫/g, '.')
     .replace(/٬/g, '');
   const match = western.match(/-?\d+(?:\.\d+)?/);
