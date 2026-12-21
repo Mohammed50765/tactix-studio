@@ -295,6 +295,9 @@ async function resolveSupportedH264Config(
     return null;
   }
   const accelModes: HardwareAcceleration[] = ['no-preference', 'prefer-software'];
+  // Some browser builds expose WebCodecs but stall during codec probing. Keep all probes
+  // inside one bounded budget so a capability check can never freeze the export UI.
+  const probeDeadlineMs = performance.now() + 12_000;
   for (const hardwareAcceleration of accelModes) {
     for (const codec of EXPORT_H264_CODEC_CANDIDATES) {
       const candidate: VideoEncoderConfig = {
@@ -307,7 +310,13 @@ async function resolveSupportedH264Config(
         avc: { format: 'avc' },
       };
       try {
-        const support = await VideoEncoder.isConfigSupported(candidate);
+        const remainingMs = probeDeadlineMs - performance.now();
+        if (remainingMs <= 0) return null;
+        const support = await withExportOperationTimeout(
+          VideoEncoder.isConfigSupported(candidate),
+          Math.min(3_000, remainingMs),
+          `H.264 capability probe (${codec}, ${hardwareAcceleration})`
+        );
         if (support.supported) {
           return support.config ?? candidate;
         }
@@ -337,7 +346,11 @@ async function resolveSupportedAudioConfig(
     bitrate: 128_000,
   };
   try {
-    const support = await AudioEncoder.isConfigSupported(config);
+    const support = await withExportOperationTimeout(
+      AudioEncoder.isConfigSupported(config),
+      4_000,
+      'Opus audio capability probe'
+    );
     return support.supported
       ? { encoderConfig: support.config ?? config }
       : null;
@@ -639,7 +652,11 @@ export async function exportHumanMotion3DVideo(
   if (audioBuffer && typeof AudioContext !== 'undefined') {
     try {
       audioContext = new AudioContext();
-      await audioContext.resume();
+      await withExportOperationTimeout(
+        audioContext.resume(),
+        3_500,
+        'MediaRecorder AudioContext resume'
+      );
       const destination = audioContext.createMediaStreamDestination();
       audioStream = destination.stream;
       audioSource = audioContext.createBufferSource();
@@ -654,7 +671,11 @@ export async function exportHumanMotion3DVideo(
       audioStream?.getTracks().forEach((track) => track.stop());
       audioStream = null;
       if (audioContext) {
-        await audioContext.close().catch(() => undefined);
+        await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
         audioContext = null;
       }
       recordingStream = videoStream;
@@ -671,7 +692,11 @@ export async function exportHumanMotion3DVideo(
     audioStream = null;
     audioSource = null;
     if (audioContext) {
-      await audioContext.close().catch(() => undefined);
+      await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
       audioContext = null;
     }
     recordingStream = videoStream;
@@ -780,7 +805,11 @@ export async function exportHumanMotion3DVideo(
       audioStream.getTracks().forEach((track) => track.stop());
     }
     if (audioContext) {
-      await audioContext.close().catch(() => undefined);
+      await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
     }
     offscreen.remove();
   }
