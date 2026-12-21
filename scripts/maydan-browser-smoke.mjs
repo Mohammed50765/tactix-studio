@@ -284,14 +284,14 @@ try {
   }, null, { timeout: 10000 });
   await page.waitForTimeout(900);
   const joggingStageState = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-locomotion-state");
-  const joggingClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip');
+  const joggingClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip");
   const joggingPixelSignature = await readStagePixelSignature();
   await page.keyboard.down("Shift");
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="human-motion-stage"]')?.getAttribute("data-locomotion-state") === "sprint",
   null, { timeout: 10000 });
   await page.waitForTimeout(600);
-  const sprintClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip');
+  const sprintClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip");
   const sprintPixelSignature = await readStagePixelSignature();
   await page.keyboard.up("Shift");
   await page.keyboard.up("w");
