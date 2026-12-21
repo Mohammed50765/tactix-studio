@@ -405,16 +405,17 @@ export async function exportHumanMotion3DVideo(
   let bitrate = resolveExportVideoBitrate(primarySpec.bitrate, fps);
   let selectedVideoConfig = await resolveSupportedH264Config(width, height, fps, bitrate);
   if (!selectedVideoConfig && (fallbackSpec.width !== width || fallbackSpec.height !== height)) {
+    const fallbackBitrate = resolveExportVideoBitrate(fallbackSpec.bitrate, fps);
     selectedVideoConfig = await resolveSupportedH264Config(
       fallbackSpec.width,
       fallbackSpec.height,
       fps,
-      fallbackSpec.bitrate
+      fallbackBitrate
     );
     if (selectedVideoConfig) {
       width = fallbackSpec.width;
       height = fallbackSpec.height;
-      bitrate = resolveExportVideoBitrate(fallbackSpec.bitrate, fps);
+      bitrate = fallbackBitrate;
     }
   }
   const baseName = options.filenameBase ?? `maydan-human-3d-${options.aspect.replace(':', 'x')}`;
