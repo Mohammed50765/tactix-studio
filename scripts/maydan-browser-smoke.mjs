@@ -339,7 +339,7 @@ try {
   await exportButton.waitFor({ state: "visible", timeout: 30000 });
   assert.equal(await exportButton.isEnabled(), true, "The real 3D export button stayed disabled after engine readiness.");
 
-  const exportTimeoutMs = 180000;
+  const exportTimeoutMs = 420000;
   const downloadPromise = page.waitForEvent("download", { timeout: exportTimeoutMs })
     .then((download) => ({ kind: "download", download }));
   const uiCompletionPromise = page.waitForFunction(() => {

@@ -502,11 +502,11 @@ export async function exportHumanMotion3DVideo(
     if (audioSource) output.addAudioTrack(audioSource);
 
     let audioIncluded = false;
-    const webCodecsDeadlineMs = performance.now() + 210_000;
+    const webCodecsDeadlineMs = performance.now() + 360_000;
     const awaitWebCodecs = <T>(operation: Promise<T>, label: string, operationTimeoutMs = 30_000): Promise<T> => {
       const remainingMs = webCodecsDeadlineMs - performance.now();
       if (remainingMs <= 0) {
-        return Promise.reject(new Error(`WebCodecs export exceeded its 210000ms total budget before ${label}.`));
+        return Promise.reject(new Error(`WebCodecs export exceeded its 360000ms total budget before ${label}.`));
       }
       return withExportOperationTimeout(operation, Math.min(operationTimeoutMs, remainingMs), label);
     };
@@ -739,7 +739,7 @@ export async function exportHumanMotion3DVideo(
     recorderStarted = true;
     throwIfExportCancelled(options.signal);
     const captureStartedAtMs = performance.now();
-    const recorderDeadlineMs = captureStartedAtMs + Math.max(90_000, durationSec * 4_000 + 30_000);
+    const recorderDeadlineMs = captureStartedAtMs + Math.max(180_000, durationSec * 20_000 + 30_000);
     if (audioSource && audioBuffer) {
       try {
         const clipDuration = Math.min(durationSec, audioBuffer.duration);
