@@ -148,6 +148,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [importMessage, setImportMessage] = useState('');
+  const [pendingImport, setPendingImport] = useState<PerformanceLog[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const csvInputRef = useRef<HTMLInputElement | null>(null);
@@ -295,9 +296,25 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
         return true;
       });
       if (fresh.length === 0) throw new Error('كل الصفوف الصالحة موجودة مسبقاً؛ لم أكرر استيرادها.');
-      await onImportLogs(fresh);
-      setImportMessage('تم استيراد ' + fresh.length + ' ريلز، وتجاوز ' + (imported.length - fresh.length) + ' صفاً مكرراً. تم وضع تصنيف تكتيكي افتراضي للمحاور والهوكات غير الموجودة في ملف CSV؛ راجعها قبل الاعتماد على هذه المقارنات.');
-      onNotify('اكتمل استيراد بيانات Metricool إلى ذاكرة الأداء.');
+      setPendingImport(fresh);
+      setImportMessage('تمت قراءة ' + fresh.length + ' ريلز جديدة، وتجاوز ' + (imported.length - fresh.length) + ' صفاً مكرراً. راجع المعاينة ثم اضغط تأكيد الحفظ. التصنيفات التكتيكية الافتراضية تحتاج مراجعة.');
+
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const confirmMetricoolImport = async () => {
+    if (pendingImport.length === 0) return;
+    setImportBusy(true);
+    try {
+      const count = pendingImport.length;
+      await onImportLogs(pendingImport);
+      setPendingImport([]);
+      setImportMessage('تم حفظ ' + count + ' ريلز في ذاكرة الأداء بنجاح.');
+      onNotify('تم استيراد ' + count + ' ريلز من Metricool.');
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -582,7 +599,25 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
             <input ref={csvInputRef} type="file" accept=".csv,text/csv" onChange={(e) => void handleCsvFile(e)} className="hidden" />
             <button type="button" disabled={importBusy} onClick={() => csvInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-3 text-xs font-black text-[#10151D] disabled:opacity-50"><FileUp className="h-4 w-4" />{importBusy ? 'جاري قراءة الملف…' : 'اختيار ملف CSV من Metricool'}</button>
             {importMessage && <p role="status" className="rounded-lg border border-white/10 bg-[#090F16] p-3 text-xs leading-6 text-[#CBD5E1]">{importMessage}</p>}
-            <p className="text-[10px] leading-5 text-[#64748B]">لا تُرسل بيانات حسابك إلى أي خدمة عند رفع CSV؛ تتم المعالجة داخل المتصفح ثم تحفظ السجلات محلياً في قاعدة MAYDAN.</p>
+            {pendingImport.length > 0 && (
+              <div className="space-y-3 rounded-lg border border-[#D4AF37]/20 bg-[#090F16] p-3">
+                <div className="flex items-center justify-between gap-2"><b className="text-xs text-[#D4AF37]">معاينة قبل الحفظ</b><span className="text-[10px] text-[#94A3B8]">{pendingImport.length} ريلز</span></div>
+                <div className="space-y-2">
+                  {pendingImport.slice(0, 5).map((log) => (
+                    <div key={log.id} className="flex items-center justify-between gap-3 text-[11px]">
+                      <span className="min-w-0 truncate text-[#CBD5E1]">{log.title}</span>
+                      <span className="shrink-0 font-mono-tabular text-[#D4AF37]" dir="ltr">{numberText(log.views)} views</span>
+                    </div>
+                  ))}
+                  {pendingImport.length > 5 && <p className="text-[10px] text-[#64748B]">و {pendingImport.length - 5} ريلز أخرى…</p>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={importBusy} onClick={() => void confirmMetricoolImport()} className="rounded-lg bg-[#D4AF37] px-3 py-2 text-[11px] font-black text-[#10151D] disabled:opacity-50">{importBusy ? 'جاري الحفظ…' : 'تأكيد استيراد البيانات'}</button>
+                  <button type="button" disabled={importBusy} onClick={() => { setPendingImport([]); setImportMessage('تم إلغاء المعاينة دون حفظ أي بيانات.'); }} className="rounded-lg border border-white/10 px-3 py-2 text-[11px] font-bold text-[#CBD5E1]">إلغاء</button>
+                </div>
+              </div>
+            )}
+            <p className="text-[10px] leading-5 text-[#64748B]">لا تُرسل بيانات حسابك إلى أي خدمة عند رفع CSV؛ تتم المعالجة داخل المتصفح ثم تحفظ السجلات محلياً في قاعدة MAYDAN بعد تأكيدك.</p>
           </section>
           <section className="rounded-xl border border-white/[0.08] bg-[#121821] p-5 space-y-3">
             <div className="flex items-center gap-2"><Clipboard className="h-5 w-5 text-[#D4AF37]" /><h2 className="text-base font-extrabold">مسار النشر عبر Metricool</h2></div>
