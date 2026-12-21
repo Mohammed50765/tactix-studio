@@ -1,6 +1,6 @@
 import { AnimationController } from './animationController';
 import { BallInteractionEngine } from './ballInteractionEngine';
-import { ActionCameraBeat, resolveActionCameraBeat } from './cameraActionDirector';
+import { ActionCameraBeat, resolveActionCameraBeat, resolveBallFlightCameraFocus } from './cameraActionDirector';
 import { BallActorProxy, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { loadGlbCharacterFromFile } from './characterAssetLoader';
@@ -249,6 +249,12 @@ export class HumanMotionEngine {
     });
 
     if (activeFocusActorId === 'ball') {
+      const flightFocus = resolveBallFlightCameraFocus(ball);
+      if (flightFocus.airborne) {
+        // During flight, follow the ball's own trajectory rather than blending toward
+        // its intended receiver; this keeps crosses and long shots inside the frame.
+        return { x: flightFocus.x, z: flightFocus.z };
+      }
       const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId ?? ball.lastTouchActorId;
       const anchorActor = anchorActorId
         ? this.actors.find((a) => a.id === anchorActorId) ?? null
