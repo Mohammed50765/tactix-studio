@@ -32,6 +32,7 @@ import {
   runQualityControlAndAutoRepair,
 } from '../director/qualityControl';
 import { DirectorLanguage, TacticalSceneGraph } from '../director/sceneGraph';
+import { buildOffBallDecoyRunEpisode } from '../director/offBallDecoyRunEpisode';
 
 export interface AutonomousDirectorPanelProps {
   isEn: boolean;
@@ -144,6 +145,40 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       setEditFocusId(cam.focusActorId ?? 'centroid');
     }
   }, [activeGraph, selectedBeatIdx]);
+
+  const handleLoadOffBallDecoyPreset = async () => {
+    if (!engineRef.current || isDirecting || isApplyingEdits || isExporting) return;
+    setIsDirecting(true);
+    setStage('scene');
+    setStatusMessage(
+      isEn ? 'Loading the 38-second off-ball decoy episode...' : 'تحميل حلقة الحركة بدون كرة وتجهيز المشهد ثلاثي الأبعاد...'
+    );
+    try {
+      const graph = buildOffBallDecoyRunEpisode({ language, aspect });
+      const qc = runQualityControlAndAutoRepair(graph, 2);
+      setQcReport(qc.report);
+      setPlan(null);
+      setDurationSec(graph.durationSec);
+      setScript(graph.sourceScript);
+      engineRef.current.setAspectMode(qc.graph.aspect);
+      await engineRef.current.loadSceneGraph(qc.graph);
+      await waitForPreviewFrameRender();
+      if (engineRef.current.getState().diagnostics.actors.length === 0) {
+        throw new Error(isEn ? 'The episode preview did not load any players.' : 'لم يتم تحميل اللاعبين في معاينة الحلقة.');
+      }
+      setSelectedBeatIdx(0);
+      setStage('edit');
+      setStatusMessage(
+        qc.report.passed
+          ? (isEn ? 'Off-ball decoy episode loaded. Review the 3D scene, run QC, then export.' : 'تم تحميل الحلقة. راجع المشهد ثلاثي الأبعاد ثم افحص الجودة وصدّر الفيديو.')
+          : (isEn ? 'Episode loaded with QC warnings. Review the report before export.' : 'تم تحميل الحلقة مع ملاحظات فحص الجودة. راجع التقرير قبل التصدير.')
+      );
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : isEn ? 'Failed to load the episode.' : 'تعذر تحميل الحلقة.');
+    } finally {
+      setIsDirecting(false);
+    }
+  };
 
   const handleRunAutonomousDirector = async () => {
     const trimmed = script.trim();
@@ -506,6 +541,15 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
           >
             {isEn ? 'Load Sample' : 'نموذج جاهز'}
           </button>
+          <button
+            type="button"
+            data-testid="director-load-offball-decoy-preset"
+            disabled={isDirecting || isApplyingEdits || isExporting}
+            onClick={() => void handleLoadOffBallDecoyPreset()}
+            className="text-[10px] font-black text-[#F5C518] hover:text-white disabled:opacity-40"
+          >
+            {isEn ? 'Load MAYDAN Reel · 38s' : 'تحميل ريل MAYDAN · 38ث'}
+          </button>
         </div>
 
         <textarea
@@ -543,6 +587,7 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
               <option value={30}>30s</option>
               <option value={32}>32s</option>
               <option value={35}>35s</option>
+              <option value={38}>38s</option>
             </select>
           </div>
           <div>
