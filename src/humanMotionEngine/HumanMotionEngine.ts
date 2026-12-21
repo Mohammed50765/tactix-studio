@@ -353,6 +353,21 @@ export class HumanMotionEngine {
       return;
     }
 
+    if (this.presentationMode !== 'cinematic') {
+      const wasInActionBeat = this.activeActionCameraBeat !== null;
+      this.activeActionCameraBeat = null;
+      this.actionCameraBeatRemainingSec = 0;
+      this.lastActionCameraBallState = currentState;
+      if (wasInActionBeat) {
+        this.sceneManager.setCameraPreset(
+          this.cameraPreset,
+          this.computeCameraFocusPoint(),
+          true
+        );
+      }
+      return;
+    }
+
     const previousState = this.lastActionCameraBallState;
     const nextBeat = resolveActionCameraBeat(previousState, ballState);
     this.lastActionCameraBallState = currentState;
