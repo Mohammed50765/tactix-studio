@@ -1353,8 +1353,6 @@ export class HumanMotionEngine {
     this.sceneManager.setAspectMode(exportAspect, this.computeCameraFocusPoint());
     this.sceneManager.engine.resize();
     this.sceneManager.suspendLiveRenderLoop();
-    // Preview may be mobile-optimized; offline export temporarily restores desktop scene quality.
-    this.sceneManager.applyPerformancePreset('high');
 
     // Freeze live Babylon animation groups so scene.render() never advances wall-clock time
     for (const actor of this.actors) {
@@ -1372,6 +1370,9 @@ export class HumanMotionEngine {
     const exportBounds = scenario.pitchBounds ?? MAYDAN_3D_PITCH_BOUNDS;
 
     try {
+      // Preview may be mobile-optimized; offline export temporarily restores desktop scene quality.
+      this.sceneManager.applyPerformancePreset('high');
+
       const exportTimelineCtx = {
         scenarioEngine: this.scenarioEngine,
         actors: this.actors,
