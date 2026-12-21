@@ -286,6 +286,10 @@ try {
   const joggingStageState = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-locomotion-state");
   const joggingClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip");
   const joggingPixelSignature = await readStagePixelSignature();
+  await page.screenshot({
+    path: join(artifactDir, "maydan-human-motion-jog.png"),
+    fullPage: false,
+  });
   await page.keyboard.down("Shift");
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="human-motion-stage"]')?.getAttribute("data-locomotion-state") === "sprint",
@@ -293,6 +297,10 @@ try {
   await page.waitForTimeout(600);
   const sprintClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip");
   const sprintPixelSignature = await readStagePixelSignature();
+  await page.screenshot({
+    path: join(artifactDir, "maydan-human-motion-sprint.png"),
+    fullPage: false,
+  });
   await page.keyboard.up("Shift");
   await page.keyboard.up("w");
   assert.ok(joggingClip && joggingClip !== renderDiagnostics.activeClip,
