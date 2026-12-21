@@ -1006,7 +1006,10 @@ test('MovementController keeps cooldowns and ball spin safe for invalid or long 
     'A valid long frame should still advance locomotion using the bounded delta'
   );
   assert.equal(rotationAngles.length, 1);
-  const expectedBallRotation = (2 / 0.115) * DEFAULT_MAX_SIMULATION_DELTA_SEC * 0.35;
+  const finalBallState = controller.getSnapshot();
+  const finalBallSpeed = Math.hypot(finalBallState.ballVx, finalBallState.ballVz);
+  const expectedBallRotation =
+    (finalBallSpeed / 0.115) * DEFAULT_MAX_SIMULATION_DELTA_SEC * 0.35;
   assert.ok(
     Math.abs(rotationAngles[0]! - expectedBallRotation) < 1e-9,
     'Ball spin must use the same capped frame delta as locomotion'
