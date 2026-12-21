@@ -969,6 +969,47 @@ test('Production Export dimensions & Android Performance Profiles resolve valid 
   assert.equal(mobileSnap.ikActiveActors, 2);
 });
 
+test('MovementController keeps cooldowns and ball spin safe for invalid or long frame deltas', () => {
+  const animation = new AnimationController();
+  const controller = new MovementController(animation);
+  const snapshot = controller.getSnapshot();
+  snapshot.ballVx = 2;
+  snapshot.ballVz = 0;
+
+  const rotationAngles: number[] = [];
+  const ball = {
+    position: { set: () => {} },
+    forward: new Vector3(0, 0, 1),
+    rotate: (_axis: Vector3, angle: number) => rotationAngles.push(angle),
+  } as unknown as TransformNode;
+  const root = {
+    position: { x: 0, y: 0, z: 0 },
+    rotationQuaternion: Quaternion.Identity(),
+  } as unknown as TransformNode;
+
+  const initialX = snapshot.x;
+  controller.setVirtualInput({ forward: true });
+  controller.setWaypoint(Number.NaN, 4);
+  assert.equal(controller.getWaypoint(), null, 'Invalid waypoint coordinates must be rejected');
+
+  for (const invalidDt of [0, -0.016, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const before = controller.getSnapshot();
+    controller.step(invalidDt, root, ball);
+    assert.equal(controller.getSnapshot(), before, 'Invalid frame delta must not advance locomotion');
+    assert.equal(rotationAngles.length, 0, 'Invalid frame delta must not rotate the ball');
+  }
+
+  controller.step(0.5, root, ball);
+  assert.ok(controller.getSnapshot().x !== initialX || controller.getSnapshot().z !== 0,
+    'A valid long frame should still advance locomotion using the bounded delta');
+  assert.equal(rotationAngles.length, 1);
+  const expectedBallRotation = (2 / 0.115) * DEFAULT_MAX_SIMULATION_DELTA_SEC * 0.35;
+  assert.ok(
+    Math.abs(rotationAngles[0]! - expectedBallRotation) < 1e-9,
+    'Ball spin must use the same capped frame delta as locomotion'
+  );
+});
+
 test('Phase 1 — Keyboard Space/KeyE, single-player drills, and drill switches route cleanly to active actor & BallInteractionEngine', () => {
   const fallbackAnim = new AnimationController();
   const ballEngine = new BallInteractionEngine();
