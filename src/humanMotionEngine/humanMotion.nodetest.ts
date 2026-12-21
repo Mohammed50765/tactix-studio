@@ -87,6 +87,7 @@ import {
   fillFootIkActorPriorityOrder,
   PERFORMANCE_PRESETS,
   resolveHardwareScalingLevel,
+  resolveEffectiveMaxIkActors,
 } from './performanceProfiles';
 import {
   buildDeterministicExportSchedule,
@@ -984,6 +985,11 @@ test('Production Export dimensions & Android Performance Profiles resolve valid 
   assert.equal(PERFORMANCE_PRESETS['android-mobile'].shadowsEnabled, false);
   assert.equal(resolveHardwareScalingLevel('android-mobile', 3), 1);
   assert.equal(resolveHardwareScalingLevel('high', 2), 0.5);
+  assert.equal(resolveEffectiveMaxIkActors('android-mobile', false), 3);
+  assert.equal(resolveEffectiveMaxIkActors('balanced', false), 6);
+  assert.equal(resolveEffectiveMaxIkActors('android-mobile', true), 14,
+    'Offline rendering should use the full-quality Foot IK budget even from a mobile preview');
+  assert.equal(resolveEffectiveMaxIkActors('balanced', true), 14);
 
   const mobileSnap = buildPerformanceSnapshot('android-mobile', 2.5, 2);
   assert.equal(mobileSnap.preset, 'android-mobile');
