@@ -988,6 +988,7 @@ test('MovementController keeps cooldowns and ball spin safe for invalid or long 
   } as unknown as TransformNode;
 
   const initialX = snapshot.x;
+  const initialZ = snapshot.z;
   controller.setVirtualInput({ forward: true });
   controller.setWaypoint(Number.NaN, 4);
   assert.equal(controller.getWaypoint(), null, 'Invalid waypoint coordinates must be rejected');
@@ -1000,8 +1001,10 @@ test('MovementController keeps cooldowns and ball spin safe for invalid or long 
   }
 
   controller.step(0.5, root, ball);
-  assert.ok(controller.getSnapshot().x !== initialX || controller.getSnapshot().z !== 0,
-    'A valid long frame should still advance locomotion using the bounded delta');
+  assert.ok(
+    controller.getSnapshot().x !== initialX || controller.getSnapshot().z !== initialZ,
+    'A valid long frame should still advance locomotion using the bounded delta'
+  );
   assert.equal(rotationAngles.length, 1);
   const expectedBallRotation = (2 / 0.115) * DEFAULT_MAX_SIMULATION_DELTA_SEC * 0.35;
   assert.ok(
