@@ -55,7 +55,7 @@ import { applyTeamAthleticKitFinish } from './characterRegistry';
 import { createProceduralFootballerRig } from './proceduralFootballRig';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { MovementController } from './movementController';
-import { resolveShortestCameraAlpha } from './sceneManager';
+import { resolveCameraLookAhead, resolveShortestCameraAlpha } from './sceneManager';
 import {
   computePelvisDropOffset,
   createInitialFootLockState,
@@ -145,6 +145,39 @@ test('Cinematic camera presets transition on the shortest orbit arc, including a
 
   assert.equal(resolveShortestCameraAlpha(Number.NaN, 1.25), 1.25);
   assert.equal(resolveShortestCameraAlpha(2.5, Number.POSITIVE_INFINITY), 2.5);
+});
+
+test('Cinematic camera look-ahead anticipates motion but clamps composition drift', () => {
+  const capped = resolveCameraLookAhead(
+    { x: 1, z: 2 },
+    { x: 6, z: 8 },
+    0.5,
+    2
+  );
+  assert.ok(Math.abs(capped.x - 2.2) < 1e-10);
+  assert.ok(Math.abs(capped.z - 3.6) < 1e-10);
+  assert.ok(Math.abs(Math.hypot(capped.x - 1, capped.z - 2) - 2) < 1e-10);
+
+  assert.deepEqual(
+    resolveCameraLookAhead({ x: 4, z: -3 }, { x: 20, z: -5 }, 0, 2.6),
+    { x: 4, z: -3 },
+    'A zero lead time must preserve static camera framing'
+  );
+  assert.deepEqual(
+    resolveCameraLookAhead(
+      { x: Number.NaN, z: 4 },
+      { x: Number.POSITIVE_INFINITY, z: -3 },
+      0.4,
+      2.6
+    ),
+    { x: 0, z: 2.8 },
+    'Invalid position or velocity components must not poison camera transforms'
+  );
+  assert.deepEqual(
+    resolveCameraLookAhead({ x: 2, z: 5 }, { x: 10, z: 10 }, -1, 2),
+    { x: 2, z: 5 },
+    'Negative lead time must never move the camera backward'
+  );
 });
 
 test('CMU BVH in-flight cache shares concurrent downloads/parses and retries after a rejected load', async () => {
