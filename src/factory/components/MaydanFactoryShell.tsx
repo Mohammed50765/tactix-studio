@@ -500,7 +500,7 @@ export const MaydanFactoryShell: React.FC = () => {
   const handleCreateGrowthProduction = useCallback(
     async (input: GrowthProductionInput) => {
       const store = storeRef.current!;
-      const firstLine = input.script.split(/\\n+/).map((line) => line.trim()).find(Boolean) || input.title;
+      const firstLine = input.hook.trim() || input.script.split(/\n+/).map((line) => line.trim()).find(Boolean) || input.title;
       const created = createCustomIdeaRecord({
         title: input.title,
         pitchFormat: input.pitchFormat,
