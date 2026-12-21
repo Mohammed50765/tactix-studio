@@ -224,7 +224,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
         'أفضل أنماط الهوك المسجلة: ' + winningHooks + '.',
         'عناوين منشورة لتجنب إعادة تدويرها: ' + topTopics + '.',
         'إذا لم توجد بيانات كافية، صرّح في rationale أن الفكرة فرضية تحتاج اختباراً.',
-      ].join('\\n');
+      ].join('\n');
 
       const response = await callSharedGeminiJson<GeminiReelDraft>({
         stage: 'growth-os-reel-package',
@@ -302,7 +302,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
       setActionError('أضف نص السكربت قبل إرساله إلى المخرج.');
       return;
     }
-    const lines = selected.script.split(/\\n+/).map((line) => line.trim()).filter(Boolean);
+    const lines = selected.script.split(/\n+/).map((line) => line.trim()).filter(Boolean);
     const input: GrowthProductionInput = {
       title: selected.title,
       script: selected.script,
@@ -337,7 +337,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
         item.caption,
       ]),
     ];
-    const csv = rows.map((row) => row.map((value) => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(',')).join('\\r\\n');
+    const csv = rows.map((row) => row.map((value) => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
     downloadText('maydan-growth-calendar.csv', '\\uFEFF' + csv, 'text/csv;charset=utf-8');
   };
 
