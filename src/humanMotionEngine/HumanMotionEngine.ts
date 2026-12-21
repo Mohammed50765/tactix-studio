@@ -228,7 +228,7 @@ export class HumanMotionEngine {
     const activeCameraPreset = this.activeActionCameraBeat?.preset ?? this.cameraPreset;
     const activeFocusActorId = this.activeActionCameraBeat?.focusActorId ?? this.focusActorId;
     const lookAheadSec = (() => {
-      switch (this.cameraPreset) {
+      switch (activeCameraPreset) {
         case 'broadcast': return 0.28;
         case 'touchline': return 0.26;
         case 'follow': return 0.22;
