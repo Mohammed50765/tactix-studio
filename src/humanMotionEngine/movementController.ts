@@ -3,6 +3,7 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { AnimationController } from './animationController';
 import { createInitialLocomotionSnapshot, stepHumanLocomotion } from './locomotionMath';
 import { FootballDrillId, LocomotionInputState, LocomotionSnapshot } from './types';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 
 export interface MovementControllerCallbacks {
   onActionRequested?: (action: 'kick' | 'receive', source: 'keyboard' | 'drill') => void;
@@ -124,6 +125,8 @@ export class MovementController {
   }
 
   public setWaypoint(x: number, z: number): void {
+    // Ignore invalid screen/world coordinates before they enter the locomotion target.
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     if (this.snapshot.activeDrillId !== 'free-roam') {
       this.setDrill('free-roam');
     }
@@ -185,12 +188,20 @@ export class MovementController {
     characterRoot: TransformNode | null,
     ballNode: TransformNode | null
   ): LocomotionSnapshot {
+    // Keep every time-dependent subsystem on the same bounded, finite frame delta.
+    // Locomotion already clamps internally; the controller must do so too for cooldowns and ball spin.
+    const safeDtSec = sanitizeSimulationDeltaSeconds(
+      dtSec,
+      DEFAULT_MAX_SIMULATION_DELTA_SEC,
+      0.001
+    );
+
     if (!this.paused) {
       if (this.actionCooldownSec > 0) {
-        this.actionCooldownSec = Math.max(0, this.actionCooldownSec - dtSec);
+        this.actionCooldownSec = Math.max(0, this.actionCooldownSec - safeDtSec);
       }
 
-      const result = stepHumanLocomotion(this.snapshot, this.input, dtSec, {
+      const result = stepHumanLocomotion(this.snapshot, this.input, safeDtSec, {
         manualAction: this.pendingAction,
         actionCooldownSec: this.actionCooldownSec,
         lastActionType: this.lastActionType,
@@ -238,7 +249,7 @@ export class MovementController {
       if (ballSpeed > 0.1 && !this.paused) {
         ballNode.rotate(
           ballNode.forward,
-          (ballSpeed / 0.115) * dtSec * 0.35
+          (ballSpeed / 0.115) * safeDtSec * 0.35
         );
       }
     }
