@@ -501,7 +501,7 @@ export const MaydanFactoryShell: React.FC = () => {
     async (input: GrowthProductionInput) => {
       const store = storeRef.current!;
       const firstLine = input.hook.trim() || input.script.split(/\n+/).map((line) => line.trim()).find(Boolean) || input.title;
-      const created = createCustomIdeaRecord({
+      const createdBase = createCustomIdeaRecord({
         title: input.title,
         pitchFormat: input.pitchFormat,
         pillar: input.pillar,
@@ -514,6 +514,7 @@ export const MaydanFactoryShell: React.FC = () => {
         weights: settings.scoringWeights,
         calibratedFromAccountData,
       });
+      const created: IdeaRecord = { ...createdBase, hookPattern: input.hookPattern };
       const parsed = parseArabicScriptToStoryboard(input.script, input.pitchFormat);
       const basePackage = generateProductionPackage18(created, settings);
       const production: ProductionPackage18 = {
