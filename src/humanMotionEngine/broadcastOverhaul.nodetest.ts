@@ -342,7 +342,7 @@ test('broadcastOverhaul: BVH clips enforce zero horizontal X/Z root drift and sm
   }
 });
 
-test('broadcastOverhaul: obsidian pitch material, suppressed clutter, crisp white goals, and goal-net ripple in headless NullEngine', () => {
+test('broadcastOverhaul: natural green pitch, suppressed clutter, crisp white goals, and goal-net ripple in headless NullEngine', () => {
   const prevOffscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas;
   const noop = () => {};
   const makeStubCtx = () =>
@@ -396,8 +396,14 @@ test('broadcastOverhaul: obsidian pitch material, suppressed clutter, crisp whit
       `Expected low neutral specular <= 0.16, got ${turfMat.specularIntensity}`
     );
     assert.ok(
-      turfMat.emissiveColor.g <= 0.02 && turfMat.emissiveColor.g <= turfMat.emissiveColor.r + 0.002,
-      'Pitch emissive must not carry bright green tint'
+      turfMat.emissiveColor.g > turfMat.emissiveColor.r,
+      'Pitch may use a subtle green-only emissive lift to retain natural turf color'
+    );
+    assert.ok(
+      turfMat.emissiveColor.g <= 0.02 &&
+      turfMat.emissiveColor.r <= 0.01 &&
+      turfMat.emissiveColor.b <= 0.01,
+      'Pitch emissive must remain subtle and must not glow neon'
     );
     const turfTex = turfMat.albedoTexture as { getSize: () => { width: number; height: number } };
     const expectedDim = Math.min(2048, engine.getCaps().maxTextureSize);
