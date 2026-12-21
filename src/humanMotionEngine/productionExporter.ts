@@ -68,6 +68,17 @@ export function pickMediaRecorderMimeType(
   };
 }
 
+/**
+ * Scale the encoder target with frame rate so 60fps does not halve the per-frame
+ * quality at an otherwise identical resolution and duration.
+ */
+export function resolveExportVideoBitrate(baseBitrate: number, fps: 30 | 60): number {
+  const safeBase = Number.isFinite(baseBitrate) && baseBitrate > 0
+    ? baseBitrate
+    : 8_000_000;
+  return Math.round(safeBase * (fps === 60 ? 1.5 : 1));
+}
+
 export interface DeterministicExportSchedule {
   fps: 30 | 60;
   durationSec: number;
@@ -391,7 +402,7 @@ export async function exportHumanMotion3DVideo(
   const fallbackSpec = resolveFallbackHuman3DExportDimensions(options.aspect);
   let width = primarySpec.width;
   let height = primarySpec.height;
-  let bitrate = primarySpec.bitrate;
+  let bitrate = resolveExportVideoBitrate(primarySpec.bitrate, fps);
   let selectedVideoConfig = await resolveSupportedH264Config(width, height, fps, bitrate);
   if (!selectedVideoConfig && (fallbackSpec.width !== width || fallbackSpec.height !== height)) {
     selectedVideoConfig = await resolveSupportedH264Config(
@@ -403,7 +414,7 @@ export async function exportHumanMotion3DVideo(
     if (selectedVideoConfig) {
       width = fallbackSpec.width;
       height = fallbackSpec.height;
-      bitrate = fallbackSpec.bitrate;
+      bitrate = resolveExportVideoBitrate(fallbackSpec.bitrate, fps);
     }
   }
   const baseName = options.filenameBase ?? `maydan-human-3d-${options.aspect.replace(':', 'x')}`;
@@ -587,7 +598,7 @@ export async function exportHumanMotion3DVideo(
     }
   }
 
-  const recorderOptions = { mimeType, videoBitsPerSecond: 4_500_000 };
+  const recorderOptions = { mimeType, videoBitsPerSecond: bitrate };
   let recorder: MediaRecorder;
   try {
     recorder = new MediaRecorder(recordingStream, recorderOptions);
