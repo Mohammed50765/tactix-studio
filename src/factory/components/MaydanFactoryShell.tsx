@@ -1,8 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Palette, SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import { MaydanStudio } from '../../maydan6v6/MaydanStudio';
 
-const LazyHoloSimModule = lazy(() => import('../../holosim/HoloSimModule'));
 const LazyHumanMotionWorkspace = lazy(
   () => import('../../humanMotionEngine/components/HumanMotionWorkspace')
 );
@@ -52,11 +51,9 @@ import {
   ScoringWeights,
 } from '../types';
 import { BilingualToggle } from './BilingualToggle';
-import { BrandPacksView } from './BrandPacksView';
 import { FactoryRendererView } from './FactoryRendererView';
 import { IdeaBankView } from './IdeaBankView';
 import { PerformanceView } from './PerformanceView';
-import { PlayerBlueprintsView } from './PlayerBlueprintsView';
 import { ProductionStudioView } from './ProductionStudioView';
 import { PublishingDeskView } from './PublishingDeskView';
 import { SettingsModal } from './SettingsModal';
@@ -71,24 +68,18 @@ type WorkspaceTab =
   | 'studio'
   | 'publishing'
   | 'renderer'
-  | 'brand_packs'
-  | 'players'
   | 'performance'
   | 'classic'
-  | 'holosim'
   | 'human_motion';
 
 function buildNavTabs(lang: ReelLanguage): Array<{ id: WorkspaceTab; label: string }> {
   return [
     { id: 'bank', label: lang === 'en' ? 'Million-View Vault' : 'خزنة المليون' },
     { id: 'renderer', label: lang === 'en' ? 'One-Script 3D Studio' : 'المخرج الواحد 3D' },
-    { id: 'players', label: lang === 'en' ? 'Player Blueprints' : 'نجوم التكتيك' },
     { id: 'studio', label: lang === 'en' ? 'Script Studio (18)' : 'استوديو الإخراج' },
     { id: 'publishing', label: lang === 'en' ? 'Publishing Desk' : 'مركز النشر' },
-    { id: 'brand_packs', label: lang === 'en' ? 'Brand Packs' : 'هويات العرض' },
     { id: 'performance', label: lang === 'en' ? 'Performance Memory' : 'ذاكرة الأداء' },
     { id: 'hq', label: lang === 'en' ? 'MAYDAN HQ' : 'MAYDAN HQ | مقر الشركة' },
-    { id: 'holosim', label: 'HoloSim 3D' },
     { id: 'human_motion', label: lang === 'en' ? 'Human Motion 3D' : 'محرك الحركة البشرية 3D' },
     { id: 'classic', label: lang === 'en' ? 'Classic Episodes' : 'حلقات MAYDAN' },
   ];
@@ -99,7 +90,6 @@ function getInitialTab(): WorkspaceTab {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get('tab');
   if (tab === 'human_motion' || params.has('human_motion')) return 'human_motion';
-  if (tab === 'holosim' || params.has('holosim')) return 'holosim';
   if (tab === 'studio') return 'studio';
   if (tab === 'publishing') return 'publishing';
   if (tab === 'renderer') return 'renderer';
@@ -625,19 +615,6 @@ export const MaydanFactoryShell: React.FC = () => {
     [settings]
   );
 
-  const handleSaveBrandPacks = useCallback(async (packs: BrandPack[]) => {
-    const store = storeRef.current!;
-    await store.saveBrandPacks(packs);
-    setBrandPacks(packs);
-  }, []);
-
-  const handleSelectActiveBrandPack = useCallback(
-    (packId: string) => {
-      void handleUpdatePartialSettings({ activeBrandPackId: packId });
-    },
-    [handleUpdatePartialSettings]
-  );
-
   const handleCreateProductionFromDirector = useCallback(
     async (pkg: ProductionPackage18, pitchFormat: PitchFormat, titleHint?: string) => {
       const store = storeRef.current!;
@@ -713,42 +690,6 @@ export const MaydanFactoryShell: React.FC = () => {
       setKeysVersion((v) => v + 1);
     },
     []
-  );
-
-  const handleSavePlayerAsset = useCallback(async (asset: PlayerAssetRecord) => {
-    const store = storeRef.current!;
-    await store.putPlayerAsset(asset);
-    setPlayerAssets((prev) => ({ ...prev, [asset.playerId]: asset }));
-  }, []);
-
-  const handleDeletePlayerAsset = useCallback(
-    async (playerId: string) => {
-      const store = storeRef.current!;
-      await store.deletePlayerAsset(playerId);
-      setPlayerAssets((prev) => {
-        const next = { ...prev };
-        delete next[playerId];
-        return next;
-      });
-      showToast('تمت إزالة الصورة المخزنة واستعادة شارة القميص التكتيكية.');
-    },
-    [showToast]
-  );
-
-  const handleGenerateStarReel = useCallback(
-    async (starIdea: IdeaRecord, targetTab: 'renderer' | 'studio') => {
-      const store = storeRef.current!;
-      await store.putIdea(starIdea);
-      setIdeas((prev) => [starIdea, ...prev]);
-      setSelectedIdeaId(starIdea.id);
-      setActiveTab(targetTab);
-      showToast(
-        reelLanguage === 'en'
-          ? `Star Reel ready: ${starIdea.en?.title ?? starIdea.title}`
-          : `تم تجهيز ريل النجم وحفظه: ${starIdea.title}`
-      );
-    },
-    [reelLanguage, showToast]
   );
 
   const handleSendHqProjectTo3D = useCallback(
@@ -840,23 +781,8 @@ export const MaydanFactoryShell: React.FC = () => {
             </span>
           </button>
 
-          {/* Zone 2: Active Brand Pack Quick Switcher + Language + Settings */}
+          {/* Language + Settings */}
           <div className="flex items-center gap-2">
-            <div className="hidden sm:flex items-center gap-1.5 bg-[#12161D] border border-white/[0.08] rounded-lg px-2.5 py-1">
-              <Palette className="w-3.5 h-3.5 text-[#F5C518] shrink-0" />
-              <select
-                aria-label={isEn ? 'Active Brand Pack' : 'الهوية النشطة'}
-                value={activeBrandPack.id}
-                onChange={(e) => handleSelectActiveBrandPack(e.target.value)}
-                className="bg-transparent text-[11px] font-bold text-[#F4F5F7] focus:outline-none max-w-[260px] truncate cursor-pointer"
-              >
-                {brandPacks.map((pack) => (
-                  <option key={pack.id} value={pack.id} className="bg-[#12161D] text-[#F4F5F7]">
-                    {pack.clientLabel} ({pack.handle})
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <BilingualToggle value={reelLanguage} onChange={setReelLanguage} />
 
@@ -938,27 +864,7 @@ export const MaydanFactoryShell: React.FC = () => {
             })}
           </nav>
 
-          {/* Compact Active Brand Pack Card + Version Footer */}
           <div className="mt-4 space-y-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('brand_packs')}
-              className="w-full text-start bg-[#12161D] border border-white/[0.08] hover:border-[#F5C518]/40 rounded-xl p-3 space-y-1.5 transition-colors"
-            >
-              <div className="flex items-center justify-between text-[10px] text-[#94A3B8]">
-                <span>{isEn ? 'Active Brand' : 'الهوية المفعّلة'}</span>
-                <span
-                  className="w-2.5 h-2.5 rounded-sm border border-white/20"
-                  style={{ backgroundColor: activeBrandPack.accentGold }}
-                />
-              </div>
-              <div className="text-xs font-extrabold text-[#F4F5F7] truncate">
-                {activeBrandPack.clientLabel}
-              </div>
-              <div className="text-[11px] font-mono-tabular text-[#F5C518] truncate" dir="ltr">
-                {activeBrandPack.handle}
-              </div>
-            </button>
             <div
               data-testid="shell-version-badge"
               dir="ltr"
@@ -985,18 +891,6 @@ export const MaydanFactoryShell: React.FC = () => {
               <LazyHumanMotionWorkspace
                 initialLang={reelLanguage === 'en' ? 'en' : 'ar'}
               />
-            </Suspense>
-          </div>
-        ) : activeTab === 'holosim' ? (
-          <div className="flex-1 min-w-0 bg-[#0B132B]">
-            <Suspense
-              fallback={
-                <div className="w-full h-[calc(100vh-52px)] bg-[#0B132B] flex items-center justify-center text-sm font-bold text-[#38BDF8]">
-                  Loading HoloSim 3D Engine...
-                </div>
-              }
-            >
-              <LazyHoloSimModule initialLang={reelLanguage === 'en' ? 'en' : 'ar'} />
             </Suspense>
           </div>
         ) : activeTab === 'classic' ? (
@@ -1083,27 +977,6 @@ export const MaydanFactoryShell: React.FC = () => {
                 onSelectIdea={(idea) => setSelectedIdeaId(idea.id)}
                 onOpenStudio={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
                 onOpenRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
-                onNotify={showToast}
-              />
-            ) : activeTab === 'brand_packs' ? (
-              <BrandPacksView
-                brandPacks={brandPacks}
-                activeBrandPackId={activeBrandPack.id}
-                language={reelLanguage}
-                onSelectActivePack={handleSelectActiveBrandPack}
-                onSaveBrandPacks={handleSaveBrandPacks}
-                onNotify={showToast}
-              />
-            ) : activeTab === 'players' ? (
-              <PlayerBlueprintsView
-                ideas={ideas}
-                settings={settings}
-                reelLanguage={reelLanguage}
-                playerAssets={playerAssets}
-                onChangeReelLanguage={setReelLanguage}
-                onSavePlayerAsset={handleSavePlayerAsset}
-                onDeletePlayerAsset={handleDeletePlayerAsset}
-                onGenerateStarReel={handleGenerateStarReel}
                 onNotify={showToast}
               />
             ) : (
