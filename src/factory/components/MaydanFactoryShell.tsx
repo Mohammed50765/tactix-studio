@@ -54,6 +54,8 @@ import { BilingualToggle } from './BilingualToggle';
 import { FactoryRendererView } from './FactoryRendererView';
 import { IdeaBankView } from './IdeaBankView';
 import { PerformanceView } from './PerformanceView';
+import { GrowthOSView } from './GrowthOSView';
+import type { GrowthProductionInput } from '../growthOS';
 import { ProductionStudioView } from './ProductionStudioView';
 import { PublishingDeskView } from './PublishingDeskView';
 import { SettingsModal } from './SettingsModal';
@@ -69,6 +71,7 @@ type WorkspaceTab =
   | 'publishing'
   | 'renderer'
   | 'performance'
+  | 'growth'
   | 'classic'
   | 'human_motion';
 
@@ -79,6 +82,7 @@ function buildNavTabs(lang: ReelLanguage): Array<{ id: WorkspaceTab; label: stri
     { id: 'studio', label: lang === 'en' ? 'Script Studio (18)' : 'استوديو الإخراج' },
     { id: 'publishing', label: lang === 'en' ? 'Publishing Desk' : 'مركز النشر' },
     { id: 'performance', label: lang === 'en' ? 'Performance Memory' : 'ذاكرة الأداء' },
+    { id: 'growth', label: lang === 'en' ? 'Growth OS' : 'نظام إدارة النمو' },
     { id: 'hq', label: lang === 'en' ? 'MAYDAN HQ' : 'MAYDAN HQ | مقر الشركة' },
     { id: 'human_motion', label: lang === 'en' ? 'Human Motion 3D' : 'محرك الحركة البشرية 3D' },
     { id: 'classic', label: lang === 'en' ? 'Classic Episodes' : 'حلقات MAYDAN' },
@@ -92,6 +96,7 @@ function getInitialTab(): WorkspaceTab {
   if (tab === 'human_motion' || params.has('human_motion')) return 'human_motion';
   if (tab === 'studio') return 'studio';
   if (tab === 'publishing') return 'publishing';
+  if (tab === 'growth') return 'growth';
   if (tab === 'renderer') return 'renderer';
   if (tab === 'hq') return 'hq';
   if (tab === 'classic' || params.has('preset')) return 'classic';
@@ -488,6 +493,47 @@ export const MaydanFactoryShell: React.FC = () => {
       setSelectedIdeaId(savedIdea.id);
       setActiveTab('renderer');
       showToast(`تم تحويل السكربت العربي تلقائياً إلى ${parsed.scenes.length} مشاهد 3D متزامنة.`);
+    },
+    [ideas, settings, calibratedFromAccountData, showToast]
+  );
+
+  const handleCreateGrowthProduction = useCallback(
+    async (input: GrowthProductionInput) => {
+      const store = storeRef.current!;
+      const firstLine = input.script.split(/\\n+/).map((line) => line.trim()).find(Boolean) || input.title;
+      const created = createCustomIdeaRecord({
+        title: input.title,
+        pitchFormat: input.pitchFormat,
+        pillar: input.pillar,
+        cognitiveFormat: input.cognitiveFormat,
+        problemSummary: input.problemSummary,
+        tacticalSolution: input.tacticalSolution,
+        hookPreview: firstLine,
+        evidenceTier: 'فرضية إبداعية تحتاج اختباراً',
+        existingIdeas: ideas,
+        weights: settings.scoringWeights,
+        calibratedFromAccountData,
+      });
+      const parsed = parseArabicScriptToStoryboard(input.script, input.pitchFormat);
+      const basePackage = generateProductionPackage18(created, settings);
+      const production: ProductionPackage18 = {
+        ...basePackage,
+        selectedHook: parsed.scenes[0]?.voiceLine || firstLine,
+        fullVoiceoverScript: input.script,
+        scenes: parsed.scenes,
+        totalDurationSec: parsed.totalDurationSec,
+        updatedAt: Date.now(),
+      };
+      const savedIdea: IdeaRecord = {
+        ...created,
+        production,
+        status: created.scoring.tacticalGate.passed ? 'جاهز للإنتاج' : 'يحتاج مراجعة تكتيكية',
+      };
+      await store.putIdea(savedIdea);
+      setIdeas((previous) => [savedIdea, ...previous]);
+      setSelectedIdeaId(savedIdea.id);
+      setActiveTab('renderer');
+      showToast('تم إرسال فكرة Growth OS إلى المخرج الواحد وإنشاء حزمة المشاهد للمراجعة.');
     },
     [ideas, settings, calibratedFromAccountData, showToast]
   );
@@ -977,6 +1023,21 @@ export const MaydanFactoryShell: React.FC = () => {
                 onSelectIdea={(idea) => setSelectedIdeaId(idea.id)}
                 onOpenStudio={(idea) => void ensureProductionAndNavigate(idea, 'studio')}
                 onOpenRenderer={(idea) => void ensureProductionAndNavigate(idea, 'renderer')}
+                onNotify={showToast}
+              />
+            ) : activeTab === 'growth' ? (
+              <GrowthOSView
+                logs={performanceLogs}
+                ideas={ideas}
+                language={reelLanguage}
+                onOpenPerformance={() => setActiveTab('performance')}
+                onImportLogs={async (importedLogs) => {
+                  const store = storeRef.current!;
+                  await Promise.all(importedLogs.map((log) => store.putPerformance(log)));
+                  setPerformanceLogs((previous) => [...importedLogs, ...previous]);
+                  showToast('تم حفظ ' + importedLogs.length + ' ريلز مستوردة في ذاكرة الأداء.');
+                }}
+                onCreateProduction={handleCreateGrowthProduction}
                 onNotify={showToast}
               />
             ) : (
