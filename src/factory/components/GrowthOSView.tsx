@@ -99,11 +99,6 @@ function downloadText(filename: string, text: string, mimeType: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-function localDateTimeValue(date = new Date()): string {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
-}
-
 function numberText(value: number): string {
   return Math.round(value).toLocaleString('en-US');
 }
@@ -158,6 +153,10 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const benchmarks = useMemo(() => analyzeAccountPerformance(logs), [logs]);
+  const classifiedBenchmarks = useMemo(
+    () => analyzeAccountPerformance(logs.filter((log) => !log.retentionCurveNote.startsWith('مستورد من CSV'))),
+    [logs]
+  );
   const account = useMemo(() => summarizeGrowthAccount(logs), [logs]);
   const selected = queue.find((item) => item.id === selectedId) ?? queue[0] ?? null;
 
@@ -200,10 +199,10 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
     setIsGenerating(true);
     setActionError('');
     try {
-      const winningPillars = benchmarks.bestPillars.slice(0, 3)
+      const winningPillars = classifiedBenchmarks.bestPillars.slice(0, 3)
         .map((item) => PILLAR_LABELS[item.pillar] + ' (' + item.avgPerformanceIndex + 'x / ' + item.count + ' ريلز)')
         .join('، ') || 'لا توجد بيانات كافية؛ اختر موضوعاً تكتيكياً دائماً دون ادعاء وجود نمط رابح';
-      const winningHooks = benchmarks.bestHookPatterns.slice(0, 3)
+      const winningHooks = classifiedBenchmarks.bestHookPatterns.slice(0, 3)
         .map((item) => item.pattern + ' (' + item.avgPerformanceIndex + 'x)')
         .join('، ') || 'لا يوجد نمط هوك مثبت بعد';
       const topTopics = rankedLogs.slice(0, 8).map((item) => item.log.title).join(' | ') || 'لا توجد عناوين منشورة مسجلة';
@@ -222,6 +221,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
         'بيانات الحساب الحقيقية: ' + account.totalReels + ' ريلز، ' + account.totalViews + ' مشاهدة إجمالية، متوسط المشاهدة ' + benchmarks.avgWatchTimeSec + ' ثانية، متوسط نسبة المشاهدة ' + benchmarks.avgWatchRatioPct + '%، معدل المشاركة ' + benchmarks.avgShareRatePct + '%، معدل الحفظ ' + benchmarks.avgSaveRatePct + '%.',
         'أفضل محاور الحساب حسب سجلاتنا: ' + winningPillars + '.',
         'أفضل أنماط الهوك المسجلة: ' + winningHooks + '.',
+        'عدد الأفكار المحفوظة في البنك: ' + ideas.length + '.',
         'عناوين منشورة لتجنب إعادة تدويرها: ' + topTopics + '.',
         'إذا لم توجد بيانات كافية، صرّح في rationale أن الفكرة فرضية تحتاج اختباراً.',
       ].join('\n');
@@ -286,8 +286,12 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
       if (imported.length === 0) {
         throw new Error('لم أجد صفوفاً صالحة. تأكد أن CSV يحتوي عمود Views أو المشاهدات مع قيم أكبر من صفر.');
       }
-      await onImportLogs(imported);
-      setImportMessage('تم استيراد ' + imported.length + ' ريلز. تم وضع تصنيف تكتيكي افتراضي للمحاور والهوكات غير الموجودة في ملف CSV؛ راجعها قبل الاعتماد على هذه المقارنات.');
+      const signature = (log: PerformanceLog) => [log.title.trim().toLowerCase(), log.publishedAt, log.views].join('|');
+      const existing = new Set(logs.map(signature));
+      const fresh = imported.filter((log) => !existing.has(signature(log)));
+      if (fresh.length === 0) throw new Error('كل الصفوف الصالحة موجودة مسبقاً؛ لم أكرر استيرادها.');
+      await onImportLogs(fresh);
+      setImportMessage('تم استيراد ' + fresh.length + ' ريلز، وتجاوز ' + (imported.length - fresh.length) + ' صفاً مكرراً. تم وضع تصنيف تكتيكي افتراضي للمحاور والهوكات غير الموجودة في ملف CSV؛ راجعها قبل الاعتماد على هذه المقارنات.');
       onNotify('اكتمل استيراد بيانات Metricool إلى ذاكرة الأداء.');
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : String(error));
@@ -306,6 +310,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
     const input: GrowthProductionInput = {
       title: selected.title,
       script: selected.script,
+      hook: selected.hook,
       pillar: selected.pillar,
       pitchFormat: selected.pitchFormat,
       hookPattern: selected.hookPattern,
@@ -434,7 +439,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
             </section>
             <section className="rounded-xl border border-white/[0.08] bg-[#121821] p-4 space-y-3">
               <h2 className="flex items-center gap-2 text-sm font-extrabold"><Lightbulb className="h-4 w-4 text-[#D4AF37]" /> لوحة القرار</h2>
-              <p className="text-xs leading-6 text-[#CBD5E1]">{benchmarks.winningPrincipleSummary}</p>
+              <p className="text-xs leading-6 text-[#CBD5E1]">{classifiedBenchmarks.winningPrincipleSummary}</p>
               <div className="grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-3">
                 <div><p className="text-[10px] text-[#94A3B8]">مسودات تنتظر</p><p className="text-xl font-black text-[#F4F5F7]">{queuePending}</p></div>
                 <div><p className="text-[10px] text-[#94A3B8]">موافق عليها/مجدولة</p><p className="text-xl font-black text-[#D4AF37]">{approvedCount}</p></div>
@@ -458,7 +463,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <section className="rounded-xl border border-white/[0.08] bg-[#121821] p-4 space-y-3">
             <h2 className="text-sm font-extrabold">أقوى المحاور حسب بياناتك</h2>
-            {benchmarks.bestPillars.length === 0 ? <p className="text-xs text-[#94A3B8]">أضف سجلات أداء أولاً.</p> : benchmarks.bestPillars.map((row) => (
+            {classifiedBenchmarks.bestPillars.length === 0 ? <p className="text-xs text-[#94A3B8]">أضف سجلات أداء أولاً.</p> : benchmarks.bestPillars.map((row) => (
               <div key={row.pillar} className="flex items-center justify-between gap-3 rounded-lg bg-[#0A0F16] p-3">
                 <div><p className="text-xs font-bold text-[#E2E8F0]">{PILLAR_LABELS[row.pillar]}</p><p className="text-[10px] text-[#64748B]">{row.count} ريلز مسجلة</p></div>
                 <b className="font-mono-tabular text-sm text-[#D4AF37]" dir="ltr">{row.avgPerformanceIndex.toFixed(2)}x</b>
@@ -467,7 +472,7 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
           </section>
           <section className="rounded-xl border border-white/[0.08] bg-[#121821] p-4 space-y-3">
             <h2 className="text-sm font-extrabold">أنماط الهوك الأفضل</h2>
-            {benchmarks.bestHookPatterns.length === 0 ? <p className="text-xs text-[#94A3B8]">أضف سجلات أداء أولاً.</p> : benchmarks.bestHookPatterns.map((row) => (
+            {classifiedBenchmarks.bestHookPatterns.length === 0 ? <p className="text-xs text-[#94A3B8]">أضف سجلات أداء أولاً.</p> : benchmarks.bestHookPatterns.map((row) => (
               <div key={row.pattern} className="flex items-center justify-between gap-3 rounded-lg bg-[#0A0F16] p-3">
                 <span className="text-xs text-[#E2E8F0]">{row.pattern}</span>
                 <b className="font-mono-tabular text-sm text-[#D4AF37]" dir="ltr">{row.avgPerformanceIndex.toFixed(2)}x</b>
@@ -476,8 +481,8 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
           </section>
           <section className="rounded-xl border border-white/[0.08] bg-[#121821] p-4 space-y-3 lg:col-span-2">
             <h2 className="text-sm font-extrabold">قواعد القرار المستخلصة</h2>
-            {benchmarks.saturatedTopics.length > 0 ? (
-              <div className="space-y-2">{benchmarks.saturatedTopics.map((topic) => (
+            {classifiedBenchmarks.saturatedTopics.length > 0 ? (
+              <div className="space-y-2">{classifiedBenchmarks.saturatedTopics.map((topic) => (
                 <p key={topic.pillar} className="rounded-lg border border-amber-400/20 bg-amber-400/[0.04] p-3 text-xs leading-6 text-amber-100">{PILLAR_LABELS[topic.pillar]}: {topic.reason}</p>
               ))}</div>
             ) : (
