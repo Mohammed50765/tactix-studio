@@ -8,7 +8,12 @@ import { assertHumanPlayerModeActive } from './modeArchitecture';
 import { buildCustomMatchFormatScenario, MATCH_FORMAT_PRESETS } from './matchFormats';
 import { computeIncomingBallLaunch, IncomingBallKind, MOTION_LAB_ACTION_BY_ID } from './motionLabActions';
 import { MovementController } from './movementController';
-import { buildPerformanceSnapshot, fillFootIkActorPriorityOrder, PERFORMANCE_PRESETS } from './performanceProfiles';
+import {
+  buildPerformanceSnapshot,
+  fillFootIkActorPriorityOrder,
+  PERFORMANCE_PRESETS,
+  resolveEffectiveMaxIkActors,
+} from './performanceProfiles';
 import { exportHumanMotion3DVideo, Human3DExportResult } from './productionExporter';
 import {
   createScenarioCoopRuntimeState,
@@ -577,7 +582,9 @@ export class HumanMotionEngine {
       this.syncBroadcastEffectsAndBadges(this.scenarioEngine.getCurrentTimeSec(), ballState);
       return;
     }
-    const maxIk = this.footIkEnabled ? PERFORMANCE_PRESETS[this.performancePreset].maxIkActors : 0;
+    const maxIk = this.footIkEnabled
+      ? resolveEffectiveMaxIkActors(this.performancePreset, this.isExportingVideo)
+      : 0;
     const ballOwner = ballState.ownerActorId;
     const ballPos = this.footIkBallPosition;
     ballPos.x = ballState.x;
@@ -1346,6 +1353,8 @@ export class HumanMotionEngine {
     this.sceneManager.setAspectMode(exportAspect, this.computeCameraFocusPoint());
     this.sceneManager.engine.resize();
     this.sceneManager.suspendLiveRenderLoop();
+    // Preview may be mobile-optimized; offline export temporarily restores desktop scene quality.
+    this.sceneManager.applyPerformancePreset('high');
 
     // Freeze live Babylon animation groups so scene.render() never advances wall-clock time
     for (const actor of this.actors) {
@@ -1599,6 +1608,7 @@ export class HumanMotionEngine {
         this.cameraPreset = savedPreview.cameraPreset;
         this.sceneManager.setAspectMode(savedPreview.aspectMode);
         this.sceneManager.restoreSizeAfterExport();
+        this.sceneManager.applyPerformancePreset(this.performancePreset);
         this.sceneManager.restoreCameraSnapshot(savedPreview.cameraSnap);
         this.syncFootIkBudgetAndDiagnostics(true);
         this.refreshDiagnosticsSnapshot();
