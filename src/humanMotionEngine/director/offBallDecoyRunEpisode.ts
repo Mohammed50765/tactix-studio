@@ -159,7 +159,7 @@ export function buildOffBallDecoyRunEpisode(options?: {
     { id: 'decoy_pull_arrow', kind: 'arrow', startSec: 6, endSec: 11.2, fromActorId: 'home_st_9', toX: -6.0, toZ: 12.2, tone: 'gold' },
     { id: 'decoy_marker_arrow', kind: 'arrow', startSec: 7.15, endSec: 11.2, fromActorId: 'away_cb_4', toX: -5.0, toZ: 12.8, tone: 'crimson' },
     { id: 'decoy_run_arrow', kind: 'arrow', startSec: 16.5, endSec: 22.5, fromActorId: 'home_rw_11', toX: 1.0, toZ: 16.0, tone: 'emerald' },
-    { id: 'decoy_pass_arrow', kind: 'arrow', startSec: 22.1, endSec: 25.5, fromActorId: 'home_rw_11', toX: 1.0, toZ: 16.0, tone: 'gold' },
+    { id: 'decoy_pass_arrow', kind: 'arrow', startSec: 20.0, endSec: 23.5, fromActorId: 'home_rw_11', toX: 1.0, toZ: 16.0, tone: 'gold' },
   ];
 
   const audioCues: SceneGraphAudioCue[] = [
@@ -173,8 +173,7 @@ export function buildOffBallDecoyRunEpisode(options?: {
       gain: 1,
     })),
     { id: 'decoy_freeze_whistle', timeSec: 11.2, kind: 'whistle', label: 'Tactical freeze', gain: 0.3 },
-    { id: 'decoy_pass_one', timeSec: 17.8, kind: 'pass-kick', label: 'Midfield link', gain: 0.42 },
-    { id: 'decoy_pass_two', timeSec: 20.1, kind: 'pass-kick', label: 'Through ball', gain: 0.46 },
+    { id: 'decoy_pass_two', timeSec: 20.0, kind: 'pass-kick', label: 'Through ball', gain: 0.46 },
     { id: 'decoy_shot', timeSec: 24.6, kind: 'shot-strike', label: 'Finish', gain: 0.58 },
     { id: 'decoy_crowd', timeSec: 26.3, kind: 'crowd-swell', label: 'Goal atmosphere', gain: 0.32 },
   ];
