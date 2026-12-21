@@ -864,6 +864,8 @@ export const MaydanFactoryShell: React.FC = () => {
             })}
           </nav>
 
+          <div className="mt-4 space-y-2">
+            <div
               data-testid="shell-version-badge"
               dir="ltr"
               className="px-2 py-1 text-[10px] font-mono text-[#64748B] flex items-center justify-between gap-2"
