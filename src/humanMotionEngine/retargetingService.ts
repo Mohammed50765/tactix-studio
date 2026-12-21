@@ -211,13 +211,14 @@ export function retargetAnimationLibraryToAvatar(params: {
       groundReferenceVerticalAxis: 'Y',
     });
 
+    // Count genuine retargeting omissions before intentionally removing source-rig scale keys.
+    const afterRetargetTracks = retargeted.targetedAnimations.length;
+    if (beforeTracks > afterRetargetTracks) {
+      unmappedTracksCount += beforeTracks - afterRetargetTracks;
+    }
     // Source-rig scale keys must never overwrite the target athlete's rest proportions.
     stripRetargetedSkeletonScaleTracks(retargeted, targetSkeleton);
     retargeted.stop();
-    const afterTracks = retargeted.targetedAnimations.length;
-    if (beforeTracks > afterTracks) {
-      unmappedTracksCount += beforeTracks - afterTracks;
-    }
 
     // Also inspect source group's non-mapped `root` node horizontal displacement for provenance honesty
     let sourceRootTravelM = 0;
