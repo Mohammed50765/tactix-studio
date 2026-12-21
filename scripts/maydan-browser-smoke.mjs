@@ -355,13 +355,31 @@ try {
     ]);
   }
 
+  const loopSsimOutput = run("ffmpeg", [
+    "-hide_banner", "-i", exportPath,
+    "-filter_complex",
+    "[0:v]split=2[first_src][last_src];" +
+      "[first_src]select='eq(n,0)',setpts=N/FRAME_RATE/TB[first];" +
+      "[last_src]select='eq(n,455)',setpts=N/FRAME_RATE/TB[last];" +
+      "[first][last]ssim",
+    "-frames:v", "1",
+    "-f", "null", "-",
+  ]);
+  const loopSsimMatch = loopSsimOutput.match(/All:([0-9.]+)/);
+  assert.ok(loopSsimMatch, "FFmpeg could not compute first/last loop-frame SSIM.");
+  const loopFrameSsim = Number(loopSsimMatch[1]);
+  assert.ok(
+    loopFrameSsim >= 0.95,
+    "Loop cut is visibly discontinuous: first/last frame SSIM " + loopFrameSsim + " is below 0.95."
+  );
+
   assert.equal(browserErrors.length, 0,
     "Browser console/runtime errors:\n" + browserErrors.join("\n"));
   assert.equal(httpErrors.length, 0,
     "Same-origin HTTP errors:\n" + httpErrors.join("\n"));
 
   console.log(JSON.stringify({
-    browser: "Chromium headless + SwiftShader",
+    browser: "Google Chrome headless + SwiftShader",
     render: renderDiagnostics,
     mobileCanvas: { width: Math.round(mobileCanvas.width), height: Math.round(mobileCanvas.height) },
     export: {
@@ -376,6 +394,7 @@ try {
       audioCodec: audio.codec_name,
       meanVolumeDb,
     },
+    loopFrameSsim,
     browserErrors: browserErrors.length,
     sameOriginHttpErrors: httpErrors.length,
     screenshots: [
