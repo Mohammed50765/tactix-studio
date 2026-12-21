@@ -55,6 +55,7 @@ import { applyTeamAthleticKitFinish } from './characterRegistry';
 import { createProceduralFootballerRig } from './proceduralFootballRig';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { MovementController } from './movementController';
+import { resolveShortestCameraAlpha } from './sceneManager';
 import {
   computePelvisDropOffset,
   createInitialFootLockState,
@@ -115,6 +116,27 @@ import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { computeDeterministicTimelineSteps, FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
 import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
+
+test('Cinematic camera presets transition on the shortest orbit arc, including after multiple user revolutions', () => {
+  const rad = (degrees: number) => (degrees * Math.PI) / 180;
+  const current = rad(179);
+  const wrappedTarget = rad(-179);
+  const wrappedResolved = resolveShortestCameraAlpha(current, wrappedTarget);
+  const wrappedDelta = wrappedResolved - current;
+
+  assert.ok(Math.abs(wrappedDelta - rad(2)) < 1e-10,
+    'Crossing the -π / +π seam should move two degrees, not 358 degrees');
+
+  const orbitedCurrent = 8 * Math.PI + rad(170);
+  const presetTarget = rad(-170);
+  const resolvedAfterOrbit = resolveShortestCameraAlpha(orbitedCurrent, presetTarget);
+  const orbitDelta = resolvedAfterOrbit - orbitedCurrent;
+  assert.ok(Math.abs(orbitDelta - rad(20)) < 1e-10,
+    'A user-orbited camera should return to a preset by the nearest equivalent angle');
+
+  assert.equal(resolveShortestCameraAlpha(Number.NaN, 1.25), 1.25);
+  assert.equal(resolveShortestCameraAlpha(2.5, Number.POSITIVE_INFINITY), 2.5);
+});
 
 test('CMU BVH in-flight cache shares concurrent downloads/parses and retries after a rejected load', async () => {
   const cache = new Map<string, Promise<number>>();
