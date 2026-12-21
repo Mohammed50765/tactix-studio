@@ -288,7 +288,12 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
       }
       const signature = (log: PerformanceLog) => [log.title.trim().toLowerCase(), log.publishedAt, log.views].join('|');
       const existing = new Set(logs.map(signature));
-      const fresh = imported.filter((log) => !existing.has(signature(log)));
+      const fresh = imported.filter((log) => {
+        const key = signature(log);
+        if (existing.has(key)) return false;
+        existing.add(key);
+        return true;
+      });
       if (fresh.length === 0) throw new Error('كل الصفوف الصالحة موجودة مسبقاً؛ لم أكرر استيرادها.');
       await onImportLogs(fresh);
       setImportMessage('تم استيراد ' + fresh.length + ' ريلز، وتجاوز ' + (imported.length - fresh.length) + ' صفاً مكرراً. تم وضع تصنيف تكتيكي افتراضي للمحاور والهوكات غير الموجودة في ملف CSV؛ راجعها قبل الاعتماد على هذه المقارنات.');
@@ -318,8 +323,17 @@ export const GrowthOSView: React.FC<GrowthOSViewProps> = ({
       problemSummary: lines[1] || selected.hook,
       tacticalSolution: lines[lines.length - 1] || selected.script,
     };
-    await onCreateProduction(input);
-    updateSelected({ status: 'production' });
+    setQueue((current) => current.map((item) =>
+      item.id === selected.id ? { ...item, status: 'production', updatedAt: Date.now() } : item
+    ));
+    try {
+      await onCreateProduction(input);
+    } catch (error) {
+      setQueue((current) => current.map((item) =>
+        item.id === selected.id ? { ...item, status: 'approved', updatedAt: Date.now() } : item
+      ));
+      throw error;
+    }
   };
 
   const exportQueue = () => {
