@@ -246,7 +246,7 @@ export class MovementController {
     if (ballNode) {
       ballNode.position.set(this.snapshot.ballX, this.snapshot.ballY, this.snapshot.ballZ);
       const ballSpeed = Math.hypot(this.snapshot.ballVx, this.snapshot.ballVz);
-      if (ballSpeed > 0.1 && !this.paused) {
+      if (ballSpeed > 0.1 && safeDtSec > 0 && !this.paused) {
         ballNode.rotate(
           ballNode.forward,
           (ballSpeed / 0.115) * safeDtSec * 0.35
