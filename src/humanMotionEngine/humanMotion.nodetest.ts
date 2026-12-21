@@ -93,6 +93,7 @@ import {
   buildDeterministicExportSchedule,
   computeExportFrameTimestampUs,
   resolveHuman3DExportDimensions,
+  resolveExportVideoBitrate,
   waitForExportDelay,
 } from './productionExporter';
 import {
@@ -117,6 +118,13 @@ import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { computeDeterministicTimelineSteps, FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
 import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
+
+test('60fps video export increases encoder bitrate to preserve per-frame quality', () => {
+  assert.equal(resolveExportVideoBitrate(8_000_000, 30), 8_000_000);
+  assert.equal(resolveExportVideoBitrate(8_000_000, 60), 12_000_000);
+  assert.equal(resolveExportVideoBitrate(5_000_000, 60), 7_500_000);
+  assert.equal(resolveExportVideoBitrate(Number.NaN, 60), 12_000_000);
+});
 
 test('Cinematic camera presets transition on the shortest orbit arc, including after multiple user revolutions', () => {
   const rad = (degrees: number) => (degrees * Math.PI) / 180;
