@@ -16,6 +16,39 @@ import {
 } from './retargetingMath';
 import { ClipProvenanceMetadata, RetargetingReport } from './types';
 
+/**
+ * Cross-rig animation libraries often export constant per-bone scale channels.
+ * Those values belong to the SOURCE rig's rest proportions; applying them to a
+ * different target skeleton can squash/stretch limbs even when the source keys
+ * never animate their scale. Keep the target rig's authored rest scales instead.
+ *
+ * Only skeleton bone targets are filtered. The character wrapper/root scale remains
+ * untouched so world-size normalization continues to work.
+ */
+export function stripRetargetedSkeletonScaleTracks(
+  group: AnimationGroup,
+  targetSkeleton: Skeleton
+): number {
+  const skeletonTargets = new Set<unknown>();
+  for (const bone of targetSkeleton.bones) {
+    skeletonTargets.add(bone);
+    if (bone._linkedTransformNode) skeletonTargets.add(bone._linkedTransformNode);
+  }
+
+  let removed = 0;
+  for (let i = group.targetedAnimations.length - 1; i >= 0; i--) {
+    const targeted = group.targetedAnimations[i];
+    if (
+      targeted?.animation.targetProperty === 'scaling' &&
+      skeletonTargets.has(targeted.target)
+    ) {
+      group.targetedAnimations.splice(i, 1);
+      removed++;
+    }
+  }
+  return removed;
+}
+
 export interface CuratedClipSpec {
   sourceClipName: string;
   targetClipName: string;
@@ -178,6 +211,8 @@ export function retargetAnimationLibraryToAvatar(params: {
       groundReferenceVerticalAxis: 'Y',
     });
 
+    // Source-rig scale keys must never overwrite the target athlete's rest proportions.
+    stripRetargetedSkeletonScaleTracks(retargeted, targetSkeleton);
     retargeted.stop();
     const afterTracks = retargeted.targetedAnimations.length;
     if (beforeTracks > afterTracks) {
