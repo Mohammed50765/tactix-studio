@@ -117,6 +117,17 @@ export const PERFORMANCE_PRESETS: Record<PerformanceQualityPreset, PerformancePr
   },
 };
 
+/**
+ * Offline renders can spend additional CPU/GPU time per frame, so they use the
+ * desktop-quality actor budget even when the interactive preview is mobile-tuned.
+ */
+export function resolveEffectiveMaxIkActors(
+  previewPreset: PerformanceQualityPreset,
+  isExporting: boolean
+): number {
+  return PERFORMANCE_PRESETS[isExporting ? 'high' : previewPreset].maxIkActors;
+}
+
 export function resolveHardwareScalingLevel(
   preset: PerformanceQualityPreset,
   devicePixelRatio = 1
