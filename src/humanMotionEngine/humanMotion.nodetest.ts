@@ -1245,6 +1245,41 @@ test('Phase 2 — RuntimeFootIKSolver pause idempotency, glTF negative-scale roo
     assert.equal(onDiag.enabled, true);
     assert.equal(onDiag.solverStatus, 'active');
 
+    // 5. Invalid terrain samples (NaN and thrown errors) must not contaminate the rig pose.
+    const solveWithInvalidGroundSampler = (sampler: () => number) => {
+      solver.setGroundHeightSampler(sampler);
+      return solver.solvePostAnimation({
+        dtSec: 0.016,
+        headingDeg: 25.8,
+        speedMps: 0,
+        turnRateDegPerSec: 0,
+        isBraking: false,
+        skeleton,
+      });
+    };
+
+    const nanGroundDiag = solveWithInvalidGroundSampler(() => Number.NaN);
+    assert.equal(nanGroundDiag.solverStatus, 'active');
+    assert.equal(nanGroundDiag.solverErrorCount, 0);
+    assert.ok(Number.isFinite(hips.position.y), 'NaN ground height must not poison pelvis position');
+    assert.ok(
+      [lHip, lKnee, lFoot, rHip, rKnee, rFoot].every((node) =>
+        [node.position.x, node.position.y, node.position.z].every(Number.isFinite) &&
+        node.rotationQuaternion !== null &&
+        [node.rotationQuaternion.x, node.rotationQuaternion.y, node.rotationQuaternion.z, node.rotationQuaternion.w].every(Number.isFinite)
+      ),
+      'NaN ground height must leave all leg transforms finite'
+    );
+
+    const thrownGroundDiag = solveWithInvalidGroundSampler(() => {
+      throw new Error('terrain sampler unavailable');
+    });
+    assert.equal(thrownGroundDiag.solverStatus, 'active');
+    assert.equal(thrownGroundDiag.solverErrorCount, 0);
+    assert.ok(Number.isFinite(hips.position.y), 'Thrown terrain sampler must preserve finite pelvis position');
+
+    solver.setGroundHeightSampler(() => 0);
+
     diagCollector.setFootIKState({
       footIK: onDiag,
       actors: [],
