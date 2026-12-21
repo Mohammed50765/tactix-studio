@@ -781,7 +781,7 @@ export const MaydanFactoryShell: React.FC = () => {
             </span>
           </button>
 
-          {/* Zone 2: Active Brand Pack Quick Switcher + Language + Settings */}
+          {/* Language + Settings */}
           <div className="flex items-center gap-2">
 
             <BilingualToggle value={reelLanguage} onChange={setReelLanguage} />
