@@ -136,7 +136,7 @@ function numberFromCell(value: string | undefined): number {
 
 function secondsFromCell(value: string | undefined): number {
   if (!value) return 0;
-  const time = value.trim().match(/^(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?:\\.(\\d+))?$/);
+  const time = value.trim().match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d+))?$/);
   if (!time) return numberFromCell(value);
   const hours = Number(time[1] ?? 0);
   const minutes = Number(time[2] ?? 0);
