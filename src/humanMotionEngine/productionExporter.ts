@@ -714,6 +714,7 @@ export async function exportHumanMotion3DVideo(
     recorderStarted = true;
     throwIfExportCancelled(options.signal);
     const captureStartedAtMs = performance.now();
+    const recorderDeadlineMs = captureStartedAtMs + Math.max(90_000, durationSec * 4_000 + 30_000);
     if (audioSource && audioBuffer) {
       try {
         const clipDuration = Math.min(durationSec, audioBuffer.duration);
@@ -730,6 +731,9 @@ export async function exportHumanMotion3DVideo(
     for (let i = 0; i < totalFrames; i++) {
       throwIfExportCancelled(options.signal);
       if (recorderError) throw recorderError;
+      if (performance.now() > recorderDeadlineMs) {
+        throw new Error(`MediaRecorder fallback exceeded its ${Math.round((recorderDeadlineMs - captureStartedAtMs) / 1000)}s recording budget.`);
+      }
       renderDeterministic(i);
       blitCanvasCover(options.canvas, ctx, width, height);
       if (options.renderOverlay) {
@@ -747,7 +751,7 @@ export async function exportHumanMotion3DVideo(
     }
 
     recorder.stop();
-    await stopped;
+    await withExportOperationTimeout(stopped, 10_000, 'MediaRecorder stop event');
     throwIfExportCancelled(options.signal);
     recorderStarted = false;
     if (recorderError) throw recorderError;
@@ -760,7 +764,11 @@ export async function exportHumanMotion3DVideo(
           // Continue cleanup even if the recorder is already stopping.
         }
       }
-      await stopped;
+      await withExportOperationTimeout(
+        stopped,
+        10_000,
+        'MediaRecorder cleanup stop event'
+      ).catch(() => undefined);
     }
     try {
       audioSource?.stop();

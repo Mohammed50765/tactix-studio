@@ -321,11 +321,12 @@ export class AnimationController {
       );
     }
     if (state === 'jockey') {
+      // If no dedicated jockey clip exists and there is no lateral input, do not
+      // invent leftward travel. A neutral walk/jog/idle fallback is biomechanically safer.
       return (
-        this.clips.find((c) => c.mappedState === 'strafe_left') ??
         this.clips.find((c) => c.mappedState === 'walk') ??
         this.clips.find((c) => c.mappedState === 'jog') ??
-        this.clips[0] ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
         null
       );
     }

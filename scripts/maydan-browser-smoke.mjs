@@ -280,16 +280,21 @@ try {
   await exportButton.waitFor({ state: "visible", timeout: 30000 });
   assert.equal(await exportButton.isEnabled(), true, "The real 3D export button stayed disabled after engine readiness.");
 
-  const downloadPromise = page.waitForEvent("download", { timeout: 480000 });
+  const exportTimeoutMs = 360000;
+  const downloadPromise = page.waitForEvent("download", { timeout: exportTimeoutMs })
+    .then((download) => ({ kind: "download", download }));
+  const exportErrorPromise = page.waitForFunction(() => {
+    const errorBanner = document.querySelector('[data-testid="export-3d-error"]');
+    return Boolean(errorBanner && (errorBanner.textContent || "").trim());
+  }, null, { timeout: exportTimeoutMs }).then(() => ({ kind: "error" }));
+
   await exportButton.click();
-  let download;
-  try {
-    download = await downloadPromise;
-  } catch (error) {
+  const exportOutcome = await Promise.race([downloadPromise, exportErrorPromise]);
+  if (exportOutcome.kind === "error") {
     const exportError = await page.locator('[data-testid="export-3d-error"]').textContent().catch(() => "");
-    throw new Error("15.2-second browser export did not produce a downloadable file. " +
-      String(error) + " " + (exportError || ""));
+    throw new Error("15.2-second browser export failed before download: " + (exportError || "unspecified export error"));
   }
+  const download = exportOutcome.download;
 
   const filename = download.suggestedFilename();
   const exportPath = join(artifactDir, filename);

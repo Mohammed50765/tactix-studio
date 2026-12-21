@@ -581,7 +581,11 @@ export class CharacterActor {
 
       const curLoc = this.agentState.locomotionState;
       const isSpecialStance =
-        curLoc === 'jockey' || curLoc === 'backward' || curLoc === 'shield';
+        curLoc === 'jockey' ||
+        curLoc === 'backward' ||
+        curLoc === 'shield' ||
+        curLoc === 'strafe_left' ||
+        curLoc === 'strafe_right';
       if (!isSpecialStance) {
         const nextLoc =
           this.agentState.speedMps < 0.25
