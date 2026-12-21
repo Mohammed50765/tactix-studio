@@ -166,11 +166,12 @@ export const AutonomousDirectorPanel: React.FC<AutonomousDirectorPanelProps> = (
       if (engineRef.current.getState().diagnostics.actors.length === 0) {
         throw new Error(isEn ? 'The episode preview did not load any players.' : 'لم يتم تحميل اللاعبين في معاينة الحلقة.');
       }
+      setSavedProjects(saveDirectorProject(qc.graph));
       setSelectedBeatIdx(0);
       setStage('edit');
       setStatusMessage(
         qc.report.passed
-          ? (isEn ? 'Off-ball decoy episode loaded. Review the 3D scene, run QC, then export.' : 'تم تحميل الحلقة. راجع المشهد ثلاثي الأبعاد ثم افحص الجودة وصدّر الفيديو.')
+          ? (isEn ? 'Off-ball decoy episode loaded and saved in the Director Library. Review, then export.' : 'تم تحميل الحلقة وحفظها في مكتبة المخرج. راجع المشهد ثم صدّر الفيديو.')
           : (isEn ? 'Episode loaded with QC warnings. Review the report before export.' : 'تم تحميل الحلقة مع ملاحظات فحص الجودة. راجع التقرير قبل التصدير.')
       );
     } catch (err) {
