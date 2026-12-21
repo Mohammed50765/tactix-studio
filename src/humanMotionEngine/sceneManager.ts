@@ -59,6 +59,37 @@ export function resolveShortestCameraAlpha(currentAlpha: number, targetAlpha: nu
   return safeCurrent + delta;
 }
 
+/**
+ * Adds a small velocity-based composition lead without allowing the camera to drift
+ * too far ahead of the action. Invalid motion data safely resolves to the current point.
+ */
+export function resolveCameraLookAhead(
+  position: { x: number; z: number },
+  velocity: { x: number; z: number },
+  leadTimeSec: number,
+  maxLeadDistanceM = 2.6
+): { x: number; z: number } {
+  const safeX = Number.isFinite(position.x) ? position.x : 0;
+  const safeZ = Number.isFinite(position.z) ? position.z : 0;
+  const safeLeadTime = Number.isFinite(leadTimeSec)
+    ? Math.max(0, Math.min(0.65, leadTimeSec))
+    : 0;
+  const safeMaxLead = Number.isFinite(maxLeadDistanceM)
+    ? Math.max(0, Math.min(8, maxLeadDistanceM))
+    : 0;
+  let leadX = Number.isFinite(velocity.x) ? velocity.x * safeLeadTime : 0;
+  let leadZ = Number.isFinite(velocity.z) ? velocity.z * safeLeadTime : 0;
+  const leadDistance = Math.hypot(leadX, leadZ);
+
+  if (leadDistance > safeMaxLead && leadDistance > 0) {
+    const scale = safeMaxLead / leadDistance;
+    leadX *= scale;
+    leadZ *= scale;
+  }
+
+  return { x: safeX + leadX, z: safeZ + leadZ };
+}
+
 export function computeCameraFovForAspect(aspectMode: '16:9' | '9:16'): number {
   return aspectMode === '9:16' ? 1.14 : 0.80;
 }
