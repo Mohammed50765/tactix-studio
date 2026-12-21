@@ -134,6 +134,17 @@ function numberFromCell(value: string | undefined): number {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
+function secondsFromCell(value: string | undefined): number {
+  if (!value) return 0;
+  const time = value.trim().match(/^(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?:\\.(\\d+))?$/);
+  if (!time) return numberFromCell(value);
+  const hours = Number(time[1] ?? 0);
+  const minutes = Number(time[2] ?? 0);
+  const seconds = Number(time[3] ?? 0);
+  const fraction = Number(time[4] ? '0.' + time[4] : 0);
+  return hours * 3600 + minutes * 60 + seconds + fraction;
+}
+
 function cellFor(
   row: string[],
   indexes: Map<string, number>,
@@ -172,18 +183,19 @@ export function parseMetricoolCsv(input: string): PerformanceLog[] {
       'العنوان', 'اسم المنشور', 'المنشور', 'المحتوى',
     ]);
     const views = numberFromCell(cellFor(row, indexes, [
-      'views', 'video views', 'reel views', 'plays', 'visualizations', 'impressions',
+      'views', 'video views', 'reel views', 'reel plays', 'plays', 'visualizations',
       'المشاهدات', 'مشاهدات الفيديو', 'التشغيل',
     ]));
     if (views <= 0) return;
 
-    const reach = numberFromCell(cellFor(row, indexes, [
+    const reportedReach = numberFromCell(cellFor(row, indexes, [
       'reach', 'accounts reached', 'unique reach', 'الوصول', 'الحسابات التي تم الوصول اليها',
-    ])) || views;
-    const duration = numberFromCell(cellFor(row, indexes, [
+    ]));
+    const reach = reportedReach || views;
+    const duration = secondsFromCell(cellFor(row, indexes, [
       'duration', 'duration sec', 'video duration', 'length sec', 'مدة الفيديو', 'المدة بالثواني',
     ])) || 30;
-    const watchTime = numberFromCell(cellFor(row, indexes, [
+    const watchTime = secondsFromCell(cellFor(row, indexes, [
       'avg watch time', 'average watch time', 'watch time average', 'average watch duration',
       'متوسط وقت المشاهدة', 'متوسط مدة المشاهدة',
     ]));
@@ -208,13 +220,13 @@ export function parseMetricoolCsv(input: string): PerformanceLog[] {
       reach,
       avgWatchTimeSec: watchTime,
       skipRatePct: skipRaw ? Math.min(100, skip) : null,
-      retentionCurveNote: 'مستورد من CSV عبر MAYDAN Growth OS. راجع تصنيف الملعب والمحور والهوك؛ القيم الافتراضية ليست مستنتجة من Metricool.',
+      retentionCurveNote: 'مستورد من CSV عبر MAYDAN Growth OS. راجع تصنيف الملعب والمحور والهوك؛ القيم الافتراضية ليست مستنتجة من Metricool.' + (reportedReach ? '' : ' لم يتوفر الوصول في الملف؛ استُخدمت المشاهدات كبديل مؤقت، فصحّح الوصول قبل اعتماد معدلاته.'),
       shares: numberFromCell(cellFor(row, indexes, ['shares', 'share', 'مشاركات', 'المشاركات'])),
       saves: numberFromCell(cellFor(row, indexes, ['saves', 'saved', 'saves count', 'حفظ', 'عمليات الحفظ'])),
       comments: numberFromCell(cellFor(row, indexes, ['comments', 'comment', 'التعليقات'])),
       likes: numberFromCell(cellFor(row, indexes, ['likes', 'like', 'الإعجابات', 'اعجابات'])),
       newFollows: numberFromCell(cellFor(row, indexes, [
-        'new followers', 'followers gained', 'follows', 'followers', 'متابعون جدد', 'متابعين جدد',
+        'new followers', 'followers gained', 'follows', 'متابعون جدد', 'متابعين جدد',
       ])),
       publishedAt: normalizePublishedDate(date),
       createdAt: Date.now() + rowIndex,
