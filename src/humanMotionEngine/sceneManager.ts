@@ -44,6 +44,21 @@ export interface SceneManagerCallbacks {
  * Portrait (9:16) widens vertical FOV to 1.12 rad (~64°) so horizontal FOV shows ~20.8m
  * at broadcast radius 29.5m without cropping wide wingers or strikers.
  */
+/**
+ * Resolves an equivalent target alpha on the shortest angular arc.
+ * ArcRotateCamera.alpha can accumulate beyond +/- 2π after user orbit input;
+ * interpolating directly to a preset angle can otherwise spin almost a full turn.
+ */
+export function resolveShortestCameraAlpha(currentAlpha: number, targetAlpha: number): number {
+  const safeCurrent = Number.isFinite(currentAlpha) ? currentAlpha : 0;
+  const safeTarget = Number.isFinite(targetAlpha) ? targetAlpha : safeCurrent;
+  const delta = Math.atan2(
+    Math.sin(safeTarget - safeCurrent),
+    Math.cos(safeTarget - safeCurrent)
+  );
+  return safeCurrent + delta;
+}
+
 export function computeCameraFovForAspect(aspectMode: '16:9' | '9:16'): number {
   return aspectMode === '9:16' ? 1.14 : 0.80;
 }
@@ -797,6 +812,7 @@ export class SceneManager {
     if (smoothTransition && !isLargeArchitecturalJump) {
       this.cameraGoal = {
         ...angles,
+        alpha: resolveShortestCameraAlpha(this.camera.alpha, angles.alpha),
         startAlpha: this.camera.alpha,
         startBeta: this.camera.beta,
         startRadius: this.camera.radius,
