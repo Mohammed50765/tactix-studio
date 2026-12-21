@@ -22,8 +22,8 @@ testCase('Growth OS summarizes account totals using reach as the rate denominato
 
 testCase('Metricool CSV parser maps common English columns and keeps neutral taxonomy defaults', () => {
   const rows = parseMetricoolCsv(
-    'Post title,Views,Reach,Shares,Saves,Comments,Likes,New followers,Average watch time,Date\n' +
-    '"The hidden run",12000,10000,300,450,42,900,85,18,2026-12-01'
+    'Post title,Views,Reach,Shares,Saves,Comments,Likes,New followers,Average watch time,Duration,Date\n' +
+    '"The hidden run",12000,10000,300,450,42,900,85,00:00:18,00:00:32,2026-12-01'
   );
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.title, 'The hidden run');
@@ -31,6 +31,8 @@ testCase('Metricool CSV parser maps common English columns and keeps neutral tax
   assert.equal(rows[0]!.shares, 300);
   assert.equal(rows[0]!.saves, 450);
   assert.equal(rows[0]!.newFollows, 85);
+  assert.equal(rows[0]!.avgWatchTimeSec, 18);
+  assert.equal(rows[0]!.durationSec, 32);
   assert.equal(rows[0]!.pillar, 'off_ball');
   assert.match(rows[0]!.retentionCurveNote, /القيم الافتراضية/);
 });
