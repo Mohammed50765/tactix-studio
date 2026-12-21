@@ -18,7 +18,7 @@ import { VERIFIED_CMU_MOCAP_CLIPS } from './animationLibrary';
 import { AnimationController } from './animationController';
 import { parseBvhText } from './bvhParser';
 import { retargetParsedBvhToSkeleton } from './bvhRetargeter';
-import { applyTeamAthleticKitFinish } from './characterRegistry';
+import { applyTeamAthleticKitFinish, MAYDAN_FACELESS_SKIN_COLOR } from './characterRegistry';
 import { compileSceneGraphToScenario, TacticalSceneGraph } from './director/sceneGraph';
 import { buildAllViralReelEpisodes } from './director/viralReelsEpisodes';
 import { computeFootballMotionPose } from './footballMotionMath';
@@ -159,9 +159,19 @@ test('broadcastOverhaul: Home kit keeps pure white albedoColor multiplier with b
 
     for (const mesh of meshes) {
       const mat = mesh.material as PBRMaterial;
-      assert.equal(mat.albedoColor.r, 1, `${mat.name} albedoColor.r must be 1`);
-      assert.equal(mat.albedoColor.g, 1, `${mat.name} albedoColor.g must be 1`);
-      assert.equal(mat.albedoColor.b, 1, `${mat.name} albedoColor.b must be 1`);
+      if (mat.name.includes('body_porcelain')) {
+        assert.equal(
+          mat.albedoColor.toHexString().toUpperCase(),
+          MAYDAN_FACELESS_SKIN_COLOR,
+          'Faceless body must use the matte natural skin tint'
+        );
+        assert.equal(mat.roughness, 0.82);
+        assert.equal(mat.metallic, 0);
+      } else {
+        assert.equal(mat.albedoColor.r, 1, `${mat.name} albedoColor.r must be 1`);
+        assert.equal(mat.albedoColor.g, 1, `${mat.name} albedoColor.g must be 1`);
+        assert.equal(mat.albedoColor.b, 1, `${mat.name} albedoColor.b must be 1`);
+      }
       assert.equal(mat.sheen.isEnabled, false, `${mat.name} sheen must be disabled`);
       assert.ok((mat.metallic ?? 0) <= 0.55, `${mat.name} metallic must be <= 0.55`);
     }
@@ -342,7 +352,7 @@ test('broadcastOverhaul: BVH clips enforce zero horizontal X/Z root drift and sm
   }
 });
 
-test('broadcastOverhaul: obsidian pitch material, suppressed clutter, crisp white goals, and goal-net ripple in headless NullEngine', () => {
+test('broadcastOverhaul: natural green pitch, suppressed clutter, crisp white goals, and goal-net ripple in headless NullEngine', () => {
   const prevOffscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas;
   const noop = () => {};
   const makeStubCtx = () =>
@@ -396,8 +406,14 @@ test('broadcastOverhaul: obsidian pitch material, suppressed clutter, crisp whit
       `Expected low neutral specular <= 0.16, got ${turfMat.specularIntensity}`
     );
     assert.ok(
-      turfMat.emissiveColor.g <= 0.02 && turfMat.emissiveColor.g <= turfMat.emissiveColor.r + 0.002,
-      'Pitch emissive must not carry bright green tint'
+      turfMat.emissiveColor.g > turfMat.emissiveColor.r,
+      'Pitch may use a subtle green-only emissive lift to retain natural turf color'
+    );
+    assert.ok(
+      turfMat.emissiveColor.g <= 0.02 &&
+      turfMat.emissiveColor.r <= 0.01 &&
+      turfMat.emissiveColor.b <= 0.01,
+      'Pitch emissive must remain subtle and must not glow neon'
     );
     const turfTex = turfMat.albedoTexture as { getSize: () => { width: number; height: number } };
     const expectedDim = Math.min(2048, engine.getCaps().maxTextureSize);

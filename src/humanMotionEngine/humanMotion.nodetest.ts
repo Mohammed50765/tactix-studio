@@ -51,7 +51,7 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { CharacterActor } from './characterActor';
-import { applyTeamAthleticKitFinish } from './characterRegistry';
+import { applyTeamAthleticKitFinish, MAYDAN_FACELESS_SKIN_COLOR } from './characterRegistry';
 import { createProceduralFootballerRig } from './proceduralFootballRig';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { MovementController } from './movementController';
@@ -3169,11 +3169,14 @@ test('Phase 1 Regression — Player lifecycle disposal cleans shadow casters, cl
     bodyTestMesh.material = new PBRMaterial('midan_body_porcelain', scene);
     const skinMats = applyTeamAthleticKitFinish([bodyTestMesh], 'home', 'skin_test', scene);
     const skinMat = skinMats[0]!;
-    assert.equal(skinMat.albedoColor.r, 1, 'Faceless body should preserve pure white untouched albedoColor (1, 1, 1)');
-    assert.equal(skinMat.albedoColor.g, 1);
-    assert.equal(skinMat.albedoColor.b, 1);
-    assert.ok((skinMat.metallic ?? 1) <= 0.05, 'Matte porcelain body must stay nearly non-metallic');
-    assert.equal(skinMat.roughness, 0.56, 'Porcelain finish should stay softly matte');
+    assert.equal(
+      skinMat.albedoColor.toHexString().toUpperCase(),
+      MAYDAN_FACELESS_SKIN_COLOR,
+      'Faceless body should use the matte natural skin tint without adding facial features'
+    );
+    assert.equal(skinMat.metallic, 0, 'Natural skin finish must be non-metallic');
+    assert.equal(skinMat.roughness, 0.82, 'Natural skin finish should remain matte');
+    assert.equal(skinMat.specularIntensity, 0.14);
 
     const matCountBeforeDispose = scene.materials.length;
     for (const m of [...clonedMats, ...skinMats]) m.dispose(false, false);

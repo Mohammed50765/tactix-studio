@@ -6,7 +6,7 @@ import { Bone } from '@babylonjs/core/Bones/bone';
 import { Skeleton } from '@babylonjs/core/Bones/skeleton';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput } from './footballMotionMath';
+import { computeFootballMotionPose, computeFootballRootOffset, FootballMotionInput, resolveReceivingFoot } from './footballMotionMath';
 import { FootballMotionLayer } from './footballMotionLayer';
 import { resolveKitPalette } from './characterRegistry';
 import { MATCH_FORMAT_PRESETS } from './matchFormats';
@@ -27,6 +27,53 @@ const baseInput: FootballMotionInput = {
   actionProgress: 0,
   strikeFoot: 'right',
 };
+
+test('first-touch receiving foot follows the incoming ball in player-local space', () => {
+  // Heading 0: local right maps to +X and local left maps to -X.
+  assert.equal(resolveReceivingFoot(0, 0, 0, 0.6, 0), 'right');
+  assert.equal(resolveReceivingFoot(0, 0, 0, -0.6, 0), 'left');
+
+  // Heading 90: local right maps to -Z, proving the resolver is not world-axis based.
+  assert.equal(resolveReceivingFoot(90, 0, 0, 0, -0.6), 'right');
+  assert.equal(resolveReceivingFoot(90, 0, 0, 0, 0.6), 'left');
+
+  // A nearly central contact does not cause noisy left/right foot switching.
+  assert.equal(resolveReceivingFoot(0, 0, 0, 0.05, 0, 'left'), 'left');
+  assert.equal(resolveReceivingFoot(0, 0, 0, -0.05, 0, 'right'), 'right');
+
+  // Invalid pose/ball samples preserve a safe deterministic fallback.
+  assert.equal(resolveReceivingFoot(Number.NaN, 0, 0, 1, 0, 'left'), 'left');
+  assert.equal(resolveReceivingFoot(0, 0, 0, Number.POSITIVE_INFINITY, 0, 'right'), 'right');
+});
+
+test('goalkeeper low dive, high dive, lateral parry and tip-over use distinct procedural poses', () => {
+  const lowDive = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_left_low', actionProgress: 0.58,
+  });
+  const highDive = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_dive_right_high', actionProgress: 0.58,
+  });
+  const parry = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_parry_right', actionProgress: 0.58,
+  });
+  const tipOver = computeFootballMotionPose({
+    ...baseInput, role: 'GK', activeAction: 'goalkeeper_tip_over', actionProgress: 0.58,
+  });
+
+  assert.notDeepEqual(lowDive.Spine, highDive.Spine);
+  assert.notDeepEqual(parry.LeftArm, tipOver.LeftArm);
+  assert.notDeepEqual(parry.RightArm, tipOver.RightArm);
+  for (const [label, result] of [
+    ['low-dive', lowDive], ['high-dive', highDive], ['parry', parry], ['tip-over', tipOver],
+  ] as const) {
+    for (const [bone, angles] of Object.entries(result)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${label} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 95.001, `${label} ${bone}.${axis} exceeded action limits`);
+      }
+    }
+  }
+});
 
 test('football pose math remains finite and biomechanically bounded for every dribble style', () => {
   const styles = [
@@ -578,4 +625,93 @@ test('GK kit palette differentiates from outfield kits and 7v7 2-2-2 formation i
   assert.ok(slots222, '7v7 must expose 2-2-2 formation');
   assert.equal(slots222.length, 7, '7v7 2-2-2 formation must define 7 slots');
   assert.equal(slots222.filter((s) => s.role === 'GK').length, 1, '7v7 2-2-2 must have exactly 1 GK');
+});
+
+
+test('shot techniques have distinct strike and cross-body follow-through silhouettes', () => {
+  const variants = [
+    'power_shot',
+    'finesse_shot',
+    'volley_shot',
+    'chip_shot',
+    'dipping_shot',
+    'penalty_shot',
+    'free_kick_shot',
+    'half_volley_shot',
+  ] as const;
+  const poses = variants.map((activeAction) => computeFootballMotionPose({
+    ...baseInput,
+    activeAction,
+    actionProgress: 0.88,
+    strikeFoot: 'right',
+    speedMps: 0,
+    locomotionState: 'idle',
+  }));
+
+  for (let i = 0; i < poses.length; i++) {
+    for (const [bone, angles] of Object.entries(poses[i]!)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${variants[i]} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 32.001, `${variants[i]} ${bone}.${axis} exceeded safe joint limits`);
+      }
+    }
+  }
+
+  assert.notDeepEqual(poses[0]!.Spine, poses[1]!.Spine, 'Power and finesse must rotate the trunk differently');
+  assert.notDeepEqual(poses[0]!.RightFoot, poses[3]!.RightFoot, 'Power and chip must use different foot release angles');
+  assert.notDeepEqual(poses[2]!.RightFoot, poses[4]!.RightFoot, 'Volley and dipping must finish with different striking-foot angles');
+  assert.notDeepEqual(poses[2]!.RightFoot, poses[7]!.RightFoot, 'Half-volley uses a distinct low-bounce contact and follow-through');
+  assert.notDeepEqual(poses[5]!.LeftArm, poses[6]!.LeftArm, 'Penalty and free-kick balance shapes must differ');
+});
+
+test('shot strike anticipation preserves a planted support leg and readable late follow-through', () => {
+  const beforeContact = computeFootballMotionPose({
+    ...baseInput, activeAction: 'power_shot', actionProgress: 0.18, strikeFoot: 'right',
+  });
+  const lateFollowThrough = computeFootballMotionPose({
+    ...baseInput, activeAction: 'power_shot', actionProgress: 0.90, strikeFoot: 'right',
+  });
+  assert.notDeepEqual(beforeContact.LeftLeg, lateFollowThrough.LeftLeg,
+    'The support leg must transition from loaded plant into the follow-through recovery');
+  assert.notDeepEqual(beforeContact.Spine, lateFollowThrough.Spine,
+    'The trunk must continue to rotate after ball contact');
+  assert.notDeepEqual(beforeContact.RightFoot, lateFollowThrough.RightFoot,
+    'The striking foot must not be cut off at the contact frame');
+});
+
+test('goal celebration opens the chest, raises both arms and returns to a balanced pose', () => {
+  const early = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.08,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+  const peak = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.58,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+  const settled = computeFootballMotionPose({
+    ...baseInput,
+    activeAction: 'celebration_goal',
+    actionProgress: 0.98,
+    speedMps: 0,
+    locomotionState: 'idle',
+  });
+
+  assert.ok((peak.LeftArm?.pitchDeg ?? 0) < -65);
+  assert.ok((peak.RightArm?.pitchDeg ?? 0) < -65);
+  assert.notDeepEqual(peak.Spine, early.Spine);
+  assert.notDeepEqual(settled.LeftArm, peak.LeftArm);
+  for (const [label, pose] of [['early', early], ['peak', peak], ['settled', settled]] as const) {
+    for (const [bone, angles] of Object.entries(pose)) {
+      for (const [axis, value] of Object.entries(angles ?? {})) {
+        assert.ok(Number.isFinite(value), `${label} ${bone}.${axis} must be finite`);
+        assert.ok(Math.abs(value) <= 100.001, `${label} ${bone}.${axis} exceeded safe celebration joint limits`);
+      }
+    }
+  }
 });

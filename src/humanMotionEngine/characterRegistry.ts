@@ -46,6 +46,8 @@ export const VERIFIED_CHARACTER_PROFILES: CharacterProfileSpec[] = [
   },
 ];
 
+export const MAYDAN_FACELESS_SKIN_COLOR = '#B98D72';
+
 export interface TeamKitPalette {
   bodyHex: string;
   accentHex: string;
@@ -115,7 +117,7 @@ export function applyTeamAthleticKitFinish(
 
     // 1) Authentic MIDAN 5-material skinned character
     if (origName.startsWith('midan_')) {
-      const isPorcelainBody = origName.includes('body_porcelain');
+      const isSkinBody = origName.includes('body_porcelain');
       const isBoots = origName.includes('boots_white');
       const isJersey = origName.includes('jersey_kit');
       const isShorts = origName.includes('shorts_kit');
@@ -125,12 +127,14 @@ export function applyTeamAthleticKitFinish(
       let cloned = materialCache.get(cacheKey);
       if (!cloned) {
         cloned = mat.clone(cacheKey) as PBRMaterial;
-        if (isPorcelainBody) {
-          cloned.albedoColor = new Color3(1, 1, 1);
+        if (isSkinBody) {
+          // Keep the head completely featureless, but use a restrained natural skin finish
+          // instead of bright porcelain white so the athlete reads as human rather than mannequin.
+          cloned.albedoColor = Color3.FromHexString(MAYDAN_FACELESS_SKIN_COLOR);
           cloned.emissiveColor = Color3.Black();
-          cloned.metallic = 0.02;
-          cloned.roughness = 0.56;
-          cloned.specularIntensity = 0.32;
+          cloned.metallic = 0;
+          cloned.roughness = 0.82;
+          cloned.specularIntensity = 0.14;
           cloned.clearCoat.isEnabled = false;
           cloned.sheen.isEnabled = false;
         } else if (isBoots) {
@@ -324,6 +328,7 @@ export function createPlayerTacticalBadge(params: {
   role: PlayerRole;
   team: TeamSide;
   showOverheadBadge: boolean;
+  backNumberParent: TransformNode;
 }): {
   groundRing: Mesh;
   overheadPlate: Mesh | null;
@@ -347,6 +352,56 @@ export function createPlayerTacticalBadge(params: {
   ringMat.emissiveColor = Color3.FromHexString(kit.ringHex).scale(0.65);
   ringMat.disableLighting = true;
   ring.material = ringMat;
+
+  let backNumberPlate: Mesh | null = null;
+  let backNumberTexture: DynamicTexture | null = null;
+  let backNumberMaterial: StandardMaterial | null = null;
+
+  // NullEngine-based Node tests do not expose a canvas implementation. Keep the
+  // production decal enabled in browsers while allowing the no-canvas test rig to load.
+  const supportsDynamicTexture =
+    typeof OffscreenCanvas !== 'undefined' || typeof document !== 'undefined';
+  if (supportsDynamicTexture) {
+    // Actor forward is +Z; yawing the plane 180° makes its normal face out through the back (-Z).
+    backNumberPlate = MeshBuilder.CreatePlane(
+      `actor_back_number_${actorId}`,
+      { width: 0.28, height: 0.28 },
+      scene
+    );
+    backNumberPlate.parent = params.backNumberParent;
+    backNumberPlate.position.set(0, 1.43, -0.145);
+    backNumberPlate.rotation.y = Math.PI;
+    backNumberPlate.isPickable = false;
+
+    backNumberTexture = new DynamicTexture(
+      `tex_back_number_${actorId}`,
+      { width: 512, height: 512 },
+      scene,
+      true
+    );
+    const numberCtx = backNumberTexture.getContext() as unknown as CanvasRenderingContext2D;
+    numberCtx.clearRect(0, 0, 512, 512);
+    numberCtx.textAlign = 'center';
+    numberCtx.textBaseline = 'middle';
+    numberCtx.font = 'bold 270px sans-serif';
+    numberCtx.lineJoin = 'round';
+    numberCtx.lineWidth = 22;
+    numberCtx.strokeStyle = kit.accentHex;
+    numberCtx.fillStyle = kit.badgeTextHex;
+    const numberText = String(Math.max(1, Math.min(99, Math.round(jerseyNumber))));
+    numberCtx.strokeText(numberText, 256, 258);
+    numberCtx.fillText(numberText, 256, 258);
+    backNumberTexture.hasAlpha = true;
+    backNumberTexture.update();
+
+    backNumberMaterial = new StandardMaterial(`mat_back_number_${actorId}`, scene);
+    backNumberMaterial.diffuseTexture = backNumberTexture;
+    backNumberMaterial.emissiveTexture = backNumberTexture;
+    backNumberMaterial.useAlphaFromDiffuseTexture = true;
+    backNumberMaterial.disableLighting = true;
+    backNumberMaterial.backFaceCulling = false;
+    backNumberPlate.material = backNumberMaterial;
+  }
 
   let plate: Mesh | null = null;
   let tex: DynamicTexture | null = null;
@@ -401,6 +456,9 @@ export function createPlayerTacticalBadge(params: {
     dispose: () => {
       ring.dispose();
       ringMat.dispose();
+      backNumberPlate?.dispose();
+      backNumberTexture?.dispose();
+      backNumberMaterial?.dispose();
       plate?.dispose();
       tex?.dispose();
       plateMat?.dispose();

@@ -1,6 +1,5 @@
 import { AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality } from 'mediabunny';
 import {
-  EXPORT_AUDIO_CODEC,
   EXPORT_AUDIO_SAMPLE_RATE,
   H264_LEVEL_42_CODECS,
   ExportError,
@@ -17,7 +16,11 @@ const EXPORT_H264_CODEC_CANDIDATES = [
   'avc1.64001f', // High Profile Level 3.1
 ] as const;
 
+const HUMAN_3D_EXPORT_AUDIO_CODEC = 'opus' as const;
+
 const MEDIARECORDER_MIME_CANDIDATES = [
+  { mimeType: 'video/mp4;codecs=avc1.42E01E,opus', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
+  { mimeType: 'video/mp4;codecs=avc1,opus', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
   { mimeType: 'video/mp4', ext: 'mp4', engine: 'mediarecorder-mp4' as const },
@@ -176,6 +179,29 @@ export function waitForExportDelay(delayMs: number, signal?: AbortSignal): Promi
   });
 }
 
+function withExportOperationTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  const safeTimeoutMs = Number.isFinite(timeoutMs) ? Math.max(1, timeoutMs) : 1;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} exceeded ${safeTimeoutMs}ms; switching to the verified recorder fallback.`));
+    }, safeTimeoutMs);
+    operation.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 export interface Human3DExportResult {
   blob: Blob;
   filename: string;
@@ -269,6 +295,9 @@ async function resolveSupportedH264Config(
     return null;
   }
   const accelModes: HardwareAcceleration[] = ['no-preference', 'prefer-software'];
+  // Some browser builds expose WebCodecs but stall during codec probing. Keep all probes
+  // inside one bounded budget so a capability check can never freeze the export UI.
+  const probeDeadlineMs = performance.now() + 12_000;
   for (const hardwareAcceleration of accelModes) {
     for (const codec of EXPORT_H264_CODEC_CANDIDATES) {
       const candidate: VideoEncoderConfig = {
@@ -281,7 +310,13 @@ async function resolveSupportedH264Config(
         avc: { format: 'avc' },
       };
       try {
-        const support = await VideoEncoder.isConfigSupported(candidate);
+        const remainingMs = probeDeadlineMs - performance.now();
+        if (remainingMs <= 0) return null;
+        const support = await withExportOperationTimeout(
+          VideoEncoder.isConfigSupported(candidate),
+          Math.min(3_000, remainingMs),
+          `H.264 capability probe (${codec}, ${hardwareAcceleration})`
+        );
         if (support.supported) {
           return support.config ?? candidate;
         }
@@ -305,13 +340,17 @@ async function resolveSupportedAudioConfig(
     return null;
   }
   const config: AudioEncoderConfig = {
-    codec: EXPORT_AUDIO_CODEC,
+    codec: HUMAN_3D_EXPORT_AUDIO_CODEC,
     sampleRate,
     numberOfChannels,
     bitrate: 128_000,
   };
   try {
-    const support = await AudioEncoder.isConfigSupported(config);
+    const support = await withExportOperationTimeout(
+      AudioEncoder.isConfigSupported(config),
+      4_000,
+      'Opus audio capability probe'
+    );
     return support.supported
       ? { encoderConfig: support.config ?? config }
       : null;
@@ -348,31 +387,24 @@ interface CanvasCaptureHandle {
 }
 
 /**
- * Prefer manual canvas capture so one explicit request maps to one rendered frame.
- * Older browsers fall back to the native frame-rate capture behavior.
+ * Uses the browser's real-time canvas capture cadence for the MediaRecorder fallback.
+ * A zero-FPS manual track is unreliable in some headless Chromium builds: the recorder can
+ * mux audio while silently dropping every video frame. Deterministic frame timing remains
+ * owned by the render loop; the capture stream now samples the changed canvas at the target FPS.
  */
 function createCanvasCaptureHandle(
   canvas: HTMLCanvasElement,
   fps: 30 | 60
 ): CanvasCaptureHandle {
-  try {
-    const manualStream = canvas.captureStream(0);
-    const manualTrack = manualStream.getVideoTracks()[0] as
-      | (MediaStreamTrack & { requestFrame?: () => void })
-      | undefined;
-    if (manualTrack && typeof manualTrack.requestFrame === 'function') {
-      return {
-        stream: manualStream,
-        requestFrame: () => manualTrack.requestFrame?.call(manualTrack),
-      };
-    }
-    manualStream.getTracks().forEach((track) => track.stop());
-  } catch {
-    // Fall through to timed automatic capture on browsers without manual frame requests.
+  const stream = canvas.captureStream(fps);
+  const videoTrack = stream.getVideoTracks()[0];
+  if (!videoTrack || videoTrack.readyState !== 'live') {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error('Canvas capture did not create a live video track.');
   }
-
+  videoTrack.enabled = true;
   return {
-    stream: canvas.captureStream(fps),
+    stream,
     requestFrame: () => undefined,
   };
 }
@@ -458,7 +490,7 @@ export async function exportHumanMotion3DVideo(
     const audioSource =
       audioBuffer && resolvedAudio
         ? new AudioBufferSource({
-            codec: 'aac',
+            codec: HUMAN_3D_EXPORT_AUDIO_CODEC,
             quality: new Quality({ bitrate: 128_000 }),
             fullCodecString: resolvedAudio.encoderConfig.codec,
             transform: {
@@ -470,12 +502,24 @@ export async function exportHumanMotion3DVideo(
     if (audioSource) output.addAudioTrack(audioSource);
 
     let audioIncluded = false;
+    const webCodecsDeadlineMs = performance.now() + 360_000;
+    const awaitWebCodecs = <T>(operation: Promise<T>, label: string, operationTimeoutMs = 30_000): Promise<T> => {
+      const remainingMs = webCodecsDeadlineMs - performance.now();
+      if (remainingMs <= 0) {
+        return Promise.reject(new Error(`WebCodecs export exceeded its 360000ms total budget before ${label}.`));
+      }
+      return withExportOperationTimeout(operation, Math.min(operationTimeoutMs, remainingMs), label);
+    };
     try {
-      await output.start();
+      await awaitWebCodecs(output.start(), 'Mediabunny MP4 initialization', 20_000);
       throwIfExportCancelled(options.signal);
       if (audioSource && audioBuffer) {
-        options.onProgress?.(2, 'Preparing synchronized AAC audio...');
-        await audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec));
+        options.onProgress?.(2, 'Preparing synchronized Opus audio...');
+        await awaitWebCodecs(
+          audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec)),
+          'Mediabunny Opus audio encoding',
+          30_000
+        );
         audioSource.close();
         audioIncluded = true;
       }
@@ -491,9 +535,13 @@ export async function exportHumanMotion3DVideo(
         }
 
         // CanvasSource captures the canvas immediately and propagates encoder backpressure.
-        await videoSource.add(i / fps, dtSec, {
-          keyFrame: i % (fps * 2) === 0,
-        });
+        await awaitWebCodecs(
+          videoSource.add(i / fps, dtSec, {
+            keyFrame: i % (fps * 2) === 0,
+          }),
+          `Mediabunny H.264 frame ${i + 1}/${totalFrames}`,
+          30_000
+        );
         throwIfExportCancelled(options.signal);
 
         if (i % 4 === 0 || i === totalFrames - 1) {
@@ -507,7 +555,7 @@ export async function exportHumanMotion3DVideo(
 
       videoSource.close();
       throwIfExportCancelled(options.signal);
-      await output.finalize();
+      await awaitWebCodecs(output.finalize(), 'Mediabunny MP4 finalization', 45_000);
       throwIfExportCancelled(options.signal);
       const buffer = target.buffer;
       if (!buffer || buffer.byteLength === 0) {
@@ -531,7 +579,11 @@ export async function exportHumanMotion3DVideo(
     } catch (error) {
       videoSource.close();
       audioSource?.close();
-      await output.cancel().catch(() => undefined);
+      await withExportOperationTimeout(
+        output.cancel(),
+        5_000,
+        'Mediabunny MP4 cancellation cleanup'
+      ).catch(() => undefined);
       if (options.signal?.aborted) throw createExportCancelledError();
       options.onFallback?.(error);
       options.onProgress?.(
@@ -547,8 +599,43 @@ export async function exportHumanMotion3DVideo(
     throw new Error('المتصفح لا يدعم WebCodecs أو MediaRecorder لتصدير الفيديو.');
   }
 
-  const captureHandle = createCanvasCaptureHandle(offscreen, fps);
+  // Keep the capture surface attached to the document while recording. Chromium's
+  // detached-canvas capture path can expose a live track but produce audio-only files.
+  // The canvas is moved off-screen and fully transparent, so it never enters the UI.
+  offscreen.style.position = 'fixed';
+  offscreen.style.left = '-100000px';
+  offscreen.style.top = '0';
+  offscreen.style.width = `${width}px`;
+  offscreen.style.height = `${height}px`;
+  offscreen.style.opacity = '0';
+  offscreen.style.pointerEvents = 'none';
+  offscreen.style.zIndex = '-1';
+  document.body.appendChild(offscreen);
+
+  let captureHandle: CanvasCaptureHandle;
+  try {
+    captureHandle = createCanvasCaptureHandle(offscreen, fps);
+  } catch (error) {
+    offscreen.remove();
+    throw error;
+  }
   const videoStream = captureHandle.stream;
+  const liveVideoTrack = videoStream.getVideoTracks().find((track) => track.readyState === 'live');
+  const captureSettings = liveVideoTrack?.getSettings();
+  if (
+    !liveVideoTrack ||
+    !captureSettings ||
+    captureSettings.width !== width ||
+    captureSettings.height !== height
+  ) {
+    videoStream.getTracks().forEach((track) => track.stop());
+    offscreen.remove();
+    throw new Error(
+      `MediaRecorder fallback requires a live ${width}x${height} canvas video track; received ${captureSettings?.width ?? 'unknown'}x${captureSettings?.height ?? 'unknown'}.`
+    );
+  }
+  liveVideoTrack.enabled = true;
+  liveVideoTrack.contentHint = 'motion';
   const chosenFormat = pickMediaRecorderMimeType(
     typeof MediaRecorder.isTypeSupported === 'function'
       ? (mime) => MediaRecorder.isTypeSupported(mime)
@@ -565,7 +652,11 @@ export async function exportHumanMotion3DVideo(
   if (audioBuffer && typeof AudioContext !== 'undefined') {
     try {
       audioContext = new AudioContext();
-      await audioContext.resume();
+      await withExportOperationTimeout(
+        audioContext.resume(),
+        3_500,
+        'MediaRecorder AudioContext resume'
+      );
       const destination = audioContext.createMediaStreamDestination();
       audioStream = destination.stream;
       audioSource = audioContext.createBufferSource();
@@ -580,7 +671,11 @@ export async function exportHumanMotion3DVideo(
       audioStream?.getTracks().forEach((track) => track.stop());
       audioStream = null;
       if (audioContext) {
-        await audioContext.close().catch(() => undefined);
+        await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
         audioContext = null;
       }
       recordingStream = videoStream;
@@ -597,7 +692,11 @@ export async function exportHumanMotion3DVideo(
     audioStream = null;
     audioSource = null;
     if (audioContext) {
-      await audioContext.close().catch(() => undefined);
+      await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
       audioContext = null;
     }
     recordingStream = videoStream;
@@ -605,6 +704,7 @@ export async function exportHumanMotion3DVideo(
       recorder = new MediaRecorder(recordingStream, recorderOptions);
     } catch {
       videoStream.getTracks().forEach((track) => track.stop());
+      offscreen.remove();
       throw error;
     }
   }
@@ -639,6 +739,7 @@ export async function exportHumanMotion3DVideo(
     recorderStarted = true;
     throwIfExportCancelled(options.signal);
     const captureStartedAtMs = performance.now();
+    const recorderDeadlineMs = captureStartedAtMs + Math.max(180_000, durationSec * 20_000 + 30_000);
     if (audioSource && audioBuffer) {
       try {
         const clipDuration = Math.min(durationSec, audioBuffer.duration);
@@ -655,6 +756,9 @@ export async function exportHumanMotion3DVideo(
     for (let i = 0; i < totalFrames; i++) {
       throwIfExportCancelled(options.signal);
       if (recorderError) throw recorderError;
+      if (performance.now() > recorderDeadlineMs) {
+        throw new Error(`MediaRecorder fallback exceeded its ${Math.round((recorderDeadlineMs - captureStartedAtMs) / 1000)}s recording budget.`);
+      }
       renderDeterministic(i);
       blitCanvasCover(options.canvas, ctx, width, height);
       if (options.renderOverlay) {
@@ -672,7 +776,7 @@ export async function exportHumanMotion3DVideo(
     }
 
     recorder.stop();
-    await stopped;
+    await withExportOperationTimeout(stopped, 10_000, 'MediaRecorder stop event');
     throwIfExportCancelled(options.signal);
     recorderStarted = false;
     if (recorderError) throw recorderError;
@@ -685,7 +789,11 @@ export async function exportHumanMotion3DVideo(
           // Continue cleanup even if the recorder is already stopping.
         }
       }
-      await stopped;
+      await withExportOperationTimeout(
+        stopped,
+        10_000,
+        'MediaRecorder cleanup stop event'
+      ).catch(() => undefined);
     }
     try {
       audioSource?.stop();
@@ -697,8 +805,13 @@ export async function exportHumanMotion3DVideo(
       audioStream.getTracks().forEach((track) => track.stop());
     }
     if (audioContext) {
-      await audioContext.close().catch(() => undefined);
+      await withExportOperationTimeout(
+            audioContext.close(),
+            2_500,
+            'MediaRecorder AudioContext close'
+          ).catch(() => undefined);
     }
+    offscreen.remove();
   }
 
   const blob = new Blob(chunks, { type: mimeType });

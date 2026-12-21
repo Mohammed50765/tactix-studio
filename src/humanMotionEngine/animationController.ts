@@ -15,6 +15,8 @@ import {
   ClipProvenanceMetadata,
   HumanLocomotionState,
   FootballOneShotState,
+  ShotTechniqueOneShotState,
+  isShotTechniqueOneShotState,
 } from './types';
 
 export { computeNormalizedBlendWeights };
@@ -28,6 +30,20 @@ export type AnimationContactEventListener = (
   event: AnimationContactEvent,
   clipName: string
 ) => void;
+
+const SHOT_TECHNIQUE_TIMING: Readonly<Record<ShotTechniqueOneShotState, {
+  durationSec: number;
+  contactNormalizedTime: number;
+}>> = {
+  power_shot: { durationSec: 0.82, contactNormalizedTime: 0.27 },
+  finesse_shot: { durationSec: 0.78, contactNormalizedTime: 0.32 },
+  volley_shot: { durationSec: 0.76, contactNormalizedTime: 0.34 },
+  chip_shot: { durationSec: 0.74, contactNormalizedTime: 0.34 },
+  dipping_shot: { durationSec: 0.82, contactNormalizedTime: 0.32 },
+  penalty_shot: { durationSec: 0.88, contactNormalizedTime: 0.28 },
+  free_kick_shot: { durationSec: 0.90, contactNormalizedTime: 0.32 },
+  half_volley_shot: { durationSec: 0.79, contactNormalizedTime: 0.31 },
+};
 
 interface ManagedClip {
   group: AnimationGroup;
@@ -204,21 +220,46 @@ export class AnimationController {
     return clip.contactEvents[0]?.normalizedTime ?? 0.5;
   }
 
+  public getShotContactNormalizedTimeForState(
+    state: ShotTechniqueOneShotState,
+    preferredFoot: 'left' | 'right' = 'right'
+  ): number {
+    const clip = this.findClipForState(state, preferredFoot);
+    if (clip && clip.contactEvents.length > 0) {
+      return clip.contactEvents[0]?.normalizedTime ?? SHOT_TECHNIQUE_TIMING[state].contactNormalizedTime;
+    }
+    return SHOT_TECHNIQUE_TIMING[state].contactNormalizedTime;
+  }
+
   private findClipForState(
-    state: HumanLocomotionState,
-    preferredFoot?: 'left' | 'right'
+    state: HumanLocomotionState | FootballOneShotState,
+    preferredFoot?: 'left' | 'right',
+    preferredLateralState?: 'strafe_left' | 'strafe_right'
   ): ManagedClip | null {
-    if (preferredFoot && (state === 'pass' || state === 'kick')) {
+    const clipState: HumanLocomotionState | 'custom' =
+      state === 'celebration_goal'
+        ? 'custom'
+        : isShotTechniqueOneShotState(state)
+          ? 'kick'
+          : state;
+    if (preferredFoot && (clipState === 'pass' || clipState === 'kick')) {
       const footExact = this.clips.find(
-        (c) => c.mappedState === state && c.primaryFoot === preferredFoot
+        (c) => c.mappedState === clipState && c.primaryFoot === preferredFoot
       );
       if (footExact) return footExact;
     }
 
-    const exact = this.clips.find((c) => c.mappedState === state);
+    // A jockeying player moving laterally must use the matching shuffle, not the
+    // stationary crouch-idle clip. Resolve direction from player-local lateral velocity.
+    if (clipState === 'jockey' && preferredLateralState) {
+      const directional = this.clips.find((c) => c.mappedState === preferredLateralState);
+      if (directional) return directional;
+    }
+
+    const exact = this.clips.find((c) => c.mappedState === clipState);
     if (exact) return exact;
 
-    if (state === 'pass') {
+    if (clipState === 'pass') {
       if (preferredFoot) {
         const kickFootMatch = this.clips.find(
           (c) => c.mappedState === 'kick' && c.primaryFoot === preferredFoot
@@ -227,7 +268,7 @@ export class AnimationController {
       }
       return this.clips.find((c) => c.mappedState === 'kick') ?? null;
     }
-    if (state === 'shield') {
+    if (clipState === 'shield') {
       return (
         this.clips.find((c) => c.mappedState === 'jockey') ??
         this.clips.find((c) => c.mappedState === 'walk') ??
@@ -235,34 +276,35 @@ export class AnimationController {
         null
       );
     }
-    if (state === 'strafe_left' || state === 'strafe_right') {
+    if (clipState === 'strafe_left' || clipState === 'strafe_right') {
+      // Never substitute the opposite shuffle: mirroring the wrong travel direction
+      // makes the player cross/slide the wrong way. Prefer a neutral defensive fallback.
       return (
-        this.clips.find((c) => c.mappedState === 'strafe_left') ??
         this.clips.find((c) => c.mappedState === 'jockey') ??
         this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips.find((c) => c.mappedState === 'jog') ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
+        null
+      );
+    }
+    if (clipState === 'backward') {
+      return (
+        this.clips.find((c) => c.mappedState === 'jockey') ??
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips[0] ??
+        null
+      );
+    }
+    if (clipState === 'turn_left' || clipState === 'turn_right') {
+      return (
+        this.clips.find((c) => c.mappedState === 'walk') ??
+        this.clips.find((c) => c.mappedState === 'jockey') ??
         this.clips.find((c) => c.mappedState === 'jog') ??
         this.clips[0] ??
         null
       );
     }
-    if (state === 'backward') {
-      return (
-        this.clips.find((c) => c.mappedState === 'jockey') ??
-        this.clips.find((c) => c.mappedState === 'walk') ??
-        this.clips[0] ??
-        null
-      );
-    }
-    if (state === 'turn_left' || state === 'turn_right') {
-      return (
-        this.clips.find((c) => c.mappedState === 'walk') ??
-        this.clips.find((c) => c.mappedState === 'jockey') ??
-        this.clips.find((c) => c.mappedState === 'jog') ??
-        this.clips[0] ??
-        null
-      );
-    }
-    if (state === 'brake') {
+    if (clipState === 'brake') {
       return (
         this.clips.find((c) => c.mappedState === 'jockey') ??
         this.clips.find((c) => c.mappedState === 'idle') ??
@@ -279,11 +321,12 @@ export class AnimationController {
       );
     }
     if (state === 'jockey') {
+      // If no dedicated jockey clip exists and there is no lateral input, do not
+      // invent leftward travel. A neutral walk/jog/idle fallback is biomechanically safer.
       return (
-        this.clips.find((c) => c.mappedState === 'strafe_left') ??
         this.clips.find((c) => c.mappedState === 'walk') ??
         this.clips.find((c) => c.mappedState === 'jog') ??
-        this.clips[0] ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
         null
       );
     }
@@ -298,13 +341,14 @@ export class AnimationController {
 
   public setTargetLocomotionState(
     state: HumanLocomotionState,
-    skipGroupPlayback = false
+    skipGroupPlayback = false,
+    preferredLateralState?: 'strafe_left' | 'strafe_right'
   ): void {
     this.targetState = state;
     if (this.manualClipOverride) return;
     if (this.oneShotRemainingSec > 0) return;
 
-    const clip = this.findClipForState(state);
+    const clip = this.findClipForState(state, undefined, preferredLateralState);
     if (clip && clip.group.name !== this.activeClipName) {
       this.activateClip(clip, clip.loop, skipGroupPlayback);
     }
@@ -319,13 +363,24 @@ export class AnimationController {
   public getEffectiveOneShotDurationSec(state: FootballOneShotState, preferredFoot: 'left' | 'right' = 'right'): number {
     const clip = this.findClipForState(state, preferredFoot);
     const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
-    const rawDuration = clip ? clip.durationSec : (state === 'kick' ? 0.87 : state === 'pass' ? 0.57 : 0.42);
+    const rawDuration = clip
+      ? clip.durationSec
+      : isShotTechniqueOneShotState(state)
+        ? SHOT_TECHNIQUE_TIMING[state].durationSec
+        : state === 'kick' ? 0.87 : state === 'pass' ? 0.57 : 0.42;
     return rawDuration / speedMult;
   }
 
   public getLeadTimeForState(state: FootballOneShotState, preferredFoot: 'left' | 'right' = 'right'): number {
     const clip = this.findClipForState(state, preferredFoot);
     if (!clip) {
+      if (isShotTechniqueOneShotState(state)) {
+        const timing = SHOT_TECHNIQUE_TIMING[state];
+        return Math.max(
+          0.20,
+          Math.min(0.50, timing.contactNormalizedTime * timing.durationSec)
+        );
+      }
       return 0.22;
     }
     const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
@@ -347,8 +402,8 @@ export class AnimationController {
   } {
     const clip = this.findClipForState(state, preferredFoot);
     const speedMult = AnimationController.getOneShotSpeedMultiplier(state);
-    const isBallStrike = state === 'kick' || state === 'pass' || state === 'receive';
-    if (isBallStrike) this.targetState = state;
+    const isBallStrike = state === 'kick' || state === 'pass' || state === 'receive' || isShotTechniqueOneShotState(state);
+    if (isBallStrike) this.targetState = state === 'pass' || state === 'receive' ? state : 'kick';
     this.manualClipOverride = null;
     this.activeOneShotState = state;
     this.oneShotElapsedSec = 0;
@@ -364,6 +419,15 @@ export class AnimationController {
       receive: 0.42,
       goalkeeper_dive_left: 27 / 30,
       goalkeeper_dive_right: 27 / 30,
+      goalkeeper_dive_left_low: 23 / 30,
+      goalkeeper_dive_left_high: 28 / 30,
+      goalkeeper_dive_right_low: 23 / 30,
+      goalkeeper_dive_right_high: 28 / 30,
+      goalkeeper_parry_left: 24 / 30,
+      goalkeeper_parry_right: 24 / 30,
+      goalkeeper_tip_over: 26 / 30,
+      goalkeeper_tip_over_left: 26 / 30,
+      goalkeeper_tip_over_right: 26 / 30,
       goalkeeper_claim: 23 / 30,
       goalkeeper_punch: 21 / 30,
       defender_block: 21 / 30,
@@ -372,6 +436,15 @@ export class AnimationController {
       defender_intercept: 21 / 30,
       defender_clear: 25 / 30,
       header: 24 / 30,
+      celebration_goal: 1.35,
+      power_shot: SHOT_TECHNIQUE_TIMING.power_shot.durationSec,
+      finesse_shot: SHOT_TECHNIQUE_TIMING.finesse_shot.durationSec,
+      volley_shot: SHOT_TECHNIQUE_TIMING.volley_shot.durationSec,
+      chip_shot: SHOT_TECHNIQUE_TIMING.chip_shot.durationSec,
+      dipping_shot: SHOT_TECHNIQUE_TIMING.dipping_shot.durationSec,
+      penalty_shot: SHOT_TECHNIQUE_TIMING.penalty_shot.durationSec,
+      free_kick_shot: SHOT_TECHNIQUE_TIMING.free_kick_shot.durationSec,
+      half_volley_shot: SHOT_TECHNIQUE_TIMING.half_volley_shot.durationSec,
     };
     const fallbackContactByAction: Record<FootballOneShotState, number> = {
       kick: 0.5,
@@ -379,6 +452,15 @@ export class AnimationController {
       receive: 0.4,
       goalkeeper_dive_left: 0.58,
       goalkeeper_dive_right: 0.58,
+      goalkeeper_dive_left_low: 0.54,
+      goalkeeper_dive_left_high: 0.64,
+      goalkeeper_dive_right_low: 0.54,
+      goalkeeper_dive_right_high: 0.64,
+      goalkeeper_parry_left: 0.56,
+      goalkeeper_parry_right: 0.56,
+      goalkeeper_tip_over: 0.66,
+      goalkeeper_tip_over_left: 0.66,
+      goalkeeper_tip_over_right: 0.66,
       goalkeeper_claim: 0.52,
       goalkeeper_punch: 0.61,
       defender_block: 0.56,
@@ -387,6 +469,15 @@ export class AnimationController {
       defender_intercept: 0.52,
       defender_clear: 0.62,
       header: 0.56,
+      celebration_goal: 0.5,
+      power_shot: SHOT_TECHNIQUE_TIMING.power_shot.contactNormalizedTime,
+      finesse_shot: SHOT_TECHNIQUE_TIMING.finesse_shot.contactNormalizedTime,
+      volley_shot: SHOT_TECHNIQUE_TIMING.volley_shot.contactNormalizedTime,
+      chip_shot: SHOT_TECHNIQUE_TIMING.chip_shot.contactNormalizedTime,
+      dipping_shot: SHOT_TECHNIQUE_TIMING.dipping_shot.contactNormalizedTime,
+      penalty_shot: SHOT_TECHNIQUE_TIMING.penalty_shot.contactNormalizedTime,
+      free_kick_shot: SHOT_TECHNIQUE_TIMING.free_kick_shot.contactNormalizedTime,
+      half_volley_shot: SHOT_TECHNIQUE_TIMING.half_volley_shot.contactNormalizedTime,
     };
 
     if (!clip) {
@@ -455,7 +546,9 @@ export class AnimationController {
       state === 'jog' ||
       state === 'sprint' ||
       state === 'jockey' ||
-      state === 'backward'
+      state === 'backward' ||
+      state === 'strafe_left' ||
+      state === 'strafe_right'
     );
   }
 
@@ -903,8 +996,8 @@ export class AnimationController {
     return this.currentNormalizedTime;
   }
 
-  public hasClipForState(state: HumanLocomotionState): boolean {
-    return this.clips.some((clip) => clip.mappedState === state);
+  public hasClipForState(state: HumanLocomotionState | FootballOneShotState): boolean {
+    return this.findClipForState(state) !== null;
   }
 
   public getActiveOneShotState(
@@ -943,12 +1036,13 @@ export class AnimationController {
     return result;
   }
 
-  private isOneShotState(state: HumanLocomotionState | 'custom'): state is FootballOneShotState {
+  private isOneShotState(state: HumanLocomotionState | FootballOneShotState | 'custom'): state is FootballOneShotState {
     return state === 'kick' || state === 'pass' || state === 'receive' ||
       state === 'goalkeeper_dive_left' || state === 'goalkeeper_dive_right' ||
       state === 'goalkeeper_claim' || state === 'goalkeeper_punch' ||
       state === 'defender_block' || state === 'defender_tackle_left' ||
-      state === 'defender_tackle_right' || state === 'defender_intercept' || state === 'defender_clear' || state === 'header';
+      state === 'defender_tackle_right' || state === 'defender_intercept' ||
+      state === 'defender_clear' || state === 'header' || isShotTechniqueOneShotState(state as FootballOneShotState);
   }
 
   public getState(): AnimationControllerState {

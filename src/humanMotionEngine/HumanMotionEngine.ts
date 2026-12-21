@@ -6,6 +6,7 @@ import { loadGlbCharacterFromFile } from './characterAssetLoader';
 import { EngineDiagnosticsCollector } from './diagnostics';
 import { assertHumanPlayerModeActive } from './modeArchitecture';
 import { buildCustomMatchFormatScenario, MATCH_FORMAT_PRESETS } from './matchFormats';
+import { assignPositionBackNumbers } from './backNumberManager';
 import { computeIncomingBallLaunch, IncomingBallKind, MOTION_LAB_ACTION_BY_ID } from './motionLabActions';
 import { MovementController } from './movementController';
 import { buildPerformanceSnapshot, fillFootIkActorPriorityOrder, PERFORMANCE_PRESETS } from './performanceProfiles';
@@ -153,7 +154,12 @@ export class HumanMotionEngine {
           }
         },
         onBeforeAnimationFrame: () => {
-          for (const actor of this.actors) actor.restoreFootballMotionPose();
+          // Restore last frame's solved IK pose before Babylon evaluates the next animation frame.
+          // Then remove the additive football layer so both systems start from a clean animation pose.
+          for (const actor of this.actors) {
+            actor.restorePreIKPose();
+            actor.restoreFootballMotionPose();
+          }
         },
         onPostAnimationFrame: (dtSec) => this.tickPostAnimationIK(dtSec),
       });
@@ -748,7 +754,8 @@ export class HumanMotionEngine {
     this.disposeAllActors();
 
     const spawned: CharacterActor[] = [];
-    for (const spec of scenario.players) {
+    const numberedPlayers = assignPositionBackNumbers(scenario.players);
+    for (const spec of numberedPlayers) {
       const actor = new CharacterActor(spec, this.sceneManager.scene, {
         onAnimationContact: (actorId) => this.handleActorContactEvent(actorId),
         onRigLoadFallback: (actorId, error) => {

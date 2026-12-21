@@ -39,6 +39,7 @@ export interface TeamCoopDirective {
     | 'run-in-behind'
     | 'switch-width'
     | 'gk-angle'
+    | 'gk-rush-out'
     | 'press-carrier'
     | 'cover-shadow'
     | 'compact-shift'
@@ -54,6 +55,8 @@ export interface TeamCoopMemoryState {
   coverIdByTeam: Record<TeamSide, string | null>;
   runnerTrackerIdByTeam: Record<TeamSide, string | null>;
   markerByDefenderId: Map<string, string>;
+  /** Active keeper rush window, keyed by keeper id; values are simulation-time expiry seconds. */
+  keeperRushUntilByActorId: Map<string, number>;
   cachedDirectivesByActorId: Map<string, TeamCoopDirective>;
 }
 
@@ -66,6 +69,7 @@ export function createTeamCoopMemoryState(decisionCooldownSec = 0.4): TeamCoopMe
     coverIdByTeam: { home: null, away: null },
     runnerTrackerIdByTeam: { home: null, away: null },
     markerByDefenderId: new Map<string, string>(),
+    keeperRushUntilByActorId: new Map<string, number>(),
     cachedDirectivesByActorId: new Map<string, TeamCoopDirective>(),
   };
 }
@@ -80,6 +84,7 @@ export function resetTeamCoopMemoryState(memory: TeamCoopMemoryState): void {
   memory.runnerTrackerIdByTeam.home = null;
   memory.runnerTrackerIdByTeam.away = null;
   memory.markerByDefenderId.clear();
+  memory.keeperRushUntilByActorId.clear();
   memory.cachedDirectivesByActorId.clear();
 }
 
@@ -98,6 +103,122 @@ export interface GoalkeeperSetPosition {
   z: number;
   ballDistanceFromGoalM: number;
   setDepthM: number;
+}
+
+export interface GoalkeeperRushOutInput {
+  keeperId: string;
+  keeperTeam: TeamSide;
+  keeperX: number;
+  keeperZ: number;
+  ball: BallStateSnapshot;
+  ownerActor: TeamCoopActorInput | null;
+  intendedReceiver: TeamCoopActorInput | null;
+  defendingOutfield: readonly TeamCoopActorInput[];
+  goalLineZ: number;
+  attackDirection: -1 | 1;
+  bounds: PitchZoneBounds;
+  simTimeSec: number;
+  rushUntilSec?: number;
+}
+
+export interface GoalkeeperRushOutTarget {
+  kind: 'through-ball' | 'one-v-one';
+  targetX: number;
+  targetZ: number;
+  depthFromGoalM: number;
+  cooldownUntilSec: number;
+}
+
+/**
+ * Allows a keeper to leave the normal 1–3m set depth only for a clear breakaway
+ * or a through-ball into the penalty area with no defender within 2m of the receiver.
+ * This is deterministic and time-based so preview and export choose the same rush.
+ */
+export function resolveGoalkeeperRushOutTarget(
+  input: GoalkeeperRushOutInput
+): GoalkeeperRushOutTarget | null {
+  const values = [
+    input.keeperX, input.keeperZ, input.goalLineZ, input.simTimeSec,
+    input.ball.x, input.ball.z,
+  ];
+  if (!values.every(Number.isFinite) || !Number.isFinite(input.rushUntilSec ?? 0)) return null;
+
+  const goalDepth = (input.ball.z - input.goalLineZ) * input.attackDirection;
+  const lateral = Math.abs(input.ball.x);
+  const penaltyDepthM = Math.min(16.5, input.bounds.halfLengthM * 0.48);
+  const penaltyHalfWidthM = Math.min(20, input.bounds.halfWidthM * 0.62);
+  const ballInsidePenaltyArea = goalDepth >= 0.5 &&
+    goalDepth <= penaltyDepthM &&
+    lateral <= penaltyHalfWidthM;
+
+  const threatActor = input.ownerActor && input.ownerActor.team !== input.keeperTeam
+    ? input.ownerActor
+    : input.intendedReceiver && input.intendedReceiver.team !== input.keeperTeam
+      ? input.intendedReceiver
+      : null;
+  if (!threatActor) return null;
+
+  const threatDepth = (threatActor.z - input.goalLineZ) * input.attackDirection;
+  const threatInsidePenaltyArea = threatDepth >= 0.5 &&
+    threatDepth <= penaltyDepthM &&
+    Math.abs(threatActor.x) <= penaltyHalfWidthM;
+  const closestDefenderM = input.defendingOutfield.reduce((nearest, defender) => {
+    if (defender.id === input.keeperId) return nearest;
+    const distance = Math.hypot(defender.x - threatActor.x, defender.z - threatActor.z);
+    return Math.min(nearest, Number.isFinite(distance) ? distance : nearest);
+  }, Infinity);
+  const noDefenderCover = closestDefenderM > 2.0;
+
+  const isOneVOne = input.ownerActor !== null &&
+    input.ownerActor.id === threatActor.id &&
+    ballInsidePenaltyArea &&
+    threatInsidePenaltyArea &&
+    noDefenderCover &&
+    (input.ball.fsmState === 'CARRIED' || input.ball.fsmState === 'TRAPPING');
+  // A through-ball can originate outside the box; the keeper reacts to its
+  // intended receiver entering the box, not the ball's current location.
+  const isThroughBall = input.ball.fsmState === 'PASS_FLIGHT' &&
+    input.intendedReceiver !== null &&
+    input.intendedReceiver.id === threatActor.id &&
+    threatInsidePenaltyArea &&
+    noDefenderCover;
+  if (!isOneVOne && !isThroughBall) return null;
+
+  const activeUntil = input.rushUntilSec ?? 0;
+  const cooldownSec = 0.8;
+  const cooldownUntilSec = input.simTimeSec < activeUntil
+    ? activeUntil
+    : input.simTimeSec + cooldownSec;
+  const targetDepth = clamp(goalDepth - 1.0, 3.05, 7.0);
+  const targetX = clamp(threatActor.x, -penaltyHalfWidthM, penaltyHalfWidthM);
+  const targetZ = input.goalLineZ + input.attackDirection * targetDepth;
+
+  // A rush-out is suppressed if a teammate blocks the keeper's direct lane.
+  // This prevents the keeper from colliding through the defensive line and pushing
+  // centre-backs out of their goal-side positions during the separation pass.
+  const laneDx = targetX - input.keeperX;
+  const laneDz = targetZ - input.keeperZ;
+  const laneLengthSq = laneDx * laneDx + laneDz * laneDz;
+  for (const defender of input.defendingOutfield) {
+    if (defender.id === input.keeperId) continue;
+    const projection = laneLengthSq > 1e-4
+      ? clamp(((defender.x - input.keeperX) * laneDx +
+          (defender.z - input.keeperZ) * laneDz) / laneLengthSq, 0, 1)
+      : 0;
+    const closestX = input.keeperX + laneDx * projection;
+    const closestZ = input.keeperZ + laneDz * projection;
+    if (Math.hypot(defender.x - closestX, defender.z - closestZ) < 1.2) {
+      return null;
+    }
+  }
+
+  return {
+    kind: isThroughBall ? 'through-ball' : 'one-v-one',
+    targetX,
+    targetZ,
+    depthFromGoalM: targetDepth,
+    cooldownUntilSec,
+  };
 }
 
 /**
@@ -157,6 +278,7 @@ export function computeTeamCooperationDirectives(params: {
   lastPasserId: string | null;
   timeSinceLastPassSec: number;
   simTimeSec?: number;
+  enableGoalkeeperRushOut?: boolean;
   memory?: TeamCoopMemoryState;
 }): TeamCoopDirective[] {
   const bounds = params.bounds ?? MAYDAN_3D_PITCH_BOUNDS;
@@ -423,6 +545,27 @@ export function computeTeamCooperationDirectives(params: {
         goalHalfWidthM: gkMaxX,
       });
 
+      // Rush only for a clear breakaway or unmarked through-ball inside the box.
+      // The short active window avoids flicker while the decision cache is refreshed.
+      const rushUntil = memory?.keeperRushUntilByActorId.get(actor.id) ?? 0;
+      const rushTarget = params.enableGoalkeeperRushOut === true && simTimeSec !== undefined
+        ? resolveGoalkeeperRushOutTarget({
+            keeperId: actor.id,
+            keeperTeam: actor.team,
+            keeperX: actor.x,
+            keeperZ: actor.z,
+            ball,
+            ownerActor,
+            intendedReceiver: intendedReceiverActor,
+            defendingOutfield,
+            goalLineZ: gkGoalZ,
+            attackDirection: attackDir,
+            bounds,
+            simTimeSec,
+            rushUntilSec: rushUntil,
+          })
+        : null;
+
       // During a live shot, move to its predicted goal-plane intersection.
       // Otherwise hold an angle-bisector set position 1–3m from the goal centre.
       const isIncomingShot =
@@ -440,13 +583,20 @@ export function computeTeamCooperationDirectives(params: {
           targetZ = setPosition.z;
           pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
         }
+      } else if (rushTarget) {
+        targetX = rushTarget.targetX;
+        targetZ = rushTarget.targetZ;
+        pace = 'sprint';
+        behaviorTag = 'gk-rush-out';
+        memory?.keeperRushUntilByActorId.set(actor.id, rushTarget.cooldownUntilSec);
       } else {
         targetX = setPosition.x;
         targetZ = setPosition.z;
         pace = Math.hypot(targetX - actor.x, targetZ - actor.z) > 2.2 ? 'jog' : 'jockey';
+        memory?.keeperRushUntilByActorId.delete(actor.id);
       }
       facingOverrideDeg = angleDegTo(actor.x, actor.z, ball.x, ball.z);
-      behaviorTag = 'gk-angle';
+      if (!rushTarget) behaviorTag = 'gk-angle';
     }
     // --- 2) ATTACKING TEAM COOPERATION ---
     else if (actor.team === possessingTeam) {

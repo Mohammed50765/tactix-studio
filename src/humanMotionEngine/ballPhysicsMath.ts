@@ -56,6 +56,144 @@ export function evaluateGoalkeeperShotOutcome(params: {
   };
 }
 
+
+export type GoalkeeperSaveAction = 'catch' | 'punch' | 'dive' | 'parry' | 'tip';
+
+export interface GoalkeeperSaveDecision {
+  action: GoalkeeperSaveAction;
+  side: 'left' | 'right' | 'center';
+  heightBand: 'low' | 'mid' | 'high';
+  projectedX: number;
+  projectedY: number;
+  timeToGoalSec: number;
+  shotSpeedMps: number;
+  distanceToBallM: number;
+}
+
+/**
+ * Selects a conservative goalkeeper response from the incoming shot trajectory.
+ * This is a deterministic tactical classifier, not a learned keeper or a full 1v1 AI.
+ */
+export function resolveGoalkeeperSaveDecision(params: {
+  keeperX: number;
+  keeperZ: number;
+  headingDeg: number;
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+  ballVx: number;
+  ballVy: number;
+  ballVz: number;
+  goalLineZ: number;
+  goalHeightM?: number;
+}): GoalkeeperSaveDecision {
+  const values = [
+    params.keeperX, params.keeperZ, params.headingDeg,
+    params.ballX, params.ballY, params.ballZ,
+    params.ballVx, params.ballVy, params.ballVz, params.goalLineZ,
+  ];
+  if (!values.every(Number.isFinite)) {
+    return {
+      action: 'dive',
+      side: 'right',
+      heightBand: 'mid',
+      projectedX: Number.isFinite(params.ballX) ? params.ballX : 0,
+      projectedY: BALL_RADIUS_M,
+      timeToGoalSec: 0,
+      shotSpeedMps: 0,
+      distanceToBallM: Infinity,
+    };
+  }
+
+  const shotSpeedMps = Math.hypot(params.ballVx, params.ballVz);
+  const rawTimeToGoal =
+    Math.abs(params.ballVz) > 0.1
+      ? (params.goalLineZ - params.ballZ) / params.ballVz
+      : 0;
+  const timeToGoalSec =
+    rawTimeToGoal > 0 && rawTimeToGoal <= 2.4
+      ? rawTimeToGoal
+      : 0;
+  const projectedX = params.ballX + params.ballVx * timeToGoalSec;
+  const projectedY = Math.max(
+    BALL_RADIUS_M,
+    params.ballY + params.ballVy * timeToGoalSec -
+      0.5 * 9.81 * timeToGoalSec * timeToGoalSec
+  );
+
+  const headingRad = (params.headingDeg * Math.PI) / 180;
+  const rightX = Math.cos(headingRad);
+  const rightZ = -Math.sin(headingRad);
+  const lateral = (projectedX - params.keeperX) * rightX +
+    (params.goalLineZ - params.keeperZ) * rightZ;
+  const side: GoalkeeperSaveDecision['side'] =
+    lateral < -0.35 ? 'left' : lateral > 0.35 ? 'right' : 'center';
+  const goalHeightM = Number.isFinite(params.goalHeightM)
+    ? Math.max(1.0, params.goalHeightM ?? 2.2)
+    : 2.2;
+  const heightBand: GoalkeeperSaveDecision['heightBand'] =
+    projectedY <= 0.62 ? 'low' :
+    projectedY >= goalHeightM * 0.74 ? 'high' : 'mid';
+  const distanceToBallM = Math.hypot(
+    params.ballX - params.keeperX,
+    params.ballZ - params.keeperZ
+  );
+
+  let action: GoalkeeperSaveAction = 'dive';
+  if (
+    side === 'center' &&
+    distanceToBallM <= 1.35 &&
+    shotSpeedMps <= 11.5 &&
+    projectedY <= 1.75
+  ) {
+    action = 'catch';
+  } else if (side === 'center' && shotSpeedMps >= 15.5) {
+    action = 'punch';
+  } else if (heightBand === 'high' && side !== 'center' && Math.abs(lateral) >= 0.75) {
+    action = 'tip';
+  } else if (side !== 'center' && heightBand !== 'high' && shotSpeedMps >= 13.5) {
+    action = 'parry';
+  }
+
+  return {
+    action,
+    side,
+    heightBand,
+    projectedX: Number(projectedX.toFixed(3)),
+    projectedY: Number(projectedY.toFixed(3)),
+    timeToGoalSec: Number(timeToGoalSec.toFixed(3)),
+    shotSpeedMps: Number(shotSpeedMps.toFixed(2)),
+    distanceToBallM: Number(distanceToBallM.toFixed(3)),
+  };
+}
+
+/**
+ * Maps the goalkeeper's deterministic shot-plane decision to a distinct procedural one-shot.
+ * Mid-height dives keep legacy states; low/high dives, parries and top-corner tips have
+ * their own states so the pose and rebound logic can distinguish them.
+ */
+export function resolveGoalkeeperSaveOneShotState(
+  decision: GoalkeeperSaveDecision
+): FootballOneShotState {
+  if (decision.action === 'catch') return 'goalkeeper_claim';
+  if (decision.action === 'punch') return 'goalkeeper_punch';
+  if (decision.action === 'tip') {
+    return decision.side === 'left' ? 'goalkeeper_tip_over_left' : 'goalkeeper_tip_over_right';
+  }
+  if (decision.action === 'parry') {
+    return decision.side === 'left' ? 'goalkeeper_parry_left' : 'goalkeeper_parry_right';
+  }
+
+  const side = decision.side === 'left' ? 'left' : 'right';
+  if (decision.heightBand === 'low') {
+    return side === 'left' ? 'goalkeeper_dive_left_low' : 'goalkeeper_dive_right_low';
+  }
+  if (decision.heightBand === 'high') {
+    return side === 'left' ? 'goalkeeper_dive_left_high' : 'goalkeeper_dive_right_high';
+  }
+  return side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right';
+}
+
 export interface BallActorProxy {
   id: string;
   team: 'home' | 'away';
@@ -1075,6 +1213,15 @@ export function stepBallPhysics(
       const isGkAction =
         actor.activeAction === 'goalkeeper_dive_left' ||
         actor.activeAction === 'goalkeeper_dive_right' ||
+        actor.activeAction === 'goalkeeper_dive_left_low' ||
+        actor.activeAction === 'goalkeeper_dive_left_high' ||
+        actor.activeAction === 'goalkeeper_dive_right_low' ||
+        actor.activeAction === 'goalkeeper_dive_right_high' ||
+        actor.activeAction === 'goalkeeper_parry_left' ||
+        actor.activeAction === 'goalkeeper_parry_right' ||
+        actor.activeAction === 'goalkeeper_tip_over' ||
+        actor.activeAction === 'goalkeeper_tip_over_left' ||
+        actor.activeAction === 'goalkeeper_tip_over_right' ||
         actor.activeAction === 'goalkeeper_claim' ||
         actor.activeAction === 'goalkeeper_punch';
       const isDefBlock = actor.activeAction === 'defender_block';
@@ -1090,13 +1237,47 @@ export function stepBallPhysics(
         });
         if (evalRes.outcome === 'save') {
           const awayFromGoalSign = actor.team === 'home' ? 1 : -1;
-          const lateralSign = swept.x >= actor.x ? 1 : -1;
+          const keeperHeadingRad = (actor.headingDeg * Math.PI) / 180;
+          const keeperRightX = Math.cos(keeperHeadingRad);
+          const keeperRightZ = -Math.sin(keeperHeadingRad);
+          const isLeftResponse =
+            actor.activeAction === 'goalkeeper_dive_left' ||
+            actor.activeAction === 'goalkeeper_dive_left_low' ||
+            actor.activeAction === 'goalkeeper_dive_left_high' ||
+            actor.activeAction === 'goalkeeper_parry_left' ||
+            actor.activeAction === 'goalkeeper_tip_over_left';
+          const isRightResponse =
+            actor.activeAction === 'goalkeeper_dive_right' ||
+            actor.activeAction === 'goalkeeper_dive_right_low' ||
+            actor.activeAction === 'goalkeeper_dive_right_high' ||
+            actor.activeAction === 'goalkeeper_parry_right' ||
+            actor.activeAction === 'goalkeeper_tip_over_right';
+          const responseSide = isLeftResponse ? -1 : isRightResponse ? 1 : swept.x >= actor.x ? 1 : -1;
+          const isTipOver =
+          actor.activeAction === 'goalkeeper_tip_over' ||
+          actor.activeAction === 'goalkeeper_tip_over_left' ||
+          actor.activeAction === 'goalkeeper_tip_over_right';
+          const isParry = actor.activeAction === 'goalkeeper_parry_left' ||
+            actor.activeAction === 'goalkeeper_parry_right';
           x = swept.x;
           z = swept.z;
-          vx = lateralSign * 5.2 - vx * 0.12;
-          vy = Math.max(1.4, Math.min(3.2, Math.abs(vy) * 0.55 + 1.2));
-          vz = awayFromGoalSign * 6.4;
-          spinY *= 0.25;
+          if (isTipOver) {
+            // Tip-over pushes the ball upward and beyond the goal mouth rather than back into play.
+            vx = keeperRightX * responseSide * 3.2 - vx * 0.08;
+            vy = Math.max(4.0, Math.min(6.2, Math.abs(vy) * 0.7 + 3.2));
+            vz = awayFromGoalSign * 4.2 + keeperRightZ * responseSide * 1.4;
+          } else if (isParry) {
+            // A lateral parry sends the rebound wide of the keeper's body with modest lift.
+            vx = keeperRightX * responseSide * 6.4 - vx * 0.12;
+            vy = Math.max(0.55, Math.min(1.8, Math.abs(vy) * 0.28 + 0.55));
+            vz = awayFromGoalSign * 4.1 + keeperRightZ * responseSide * 1.8;
+          } else {
+            // Low/high dives retain the existing safe push-away rebound.
+            vx = keeperRightX * responseSide * 5.2 - vx * 0.12;
+            vy = Math.max(1.4, Math.min(3.2, Math.abs(vy) * 0.55 + 1.2));
+            vz = awayFromGoalSign * 6.4 + keeperRightZ * responseSide * 0.6;
+          }
+          spinY *= isTipOver ? 0.12 : 0.25;
           activeFsmAfterBlock = 'LOOSE';
           blockTouchActorId = actor.id;
           blockEventLabel = `SAVE! (${actor.id} · ${shotSpeed3D.toFixed(1)} m/s)`;

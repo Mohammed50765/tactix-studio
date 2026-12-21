@@ -31,13 +31,23 @@ export type HumanLocomotionState =
   | 'jump_land'
   | 'goalkeeper_dive_left'
   | 'goalkeeper_dive_right'
+  | 'goalkeeper_dive_left_low'
+  | 'goalkeeper_dive_left_high'
+  | 'goalkeeper_dive_right_low'
+  | 'goalkeeper_dive_right_high'
+  | 'goalkeeper_parry_left'
+  | 'goalkeeper_parry_right'
+  | 'goalkeeper_tip_over'
+  | 'goalkeeper_tip_over_left'
+  | 'goalkeeper_tip_over_right'
   | 'goalkeeper_claim'
   | 'goalkeeper_punch'
   | 'defender_block'
   | 'defender_tackle_left'
   | 'defender_tackle_right'
   | 'defender_intercept'
-  | 'defender_clear' | 'header';
+  | 'defender_clear' | 'header'
+  | 'half_volley_shot';
 
 export type FootballOneShotState =
   | 'kick'
@@ -45,6 +55,15 @@ export type FootballOneShotState =
   | 'receive'
   | 'goalkeeper_dive_left'
   | 'goalkeeper_dive_right'
+  | 'goalkeeper_dive_left_low'
+  | 'goalkeeper_dive_left_high'
+  | 'goalkeeper_dive_right_low'
+  | 'goalkeeper_dive_right_high'
+  | 'goalkeeper_parry_left'
+  | 'goalkeeper_parry_right'
+  | 'goalkeeper_tip_over'
+  | 'goalkeeper_tip_over_left'
+  | 'goalkeeper_tip_over_right'
   | 'goalkeeper_claim'
   | 'goalkeeper_punch'
   | 'defender_block'
@@ -52,7 +71,16 @@ export type FootballOneShotState =
   | 'defender_tackle_right'
   | 'defender_intercept'
   | 'defender_clear'
-  | 'header';
+  | 'header'
+  | 'celebration_goal'
+  | 'power_shot'
+  | 'finesse_shot'
+  | 'volley_shot'
+  | 'chip_shot'
+  | 'dipping_shot'
+  | 'penalty_shot'
+  | 'free_kick_shot'
+  | 'half_volley_shot';
 
 export type AnimationCategory =
   | 'locomotion'
@@ -166,6 +194,8 @@ export type DribbleStyle =
   | 'double-touch'
   | 'ball-roll'
   | 'heavy-touch-recover';
+
+export type ShotTechnique = 'power' | 'finesse' | 'volley' | 'half-volley' | 'chip' | 'dipping' | 'penalty' | 'free-kick';
 
 export type PassLoftType =
   | 'ground-short'
@@ -437,9 +467,14 @@ export interface ScenarioEventCommand {
   ready?: boolean;
   dribbleStyle?: DribbleStyle;
   passLoftType?: PassLoftType;
+  /** Optional grounded pass style. Backheel is constrained to the passer's rear hemisphere. */
+  passTechnique?: 'standard' | 'backheel';
+  /** Selects a grounded standing challenge or committed slide; defaults to standing. */
+  tackleTechnique?: 'standing' | 'slide';
   /** Defaults to scripted/perfect so existing authored Reels retain exact target points. */
   accuracyMode?: 'scripted' | 'simulation';
   weakFoot?: boolean;
+  shotType?: ShotTechnique;
   desiredApexM?: number;
   positions?: Array<{ actorId: string; x: number; z: number; headingDeg: number }>;
   noteAr?: string;
@@ -476,6 +511,10 @@ export interface TacticalScenarioDefinition {
   pitchBounds?: PitchZoneBounds;
   goalDimensions?: GoalDimensionsSpec;
   enableTeamCooperation?: boolean;
+  /** Enables AI first-time outlets and automatic one-two returns; defaults on only for event-free simulations. */
+  enableAutomaticPassing?: boolean;
+  /** Enables 1v1 / through-ball keeper rushes; defaults on only for event-free simulations. */
+  enableGoalkeeperRushOut?: boolean;
   /** When true, pass/shoot animation wind-up starts 0.22s before scheduled event time so ball releases at exact event time. */
   enableLeadTimeWindup?: boolean;
   ballStart: { x: number; y: number; z: number; ownerActorId?: string | null };
@@ -541,4 +580,43 @@ export interface EngineDiagnosticsSnapshot {
   locomotion: LocomotionSnapshot;
   asset: CharacterAssetMetadata | null;
   events: DiagnosticLogEntry[];
+}
+
+
+export type ShotTechniqueOneShotState =
+  | 'power_shot'
+  | 'finesse_shot'
+  | 'volley_shot'
+  | 'chip_shot'
+  | 'dipping_shot'
+  | 'penalty_shot'
+  | 'free_kick_shot'
+  | 'half_volley_shot';
+
+export function isShotTechniqueOneShotState(
+  state: FootballOneShotState | HumanLocomotionState | null | undefined
+): state is ShotTechniqueOneShotState {
+  return state === 'power_shot' ||
+    state === 'finesse_shot' ||
+    state === 'volley_shot' ||
+    state === 'chip_shot' ||
+    state === 'dipping_shot' ||
+    state === 'penalty_shot' ||
+    state === 'free_kick_shot' ||
+    state === 'half_volley_shot';
+}
+
+export function getShotTechniqueOneShotState(
+  technique: ShotTechnique
+): ShotTechniqueOneShotState {
+  switch (technique) {
+    case 'power': return 'power_shot';
+    case 'finesse': return 'finesse_shot';
+    case 'volley': return 'volley_shot';
+    case 'chip': return 'chip_shot';
+    case 'dipping': return 'dipping_shot';
+    case 'penalty': return 'penalty_shot';
+    case 'free-kick': return 'free_kick_shot';
+    case 'half-volley': return 'half_volley_shot';
+  }
 }

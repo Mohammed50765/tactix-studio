@@ -1,11 +1,11 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { BallInteractionEngine } from './ballInteractionEngine';
-import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, selectPreferredStrikeFoot } from './ballPhysicsMath';
+import { KICK_WINDUP_LEAD_SEC, resolveGoalkeeperDiveSide, resolveGoalkeeperSaveDecision, resolveGoalkeeperSaveOneShotState, selectPreferredStrikeFoot } from './ballPhysicsMath';
 import { CharacterActor } from './characterActor';
 import { resolveActorSeparations } from './locomotionMath';
-import { resolveSafeClearanceTarget } from './defensiveMath';
-import { solveBallisticPass, solveGoalShot } from './passingMath';
+import { resolveSafeClearanceTarget, resolveShoulderDuelImpact, resolveSlideTackleOutcome, resolveStandingTackleOutcome } from './defensiveMath';
+import { isHalfVolleyContactHeight, resolveAutomaticPassDecision, solveBackheelPass, solveBallisticPass, solveGoalShot } from './passingMath';
 import { getTeamAttackDir } from './stadiumSpec';
 import { evaluateUpcomingKickWindups } from './tacticalChoreographyAdapter';
 import {
@@ -27,10 +27,29 @@ import {
   PitchZoneBounds,
   ScenarioCameraCue,
   ScenarioEventCommand,
+  FootballOneShotState,
+  getShotTechniqueOneShotState,
+  isShotTechniqueOneShotState,
 } from './types';
 
 import { AwarenessPeerSnapshot } from './athleteReactionMath';
 import { BallActorProxy } from './ballPhysicsMath';
+
+export function resolveScenarioStrikeOneShotState(
+  command: ScenarioEventCommand,
+  ballHeightM: number
+): FootballOneShotState {
+  if (command.type !== 'shoot' || !command.shotType) {
+    return command.type === 'shoot' ? 'kick' : 'pass';
+  }
+  if (command.shotType === 'volley' && ballHeightM < 0.32) {
+    return 'kick';
+  }
+  if (command.shotType === 'half-volley' && !isHalfVolleyContactHeight(ballHeightM)) {
+    return 'kick';
+  }
+  return getShotTechniqueOneShotState(command.shotType);
+}
 
 export interface ScenarioCooperationRuntimeState {
   commandLockUntilByActor: Map<string, number>;
@@ -38,6 +57,7 @@ export interface ScenarioCooperationRuntimeState {
   coopMemory: TeamCoopMemoryState;
   lastPasserId: string | null;
   lastPassTimeSec: number;
+  goalCelebrationTriggered: boolean;
   startedWindupEventIds: Set<string>;
   ambientAnchorByActorId: Map<string, { x: number; z: number }>;
   heldActorIds: Set<string>;
@@ -54,6 +74,7 @@ export function createScenarioCoopRuntimeState(): ScenarioCooperationRuntimeStat
     coopMemory: createTeamCoopMemoryState(0.4),
     lastPasserId: null,
     lastPassTimeSec: -99,
+    goalCelebrationTriggered: false,
     startedWindupEventIds: new Set<string>(),
     ambientAnchorByActorId: new Map<string, { x: number; z: number }>(),
     heldActorIds: new Set<string>(),
@@ -126,6 +147,7 @@ export function resetScenarioActorsAndBall(
     resetTeamCoopMemoryState(coopState.coopMemory);
     coopState.lastPasserId = null;
     coopState.lastPassTimeSec = -99;
+    coopState.goalCelebrationTriggered = false;
   }
 }
 
@@ -225,6 +247,7 @@ export function executeScenarioCommandOnActors(
       resetTeamCoopMemoryState(coopState.coopMemory);
       coopState.lastPasserId = null;
       coopState.lastPassTimeSec = -99;
+      coopState.goalCelebrationTriggered = false;
     }
     return;
   }
@@ -286,9 +309,34 @@ export function executeScenarioCommandOnActors(
 
     actor.setGoalkeeperReady(false);
     if (coopState) coopState.commandLockUntilByActor.set(actor.id, simTimeSec + 1.25);
-    const side = sideFromBall();
+    const ballAtCommand = ballEngine.getState();
+    const keeperState = actor.getAgentState();
+    const ownGoalLineZ = -getTeamAttackDir(actor.team) * bounds.halfLengthM;
+    const keeperDecision =
+      cmd.type === 'goalkeeper_save' &&
+      cmd.direction === undefined &&
+      ballAtCommand.fsmState === 'SHOT_FLIGHT'
+        ? resolveGoalkeeperSaveDecision({
+            keeperX: keeperState.x,
+            keeperZ: keeperState.z,
+            headingDeg: keeperState.headingDeg,
+            ballX: ballAtCommand.x,
+            ballY: ballAtCommand.y,
+            ballZ: ballAtCommand.z,
+            ballVx: ballAtCommand.vx,
+            ballVy: ballAtCommand.vy,
+            ballVz: ballAtCommand.vz,
+            goalLineZ: ownGoalLineZ,
+            goalHeightM: goalDimensions?.heightM ?? 2.2,
+          })
+        : null;
+    const side = keeperDecision && keeperDecision.side !== 'center'
+      ? keeperDecision.side
+      : sideFromBall();
     const state = cmd.type === 'goalkeeper_save'
-      ? (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
+      ? keeperDecision
+        ? resolveGoalkeeperSaveOneShotState(keeperDecision)
+        : (side === 'left' ? 'goalkeeper_dive_left' : 'goalkeeper_dive_right')
       : cmd.type === 'goalkeeper_claim'
         ? 'goalkeeper_claim'
         : cmd.type === 'goalkeeper_punch'
@@ -300,7 +348,40 @@ export function executeScenarioCommandOnActors(
               : cmd.type === 'defender_clear' ? 'defender_clear' : 'kick';
     const triggerInfo = actor.animationController.triggerOneShot(state, deterministicReplay,
       cmd.foot ?? (side === 'left' ? 'left' : 'right'));
-    const actionType = cmd.type === 'goalkeeper_claim'
+
+    // A standing or committed slide challenge only connects inside its deterministic
+    // reach/facing/momentum window; a miss suppresses ball contact and triggers its recovery phase.
+    if (cmd.type === 'defender_tackle') {
+      const currentTackler = actor.getAgentState();
+      const carrierActor = ballAtCommand.ownerActorId
+        ? options?.actorById?.get(ballAtCommand.ownerActorId) ??
+          actors.find((candidate) => candidate.id === ballAtCommand.ownerActorId) ?? null
+        : null;
+      const carrierState = carrierActor?.getAgentState();
+      const tackleInput = {
+        tacklerX: currentTackler.x,
+        tacklerZ: currentTackler.z,
+        tacklerVx: currentTackler.vx,
+        tacklerVz: currentTackler.vz,
+        tacklerHeadingDeg: currentTackler.headingDeg,
+        targetX: carrierState?.x ?? ballAtCommand.x,
+        targetZ: carrierState?.z ?? ballAtCommand.z,
+        targetVx: carrierState?.vx ?? ballAtCommand.vx,
+        targetVz: carrierState?.vz ?? ballAtCommand.vz,
+        targetHasBall: Boolean(carrierActor && carrierActor.team !== actor.team),
+        ballX: ballAtCommand.x,
+        ballZ: ballAtCommand.z,
+      };
+      const tackleOutcome = cmd.tackleTechnique === 'slide'
+        ? resolveSlideTackleOutcome(tackleInput)
+        : resolveStandingTackleOutcome(tackleInput);
+      if (!tackleOutcome.success) {
+        actor.triggerPhysicalStumble(side === 'left' ? -1 : 1, tackleOutcome.recoveryDurationSec);
+        return;
+      }
+    }
+
+    const actionType = cmd.type === 'goalkeeper_claim' || keeperDecision?.action === 'catch'
       ? 'receive'
       : cmd.type === 'defender_tackle'
         ? 'intercept'
@@ -315,7 +396,6 @@ export function executeScenarioCommandOnActors(
       isShielding: false,
       isIntercepting: cmd.type === 'defender_tackle',
     });
-    const ballAtCommand = ballEngine.getState();
     let contactTarget: { x: number; z: number } | null = null;
     if (actionType === 'deflect') {
       contactTarget = scriptedDeflectionTarget(
@@ -345,10 +425,19 @@ export function executeScenarioCommandOnActors(
       animationState: state,
       targetX: contactTarget?.x,
       targetZ: contactTarget?.z,
-      powerMps: cmd.powerMps ?? (cmd.type === 'defender_clear' ? 17 : 5.2),
-      loftMps: cmd.loftMps ?? (cmd.type === 'defender_clear'
-        ? (cmd.direction === 'high' ? 3.4 : 2.2)
-        : cmd.type === 'goalkeeper_punch' ? 2.7 : 0.25),
+      powerMps: cmd.powerMps ?? (
+        cmd.type === 'defender_clear' ? 17 :
+        keeperDecision?.action === 'tip' ? 8.8 :
+        keeperDecision?.action === 'parry' ? 6.8 :
+        cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 7.8 : 5.2
+      ),
+      loftMps: cmd.loftMps ?? (
+        cmd.type === 'defender_clear'
+          ? (cmd.direction === 'high' ? 3.4 : 2.2)
+          : keeperDecision?.action === 'tip' ? 4.2 :
+          keeperDecision?.action === 'parry' ? 0.9 :
+          cmd.type === 'goalkeeper_punch' || keeperDecision?.action === 'punch' ? 2.7 : 0.25
+      ),
       curveSpin: cmd.curveSpin ?? 0,
       strikeFoot: triggerInfo.foot,
       contactNormalizedTime: triggerInfo.contactNormalizedTime,
@@ -487,20 +576,31 @@ export function executeScenarioCommandOnActors(
               };
             })()
           : undefined;
-        const sol = solveBallisticPass({
-          fromX: st.x,
-          fromZ: st.z,
-          targetX: cmd.targetX ?? receiverProxy?.x,
-          targetZ: cmd.targetZ ?? receiverProxy?.z,
-          receiver: receiverProxy,
-          passLoftType: cmd.passLoftType,
-          desiredApexM: cmd.desiredApexM,
-          explicitPowerMps: cmd.powerMps,
-          explicitLoftMps: cmd.loftMps,
-          explicitCurveSpin: cmd.curveSpin,
-          accuracy,
-          bounds,
-        });
+        const sol = cmd.passTechnique === 'backheel'
+          ? solveBackheelPass({
+              fromX: st.x,
+              fromZ: st.z,
+              headingDeg: st.headingDeg,
+              targetX: cmd.targetX ?? receiverProxy?.x,
+              targetZ: cmd.targetZ ?? receiverProxy?.z,
+              powerMps: cmd.powerMps,
+              accuracy,
+              bounds,
+            })
+          : solveBallisticPass({
+              fromX: st.x,
+              fromZ: st.z,
+              targetX: cmd.targetX ?? receiverProxy?.x,
+              targetZ: cmd.targetZ ?? receiverProxy?.z,
+              receiver: receiverProxy,
+              passLoftType: cmd.passLoftType,
+              desiredApexM: cmd.desiredApexM,
+              explicitPowerMps: cmd.powerMps,
+              explicitLoftMps: cmd.loftMps,
+              explicitCurveSpin: cmd.curveSpin,
+              accuracy,
+              bounds,
+            });
         solvedTargetX = sol.targetX;
         solvedTargetZ = sol.targetZ;
         solvedPower = sol.powerMps;
@@ -523,6 +623,12 @@ export function executeScenarioCommandOnActors(
           explicitPowerMps: cmd.powerMps,
           explicitLoftMps: cmd.loftMps,
           explicitCurveSpin: cmd.curveSpin,
+          shotType: cmd.shotType === 'volley' && ballEngine.getState().y < 0.32
+            ? undefined
+            : cmd.shotType === 'half-volley' && !isHalfVolleyContactHeight(ballEngine.getState().y)
+              ? undefined
+              : cmd.shotType,
+          weakFoot: cmd.weakFoot === true,
           bounds,
           goalDimensions,
         });
@@ -572,15 +678,20 @@ export function executeScenarioCommandOnActors(
         ballState.x,
         ballState.z
       );
-    const oneShotState = cmd.type === 'shoot' ? 'kick' : 'pass';
+    const oneShotState = resolveScenarioStrikeOneShotState(cmd, ballState.y);
     const windupAlreadyStarted = Boolean(coopState?.startedWindupEventIds.has(cmd.id));
     if (windupAlreadyStarted) {
       coopState?.startedWindupEventIds.delete(cmd.id);
     }
+    const techniqueShot = isShotTechniqueOneShotState(oneShotState);
     const triggerInfo = windupAlreadyStarted && actor.animationController.getActiveOneShotName() === oneShotState
       ? {
-          durationSec: 0.42,
-          contactNormalizedTime: 0, // Wind-up already reached contact frame at scheduled kickTime
+          durationSec: techniqueShot
+            ? actor.animationController.getEffectiveOneShotDurationSec(oneShotState, preferredFoot)
+            : 0.42,
+          contactNormalizedTime: techniqueShot
+            ? actor.animationController.getShotContactNormalizedTimeForState(oneShotState, preferredFoot)
+            : 0,
           foot: preferredFoot,
         }
       : actor.animationController.triggerOneShot(
@@ -591,6 +702,7 @@ export function executeScenarioCommandOnActors(
     ballEngine.queueContactAction({
       actorId: actor.id,
       actionType: cmd.type,
+      animationState: oneShotState,
       targetX: solvedTargetX,
       targetZ: solvedTargetZ,
       targetActorId: cmd.type === 'pass' ? solvedTargetActorId : null,
@@ -725,7 +837,7 @@ export function stepScenarioSubstep(
             ballBeforeWindup.x,
             ballBeforeWindup.z
           );
-        const oneShotState = ev.type === 'shoot' ? 'kick' : 'pass';
+        const oneShotState = resolveScenarioStrikeOneShotState(ev, ballBeforeWindup.y);
         const dynamicLeadSec = kicker.animationController.getLeadTimeForState(
           oneShotState,
           preferredFoot
@@ -839,6 +951,8 @@ export function stepScenarioSubstep(
           coopState && coopState.lastPassTimeSec >= 0
             ? Math.max(0, simTimeSec - coopState.lastPassTimeSec)
             : 99,
+        enableGoalkeeperRushOut: scenario.enableGoalkeeperRushOut ??
+          scenario.events.length === 0,
       });
 
       for (const dir of directives) {
@@ -982,6 +1096,56 @@ export function stepScenarioSubstep(
         const b = bodies[i];
         if (b) ctx.actors[i]!.applySeparationPosition(b.x, b.z, b.vx, b.vz);
       }
+
+      // Parallel-running shoulder duels: use the same post-separation actor snapshots
+      // in live play and deterministic reconstruction; a loser receives one capped nudge.
+      for (let i = 0; i < ctx.actors.length; i++) {
+        const actorA = ctx.actors[i]!;
+        const stateA = actorA.getAgentState();
+        for (let j = i + 1; j < ctx.actors.length; j++) {
+          const actorB = ctx.actors[j]!;
+          const stateB = actorB.getAgentState();
+          const impact = resolveShoulderDuelImpact(
+            {
+              id: actorA.id,
+              team: actorA.team,
+              x: stateA.x,
+              z: stateA.z,
+              vx: stateA.vx,
+              vz: stateA.vz,
+              speedMps: stateA.speedMps,
+              isShielding: stateA.isShielding,
+            },
+            {
+              id: actorB.id,
+              team: actorB.team,
+              x: stateB.x,
+              z: stateB.z,
+              vx: stateB.vx,
+              vz: stateB.vz,
+              speedMps: stateB.speedMps,
+              isShielding: stateB.isShielding,
+            }
+          );
+          if (!impact.contact || !impact.loserId) continue;
+          const loser = impact.loserId === actorA.id ? actorA : actorB;
+          const loserState = loser.getAgentState();
+          const headingRad = (loserState.headingDeg * Math.PI) / 180;
+          const lateralVelocity = impact.nudgeX * Math.cos(headingRad) -
+            impact.nudgeZ * Math.sin(headingRad);
+          const stumbleDirection: -1 | 1 = lateralVelocity >= 0 ? 1 : -1;
+          if (!loser.triggerPhysicalStumble(stumbleDirection, impact.stumbleDurationSec)) continue;
+
+          const positionImpulse = Math.max(0, Math.min(0.14, impact.displacementM));
+          const velocityImpulse = impact.intensity * 0.22;
+          loser.applySeparationPosition(
+            loserState.x + impact.nudgeX * positionImpulse,
+            loserState.z + impact.nudgeZ * positionImpulse,
+            loserState.vx + impact.nudgeX * velocityImpulse,
+            loserState.vz + impact.nudgeZ * velocityImpulse
+          );
+        }
+      }
     }
 
     // 3) Ball FSM step
@@ -1009,6 +1173,208 @@ export function stepScenarioSubstep(
       ctx.ballShadowDisc,
       goalDimensions
     );
+
+    // 3a) Trigger a single goal celebration on the scoring player's last touch.
+    // This lives in the same fixed-step timeline used by preview, seek reconstruction and export.
+    if (
+      coopState &&
+      !coopState.goalCelebrationTriggered &&
+      ballAfterStep.fsmState === 'GOAL' &&
+      ballAfterStep.goalScoredTeam
+    ) {
+      const scorer = ballAfterStep.lastTouchActorId
+        ? actorById?.get(ballAfterStep.lastTouchActorId) ??
+          ctx.actors.find((candidate) => candidate.id === ballAfterStep.lastTouchActorId) ?? null
+        : ctx.actors.find((candidate) => candidate.team === ballAfterStep.goalScoredTeam && candidate.role === 'ST') ??
+          ctx.actors.find((candidate) => candidate.team === ballAfterStep.goalScoredTeam) ?? null;
+      if (scorer && scorer.team === ballAfterStep.goalScoredTeam) {
+        scorer.animationController.triggerOneShot('celebration_goal', deterministicReplay);
+        const scorerState = scorer.getAgentState();
+        scorer.setMoveCommand({
+          targetX: null,
+          targetZ: null,
+          pace: 'walk',
+          facingOverrideDeg: scorerState.headingDeg,
+          isShielding: false,
+          isIntercepting: false,
+          dribbleStyle: null,
+        });
+        coopState.commandLockUntilByActor.set(scorer.id, simTimeSec + 1.4);
+      }
+      coopState.goalCelebrationTriggered = true;
+    }
+
+    // 3b) Deterministic automatic first-time outlet / one-two return.
+    // Only unscripted receivers are eligible; authored events and actor locks always win.
+    // Automatic first-time / wall-pass logic is opt-in per scenario. Existing
+    // authored scenes and legacy empty-event tests retain their established choreography.
+    const automaticPassingEnabled = scenario.enableAutomaticPassing === true;
+    if (
+      automaticPassingEnabled &&
+      coopState &&
+      !ballAfterStep.disallowCarry &&
+      (ballAfterStep.fsmState === 'TRAPPING' || ballAfterStep.fsmState === 'CARRIED') &&
+      ballAfterStep.ownerActorId
+    ) {
+      const receiver = actorById?.get(ballAfterStep.ownerActorId) ??
+        ctx.actors.find((candidate) => candidate.id === ballAfterStep.ownerActorId) ?? null;
+      if (receiver) {
+        const receiverLockUntil = coopState.commandLockUntilByActor.get(receiver.id) ?? -1;
+        const hasUpcomingAuthoredAction = scenario.events.some((event) =>
+          event.actorId === receiver.id &&
+          event.timeSec >= simTimeSec - 1e-4
+        );
+        const eligible = receiverLockUntil <= simTimeSec &&
+          !coopState.heldActorIds.has(receiver.id) &&
+          !receiver.animationController.hasActiveOneShot() &&
+          !hasUpcomingAuthoredAction;
+        if (eligible) {
+          const receiverState = receiver.getAgentState();
+          const teamActors = ctx.actors.filter((candidate) => candidate.team === receiver.team && candidate.id !== receiver.id);
+          const opponentActors = ctx.actors.filter((candidate) => candidate.team !== receiver.team);
+          const teammates = teamActors.map((candidate) => {
+            const state = candidate.getAgentState();
+            return {
+              id: candidate.id,
+              team: candidate.team,
+              x: state.x,
+              z: state.z,
+              vx: state.vx,
+              vz: state.vz,
+              speedMps: state.speedMps,
+            };
+          });
+          const opponents = opponentActors.map((candidate) => {
+            const state = candidate.getAgentState();
+            return {
+              id: candidate.id,
+              team: candidate.team,
+              x: state.x,
+              z: state.z,
+              vx: state.vx,
+              vz: state.vz,
+              speedMps: state.speedMps,
+            };
+          });
+          const timeSincePreviousPass = coopState.lastPassTimeSec >= 0
+            ? Math.max(0, simTimeSec - coopState.lastPassTimeSec)
+            : Infinity;
+          const decision = resolveAutomaticPassDecision({
+            receiver: {
+              id: receiver.id,
+              team: receiver.team,
+              x: receiverState.x,
+              z: receiverState.z,
+              vx: receiverState.vx,
+              vz: receiverState.vz,
+              speedMps: receiverState.speedMps,
+            },
+            teammates,
+            opponents,
+            lastPasserId: coopState.lastPasserId,
+            timeSinceLastPassSec: timeSincePreviousPass,
+            attackDirection: getTeamAttackDir(receiver.team),
+          });
+          if (decision) {
+            const targetActor = actorById?.get(decision.targetActorId) ??
+              ctx.actors.find((candidate) => candidate.id === decision.targetActorId) ?? null;
+            if (targetActor) {
+              const targetState = targetActor.getAgentState();
+              const preferredFoot = selectPreferredStrikeFoot(
+                receiverState.headingDeg,
+                receiverState.x,
+                receiverState.z,
+                targetState.x,
+                targetState.z,
+                ballAfterStep.x,
+                ballAfterStep.z
+              );
+              const passSolution = solveBallisticPass({
+                fromX: receiverState.x,
+                fromZ: receiverState.z,
+                targetX: targetState.x,
+                targetZ: targetState.z,
+                receiver: {
+                  x: targetState.x,
+                  z: targetState.z,
+                  vx: targetState.vx,
+                  vz: targetState.vz,
+                },
+                passLoftType: 'one-touch',
+                bounds,
+              });
+              const facingDeg = (Math.atan2(
+                passSolution.targetX - receiverState.x,
+                passSolution.targetZ - receiverState.z
+              ) * 180) / Math.PI;
+              const strike = receiver.animationController.triggerOneShot(
+                'pass',
+                deterministicReplay,
+                preferredFoot
+              );
+              receiver.setMoveCommand({
+                targetX: null,
+                targetZ: null,
+                pace: 'jockey',
+                facingOverrideDeg: facingDeg,
+                isShielding: false,
+                isIntercepting: false,
+                dribbleStyle: null,
+              });
+              ctx.ballEngine.queueContactAction({
+                actorId: receiver.id,
+                actionType: 'pass',
+                animationState: 'pass',
+                targetX: passSolution.targetX,
+                targetZ: passSolution.targetZ,
+                targetActorId: targetActor.id,
+                flightDurationSec: passSolution.flightDurationSec,
+                powerMps: passSolution.powerMps,
+                loftMps: passSolution.loftMps,
+                curveSpin: passSolution.curveSpin,
+                strikeFoot: strike.foot,
+                contactNormalizedTime: strike.contactNormalizedTime,
+                fallbackDurationSec: strike.durationSec,
+              });
+              coopState.commandLockUntilByActor.set(receiver.id, simTimeSec + 0.65);
+              coopState.lastPasserId = receiver.id;
+              coopState.lastPassTimeSec = simTimeSec;
+            }
+          } else {
+            // No safe first-time outlet: protect the ball instead of forcing a screened pass.
+            let nearestOpponent = Infinity;
+            let nearestOpponentX = receiverState.x;
+            let nearestOpponentZ = receiverState.z;
+            for (const opponent of opponents) {
+              const distance = Math.hypot(
+                opponent.x - receiverState.x,
+                opponent.z - receiverState.z
+              );
+              if (distance < nearestOpponent) {
+                nearestOpponent = distance;
+                nearestOpponentX = opponent.x;
+                nearestOpponentZ = opponent.z;
+              }
+            }
+            if (nearestOpponent <= 2.0) {
+              const faceAwayFromPressure = (Math.atan2(
+                receiverState.x - nearestOpponentX,
+                receiverState.z - nearestOpponentZ
+              ) * 180) / Math.PI;
+              receiver.setMoveCommand({
+                targetX: null,
+                targetZ: null,
+                pace: 'jockey',
+                facingOverrideDeg: faceAwayFromPressure,
+                isShielding: true,
+                isIntercepting: false,
+                dribbleStyle: 'shield-carry',
+              });
+            }
+          }
+        }
+      }
+    }
 
     // 4) Facing / awareness sync
     const awarenessPeers = coopState ? coopState.scratchPeers : [];
