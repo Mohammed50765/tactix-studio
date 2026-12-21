@@ -21,7 +21,7 @@ import {
   resetScenarioActorsAndBall,
   stepScenarioSubstep,
 } from './scenarioTimeline';
-import { SceneManager } from './sceneManager';
+import { resolveCameraLookAhead, SceneManager } from './sceneManager';
 import {
   consumeFixedTimestepAccumulator,
   FIXED_SIM_DT_SEC,
@@ -220,6 +220,19 @@ export class HumanMotionEngine {
   }
 
   private computeCameraFocusPoint(): { x: number; z: number } {
+    const lookAheadSec = (() => {
+      switch (this.cameraPreset) {
+        case 'broadcast': return 0.28;
+        case 'touchline': return 0.26;
+        case 'follow': return 0.22;
+        case 'player_track': return 0.22;
+        case 'low_action': return 0.18;
+        case 'action_closeup': return 0.16;
+        default: return 0;
+      }
+    })();
+    const withCameraLead = (x: number, z: number, vx: number, vz: number) =>
+      resolveCameraLookAhead({ x, z }, { x: vx, z: vz }, lookAheadSec, 2.6);
     const ball = this.ballEngine.getState();
     const safeBallX = Number.isFinite(ball.x) ? ball.x : 0;
     const safeBallZ = Number.isFinite(ball.z) ? ball.z : 0;
@@ -235,9 +248,15 @@ export class HumanMotionEngine {
         : null;
       if (anchorActor) {
         const st = anchorActor.getAgentState();
-        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        const point = safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        return withCameraLead(
+          point.x,
+          point.z,
+          ball.vx * 0.7 + st.vx * 0.3,
+          ball.vz * 0.7 + st.vz * 0.3
+        );
       }
-      return { x: safeBallX, z: safeBallZ };
+      return withCameraLead(safeBallX, safeBallZ, ball.vx, ball.vz);
     }
     if (this.focusActorId === 'centroid' && this.actors.length > 0) {
       const anchorActorId = ball.ownerActorId ?? ball.intendedReceiverId;
@@ -246,23 +265,39 @@ export class HumanMotionEngine {
         : null;
       if (anchorActor) {
         const st = anchorActor.getAgentState();
-        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        const point = safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        return withCameraLead(
+          point.x,
+          point.z,
+          ball.vx * 0.7 + st.vx * 0.3,
+          ball.vz * 0.7 + st.vz * 0.3
+        );
       }
       let sx = 0;
       let sz = 0;
+      let svx = 0;
+      let svz = 0;
       let count = 0;
       for (const a of this.actors) {
         const st = a.getAgentState();
         if (Number.isFinite(st.x) && Number.isFinite(st.z)) {
           sx += st.x;
           sz += st.z;
+          svx += st.vx;
+          svz += st.vz;
           count += 1;
         }
       }
       if (count > 0) {
-        return safePoint(safeBallX * 0.7 + (sx / count) * 0.3, safeBallZ * 0.7 + (sz / count) * 0.3);
+        const point = safePoint(safeBallX * 0.7 + (sx / count) * 0.3, safeBallZ * 0.7 + (sz / count) * 0.3);
+        return withCameraLead(
+          point.x,
+          point.z,
+          ball.vx * 0.7 + (svx / count) * 0.3,
+          ball.vz * 0.7 + (svz / count) * 0.3
+        );
       }
-      return { x: safeBallX, z: safeBallZ };
+      return withCameraLead(safeBallX, safeBallZ, ball.vx, ball.vz);
     }
     const targetActor =
       this.actors.find((a) => a.id === this.focusActorId) ?? this.getPrimaryActor();
@@ -273,12 +308,20 @@ export class HumanMotionEngine {
         this.cameraPreset === 'follow' ||
         this.cameraPreset === 'touchline'
       ) {
-        return safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        const point = safePoint(safeBallX * 0.7 + st.x * 0.3, safeBallZ * 0.7 + st.z * 0.3);
+        return withCameraLead(
+          point.x,
+          point.z,
+          ball.vx * 0.7 + st.vx * 0.3,
+          ball.vz * 0.7 + st.vz * 0.3
+        );
       }
-      return safePoint(st.x, st.z);
+      const point = safePoint(st.x, st.z);
+      return withCameraLead(point.x, point.z, st.vx, st.vz);
     }
     const loc = this.movementController.getSnapshot();
-    return safePoint(loc.x, loc.z);
+    const point = safePoint(loc.x, loc.z);
+    return withCameraLead(point.x, point.z, loc.vx, loc.vz);
   }
 
   private tickFrame(rawDtSec: number): void {
