@@ -1022,9 +1022,13 @@ test('MovementController keeps cooldowns and ball spin safe for invalid or long 
   assert.equal(controller.getWaypoint(), null, 'Invalid waypoint coordinates must be rejected');
 
   for (const invalidDt of [0, -0.016, Number.NaN, Number.POSITIVE_INFINITY]) {
-    const before = controller.getSnapshot();
+    const before = { ...controller.getSnapshot() };
     controller.step(invalidDt, root, ball);
-    assert.equal(controller.getSnapshot(), before, 'Invalid frame delta must not advance locomotion');
+    assert.deepEqual(
+      controller.getSnapshot(),
+      before,
+      'Invalid frame delta must leave every locomotion and ball state field unchanged'
+    );
     assert.equal(rotationAngles.length, 0, 'Invalid frame delta must not rotate the ball');
   }
 
