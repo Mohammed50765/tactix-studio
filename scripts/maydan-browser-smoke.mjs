@@ -280,20 +280,50 @@ try {
   await exportButton.waitFor({ state: "visible", timeout: 30000 });
   assert.equal(await exportButton.isEnabled(), true, "The real 3D export button stayed disabled after engine readiness.");
 
-  const exportTimeoutMs = 360000;
+  const exportTimeoutMs = 180000;
   const downloadPromise = page.waitForEvent("download", { timeout: exportTimeoutMs })
     .then((download) => ({ kind: "download", download }));
-  const exportErrorPromise = page.waitForFunction(() => {
+  const uiCompletionPromise = page.waitForFunction(() => {
     const errorBanner = document.querySelector('[data-testid="export-3d-error"]');
-    return Boolean(errorBanner && (errorBanner.textContent || "").trim());
-  }, null, { timeout: exportTimeoutMs }).then(() => ({ kind: "error" }));
+    const readyCard = document.querySelector('[data-testid="exported-video-ready-card"]');
+    return Boolean(
+      (errorBanner && (errorBanner.textContent || "").trim()) ||
+      readyCard
+    );
+  }, null, { timeout: exportTimeoutMs }).then(() => ({ kind: "ui-complete" }));
 
   await exportButton.click();
-  const exportOutcome = await Promise.race([downloadPromise, exportErrorPromise]);
-  if (exportOutcome.kind === "error") {
+  let exportOutcome;
+  try {
+    exportOutcome = await Promise.race([downloadPromise, uiCompletionPromise]);
+  } catch (error) {
     const exportError = await page.locator('[data-testid="export-3d-error"]').textContent().catch(() => "");
-    throw new Error("15.2-second browser export failed before download: " + (exportError || "unspecified export error"));
+    const exportProgress = await page.locator('[data-testid="export-progress-panel"]').innerText().catch(() => "progress panel hidden");
+    const exportButtonLabel = await exportButton.innerText().catch(() => "unknown");
+    throw new Error(
+      "15.2-second browser export did not reach a downloadable or ready state. " +
+      String(error) + " Export error: " + (exportError || "none") +
+      " Progress: " + exportProgress + " Button: " + exportButtonLabel
+    );
   }
+
+  if (exportOutcome.kind === "ui-complete") {
+    const exportError = await page.locator('[data-testid="export-3d-error"]').textContent().catch(() => "");
+    if (exportError?.trim()) {
+      throw new Error("15.2-second browser export failed: " + exportError.trim());
+    }
+    await page.locator('[data-testid="exported-video-ready-card"]').waitFor({
+      state: "visible",
+      timeout: 5000,
+    });
+    // The product exposes a manual download card for iframe/mobile browsers where
+    // automatic anchor.click() can be blocked. Exercise that real fallback as well.
+    const manualDownload = page.locator('[data-testid="manual-download-video-link"]');
+    const manualDownloadPromise = page.waitForEvent("download", { timeout: 30000 });
+    await manualDownload.click();
+    exportOutcome = { kind: "download", download: await manualDownloadPromise };
+  }
+
   const download = exportOutcome.download;
 
   const filename = download.suggestedFilename();
