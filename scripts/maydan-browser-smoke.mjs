@@ -253,6 +253,65 @@ try {
 
   await page.locator('[data-testid="camera-preset-player_track"]').click();
   await page.waitForTimeout(500);
+
+  // Verify a real locomotion state transition and visible skeletal motion, not just
+  // a mounted skinned mesh. The browser test drives the same keyboard input as a player.
+  const readStagePixelSignature = async () => canvas.evaluate((element) => {
+    const gl = element.getContext("webgl2") || element.getContext("webgl");
+    if (!gl) throw new Error("WebGL context is unavailable while sampling player motion.");
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let hash = 2166136261;
+    for (let y = 0; y < height; y += 9) {
+      for (let x = 0; x < width; x += 9) {
+        const offset = (y * width + x) * 4;
+        hash = Math.imul(hash ^ pixels[offset], 16777619) >>> 0;
+        hash = Math.imul(hash ^ pixels[offset + 1], 16777619) >>> 0;
+        hash = Math.imul(hash ^ pixels[offset + 2], 16777619) >>> 0;
+      }
+    }
+    return hash.toString(16);
+  });
+
+  const idlePixelSignature = await readStagePixelSignature();
+  await page.keyboard.down("w");
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('[data-testid="human-motion-stage"]');
+    const state = stage?.getAttribute("data-locomotion-state");
+    return state === "jog" || state === "sprint";
+  }, null, { timeout: 10000 });
+  await page.waitForTimeout(900);
+  const joggingStageState = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-locomotion-state");
+  const joggingClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip');
+  const joggingPixelSignature = await readStagePixelSignature();
+  await page.keyboard.down("Shift");
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="human-motion-stage"]')?.getAttribute("data-locomotion-state") === "sprint",
+  null, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  const sprintClip = await page.locator('[data-testid="human-motion-stage"]').getAttribute("data-active-clip');
+  const sprintPixelSignature = await readStagePixelSignature();
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("w");
+  assert.ok(joggingClip && joggingClip !== renderDiagnostics.activeClip,
+    "The player did not switch away from the initial idle animation clip when movement began.");
+  assert.ok(sprintClip && sprintClip !== joggingClip,
+    "The player did not switch to a sprint-specific animation clip.");
+  assert.notEqual(joggingPixelSignature, idlePixelSignature,
+    "The rendered WebGL stage did not change while the player was jogging.");
+  assert.notEqual(sprintPixelSignature, joggingPixelSignature,
+    "The rendered WebGL stage did not change while the player was sprinting.");
+  console.log("MAYDAN_MOTION_VALIDATION " + JSON.stringify({
+    locomotionState: joggingStageState,
+    joggingClip,
+    sprintClip,
+    idlePixelSignature,
+    joggingPixelSignature,
+    sprintPixelSignature,
+  }));
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(500);
   const mobileCanvas = await canvas.boundingBox();
