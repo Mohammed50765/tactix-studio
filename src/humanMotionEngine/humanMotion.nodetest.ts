@@ -114,7 +114,7 @@ import {
 import { TACTICAL_SCENARIOS } from './tacticalScenarioCatalog';
 import { computeDeterministicTimelineSteps, FIXED_SCENARIO_STEP_DT_SEC, TacticalScenarioEngine } from './tacticalScenarioEngine';
 import { LocomotionSnapshot, MAYDAN_3D_PITCH_BOUNDS } from './types';
-import { sanitizeSimulationDeltaSeconds } from './simulationTime';
+import { DEFAULT_MAX_SIMULATION_DELTA_SEC, sanitizeSimulationDeltaSeconds } from './simulationTime';
 
 test('CMU BVH in-flight cache shares concurrent downloads/parses and retries after a rejected load', async () => {
   const cache = new Map<string, Promise<number>>();
