@@ -460,7 +460,11 @@ export class CharacterActor {
       if (this.agentState.speedMps > 0.1) {
         this.fallbackStridePhase = (this.fallbackStridePhase + (this.agentState.speedMps * dt) / 2.2) % 1;
       }
-      this.animationController.setTargetLocomotionState(this.agentState.locomotionState);
+      this.animationController.setTargetLocomotionState(
+        this.agentState.locomotionState,
+        false,
+        this.getPreferredLateralLocomotionState()
+      );
       this.animationController.update(dt, this.agentState.speedMps);
     }
     this.syncAnchorTransform();
@@ -488,7 +492,11 @@ export class CharacterActor {
     if (this.agentState.speedMps > 0.1) {
       this.fallbackStridePhase = (this.fallbackStridePhase + (this.agentState.speedMps * dt) / 2.2) % 1;
     }
-    this.animationController.setTargetLocomotionState(this.agentState.locomotionState, true);
+    this.animationController.setTargetLocomotionState(
+      this.agentState.locomotionState,
+      true,
+      this.getPreferredLateralLocomotionState()
+    );
     this.animationController.update(dt, this.agentState.speedMps, {
       deterministicReplay: true,
     });
@@ -536,6 +544,20 @@ export class CharacterActor {
     } else {
       this.anchorNode.rotationQuaternion.copyFrom(this.tmpHeadingQuat);
     }
+  }
+
+  private getPreferredLateralLocomotionState(): 'strafe_left' | 'strafe_right' | undefined {
+    const locomotion = this.agentState.locomotionState;
+    if (locomotion === 'strafe_left' || locomotion === 'strafe_right') return locomotion;
+    if (locomotion !== 'jockey') return undefined;
+
+    const headingRad = (this.agentState.headingDeg * Math.PI) / 180;
+    const rightX = Math.cos(headingRad);
+    const rightZ = -Math.sin(headingRad);
+    const lateralSpeed = this.agentState.vx * rightX + this.agentState.vz * rightZ;
+    if (lateralSpeed > 0.18) return 'strafe_right';
+    if (lateralSpeed < -0.18) return 'strafe_left';
+    return undefined;
   }
 
   public applySeparationPosition(x: number, z: number, vx?: number, vz?: number): void {

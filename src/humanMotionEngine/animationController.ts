@@ -233,7 +233,8 @@ export class AnimationController {
 
   private findClipForState(
     state: HumanLocomotionState | FootballOneShotState,
-    preferredFoot?: 'left' | 'right'
+    preferredFoot?: 'left' | 'right',
+    preferredLateralState?: 'strafe_left' | 'strafe_right'
   ): ManagedClip | null {
     const clipState: HumanLocomotionState | 'custom' =
       state === 'celebration_goal'
@@ -246,6 +247,13 @@ export class AnimationController {
         (c) => c.mappedState === clipState && c.primaryFoot === preferredFoot
       );
       if (footExact) return footExact;
+    }
+
+    // A jockeying player moving laterally must use the matching shuffle, not the
+    // stationary crouch-idle clip. Resolve direction from player-local lateral velocity.
+    if (clipState === 'jockey' && preferredLateralState) {
+      const directional = this.clips.find((c) => c.mappedState === preferredLateralState);
+      if (directional) return directional;
     }
 
     const exact = this.clips.find((c) => c.mappedState === clipState);
@@ -269,12 +277,13 @@ export class AnimationController {
       );
     }
     if (clipState === 'strafe_left' || clipState === 'strafe_right') {
+      // Never substitute the opposite shuffle: mirroring the wrong travel direction
+      // makes the player cross/slide the wrong way. Prefer a neutral defensive fallback.
       return (
-        this.clips.find((c) => c.mappedState === 'strafe_left') ??
         this.clips.find((c) => c.mappedState === 'jockey') ??
         this.clips.find((c) => c.mappedState === 'walk') ??
         this.clips.find((c) => c.mappedState === 'jog') ??
-        this.clips[0] ??
+        this.clips.find((c) => c.mappedState === 'idle') ??
         null
       );
     }
@@ -331,13 +340,14 @@ export class AnimationController {
 
   public setTargetLocomotionState(
     state: HumanLocomotionState,
-    skipGroupPlayback = false
+    skipGroupPlayback = false,
+    preferredLateralState?: 'strafe_left' | 'strafe_right'
   ): void {
     this.targetState = state;
     if (this.manualClipOverride) return;
     if (this.oneShotRemainingSec > 0) return;
 
-    const clip = this.findClipForState(state);
+    const clip = this.findClipForState(state, undefined, preferredLateralState);
     if (clip && clip.group.name !== this.activeClipName) {
       this.activateClip(clip, clip.loop, skipGroupPlayback);
     }
@@ -535,7 +545,9 @@ export class AnimationController {
       state === 'jog' ||
       state === 'sprint' ||
       state === 'jockey' ||
-      state === 'backward'
+      state === 'backward' ||
+      state === 'strafe_left' ||
+      state === 'strafe_right'
     );
   }
 

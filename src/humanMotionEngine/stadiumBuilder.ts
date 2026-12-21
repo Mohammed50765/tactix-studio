@@ -286,15 +286,16 @@ function drawTurfTexture(
   ctx.rect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
   ctx.clip();
 
-  // Deep matte obsidian/charcoal base gradient (#14171C -> #1D2229 -> #14171C)
+  // Natural football turf: a rich stadium-green base with a restrained cool shadow gradient.
+  // Keep the surrounding MAYDAN arena obsidian/gold; the playable surface itself must read as grass.
   const baseGrad = ctx.createLinearGradient(0, carpetOuterY, 0, carpetOuterY + carpetOuterH);
-  baseGrad.addColorStop(0, '#14171C');
-  baseGrad.addColorStop(0.5, '#1D2229');
-  baseGrad.addColorStop(1, '#14171C');
+  baseGrad.addColorStop(0, '#1D6334');
+  baseGrad.addColorStop(0.48, '#2B7B40');
+  baseGrad.addColorStop(1, '#1B5B30');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
-  // Subtle alternating broadcast mowing bands (#181C22 / #12151A)
+  // Fine alternating broadcast mowing bands with a visible but natural green-value difference.
   const stripes = fieldDims.pitchLengthM < 46 ? 10 : 14;
   const stripeH = fieldH / stripes;
   for (let i = 0; i < stripes; i++) {
@@ -302,15 +303,15 @@ function drawTurfTexture(
     const lightLane = i % 2 === 0;
     const stripeGrad = ctx.createLinearGradient(0, sy, 0, sy + stripeH);
     if (lightLane) {
-      stripeGrad.addColorStop(0.0, 'rgba(24, 28, 34, 0.56)');
-      stripeGrad.addColorStop(0.08, 'rgba(29, 34, 41, 0.68)');
-      stripeGrad.addColorStop(0.92, 'rgba(29, 34, 41, 0.68)');
-      stripeGrad.addColorStop(1.0, 'rgba(24, 28, 34, 0.56)');
+      stripeGrad.addColorStop(0.0, 'rgba(112, 184, 103, 0.12)');
+      stripeGrad.addColorStop(0.08, 'rgba(106, 177, 96, 0.20)');
+      stripeGrad.addColorStop(0.92, 'rgba(106, 177, 96, 0.20)');
+      stripeGrad.addColorStop(1.0, 'rgba(112, 184, 103, 0.12)');
     } else {
-      stripeGrad.addColorStop(0.0, 'rgba(18, 21, 26, 0.58)');
-      stripeGrad.addColorStop(0.08, 'rgba(18, 21, 26, 0.72)');
-      stripeGrad.addColorStop(0.92, 'rgba(18, 21, 26, 0.72)');
-      stripeGrad.addColorStop(1.0, 'rgba(18, 21, 26, 0.58)');
+      stripeGrad.addColorStop(0.0, 'rgba(5, 48, 20, 0.12)');
+      stripeGrad.addColorStop(0.08, 'rgba(5, 48, 20, 0.22)');
+      stripeGrad.addColorStop(0.92, 'rgba(5, 48, 20, 0.22)');
+      stripeGrad.addColorStop(1.0, 'rgba(5, 48, 20, 0.12)');
     }
     ctx.fillStyle = stripeGrad;
     ctx.fillRect(carpetOuterX, sy, carpetOuterW, stripeH);
@@ -325,16 +326,16 @@ function drawTurfTexture(
     ctx.fillRect(padX + i * vBandW, padY, vBandW, fieldH);
   }
 
-  // Subtle deterministic matte monochrome micro-grain (zero green tint)
+  // Subtle deterministic natural-grass micro-grain (kept low contrast at portrait close-up).
   for (let i = 0; i < 6800; i++) {
     const px = carpetOuterX + (((i * 1543 + 31337) % 100003) / 100003) * carpetOuterW;
     const py = carpetOuterY + (((i * 3253 + 65537) % 100019) / 100019) * carpetOuterH;
     ctx.fillStyle =
-      i % 3 === 0 ? 'rgba(255, 255, 255, 0.022)' : 'rgba(6, 7, 10, 0.085)';
+      i % 3 === 0 ? 'rgba(196, 236, 178, 0.028)' : 'rgba(3, 32, 13, 0.09)';
     ctx.fillRect(px, py, 1.3 + (i % 3) * 0.4, 1.3 + (i % 2) * 0.45);
   }
 
-  // Subtle olive-gold ambient edge falloff (#2B2618 at low opacity)
+  // Restrained deep-green edge falloff keeps the playable turf dimensional without turning it charcoal.
   const edgeFalloff = ctx.createRadialGradient(
     w * 0.5,
     h * 0.5,
@@ -343,15 +344,15 @@ function drawTurfTexture(
     h * 0.5,
     Math.hypot(carpetOuterW, carpetOuterH) * 0.54
   );
-  edgeFalloff.addColorStop(0.0, 'rgba(43, 38, 24, 0.0)');
-  edgeFalloff.addColorStop(0.68, 'rgba(43, 38, 24, 0.16)');
-  edgeFalloff.addColorStop(0.92, 'rgba(43, 38, 24, 0.24)');
-  edgeFalloff.addColorStop(1.0, 'rgba(9, 11, 14, 0.42)');
+  edgeFalloff.addColorStop(0.0, 'rgba(12, 54, 25, 0.0)');
+  edgeFalloff.addColorStop(0.68, 'rgba(12, 54, 25, 0.08)');
+  edgeFalloff.addColorStop(0.92, 'rgba(7, 38, 17, 0.13)');
+  edgeFalloff.addColorStop(1.0, 'rgba(5, 27, 13, 0.24)');
   ctx.fillStyle = edgeFalloff;
   ctx.fillRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
   // Subtle dark perimeter edge vignette inside the pitch border
-  ctx.strokeStyle = 'rgba(9, 11, 14, 0.58)';
+  ctx.strokeStyle = 'rgba(4, 28, 12, 0.38)';
   ctx.lineWidth = Math.max(12, 1.6 / mPerPxX);
   ctx.strokeRect(carpetOuterX, carpetOuterY, carpetOuterW, carpetOuterH);
 
@@ -898,7 +899,8 @@ export function buildMaydanArena(params: {
   turfMat.roughness = 0.89;
   turfMat.specularIntensity = 0.14;
   turfMat.environmentIntensity = 0.12;
-  turfMat.emissiveColor = new Color3(0.014, 0.013, 0.01);
+  // A tiny green-only lift preserves grass hue under the dark cinematic MAYDAN floodlights.
+  turfMat.emissiveColor = new Color3(0.004, 0.014, 0.006);
   turfMat.detailMap.isEnabled = true;
   turfMat.detailMap.texture = grassDetailTex;
   // Subtle matte micro-grain keeping pitch lines razor-sharp without glare.

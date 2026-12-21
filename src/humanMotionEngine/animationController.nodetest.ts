@@ -1,7 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Animation } from '@babylonjs/core/Animations/animation';
+import { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { Scene } from '@babylonjs/core/scene';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { AnimationController } from './animationController';
 import { isShotTechniqueOneShotState } from './types';
+
+test('jockey locomotion selects the shuffle matching player-local lateral movement', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const target = new TransformNode('shuffle_test_target', scene);
+  const createClip = (name: string) => {
+    const group = new AnimationGroup(name, scene);
+    const animation = new Animation(
+      `${name}_rotation`,
+      'rotation.y',
+      30,
+      Animation.ANIMATIONTYPE_FLOAT,
+      Animation.ANIMATIONLOOPMODE_CYCLE
+    );
+    animation.setKeys([
+      { frame: 0, value: 0 },
+      { frame: 30, value: 0.1 },
+    ]);
+    group.addTargetedAnimation(animation, target);
+    return group;
+  };
+
+  const idle = createClip('MAYDAN_Idle_Loop');
+  const left = createClip('CMU_Lateral_Shuffle_Left');
+  const right = createClip('CMU_Lateral_Shuffle_Right');
+  const controller = new AnimationController();
+  controller.bindAnimationGroups([idle, left, right]);
+
+  controller.setTargetLocomotionState('jockey', false, 'strafe_right');
+  assert.equal(controller.getState().activeClipName, right.name,
+    'A jockey moving right must use the right shuffle, not crouch-idle or left shuffle');
+
+  controller.setTargetLocomotionState('jockey', false, 'strafe_left');
+  assert.equal(controller.getState().activeClipName, left.name,
+    'A jockey moving left must use the left shuffle');
+
+  controller.setTargetLocomotionState('strafe_right');
+  assert.equal(controller.getState().activeClipName, right.name,
+    'Explicit right-strafe state must never choose the left shuffle');
+
+  controller.dispose();
+  scene.dispose();
+  engine.dispose();
+});
 
 test('shot technique one-shots expose deterministic wind-up, strike and extended follow-through timings', () => {
   const controller = new AnimationController();

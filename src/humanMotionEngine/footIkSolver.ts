@@ -542,10 +542,10 @@ export class RuntimeFootIKSolver {
     }
 
     try {
-      // Ensure we always solve relative to the clean pre-IK animation pose
-      if (this.hasCapturedPreIkPose) {
-        this.restorePreIKPose(null, false);
-      } else {
+      // The previous frame's IK result is restored by CharacterActor.restorePreIKPose()
+      // in the scene's pre-animation hook. Capture this frame's freshly evaluated pose here;
+      // restoring the previous snapshot now would overwrite the new animation with stale joints.
+      if (!this.hasCapturedPreIkPose) {
         this.capturePreIKPose();
       }
 

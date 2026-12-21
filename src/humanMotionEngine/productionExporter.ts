@@ -179,6 +179,29 @@ export function waitForExportDelay(delayMs: number, signal?: AbortSignal): Promi
   });
 }
 
+function withExportOperationTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  const safeTimeoutMs = Number.isFinite(timeoutMs) ? Math.max(1, timeoutMs) : 1;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} exceeded ${safeTimeoutMs}ms; switching to the verified recorder fallback.`));
+    }, safeTimeoutMs);
+    operation.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 export interface Human3DExportResult {
   blob: Blob;
   filename: string;
@@ -466,12 +489,24 @@ export async function exportHumanMotion3DVideo(
     if (audioSource) output.addAudioTrack(audioSource);
 
     let audioIncluded = false;
+    const webCodecsDeadlineMs = performance.now() + 210_000;
+    const awaitWebCodecs = <T>(operation: Promise<T>, label: string, operationTimeoutMs = 30_000): Promise<T> => {
+      const remainingMs = webCodecsDeadlineMs - performance.now();
+      if (remainingMs <= 0) {
+        return Promise.reject(new Error(`WebCodecs export exceeded its 210000ms total budget before ${label}.`));
+      }
+      return withExportOperationTimeout(operation, Math.min(operationTimeoutMs, remainingMs), label);
+    };
     try {
-      await output.start();
+      await awaitWebCodecs(output.start(), 'Mediabunny MP4 initialization', 20_000);
       throwIfExportCancelled(options.signal);
       if (audioSource && audioBuffer) {
         options.onProgress?.(2, 'Preparing synchronized Opus audio...');
-        await audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec));
+        await awaitWebCodecs(
+          audioSource.add(trimAudioBufferToDuration(audioBuffer, durationSec)),
+          'Mediabunny Opus audio encoding',
+          30_000
+        );
         audioSource.close();
         audioIncluded = true;
       }
@@ -487,9 +522,13 @@ export async function exportHumanMotion3DVideo(
         }
 
         // CanvasSource captures the canvas immediately and propagates encoder backpressure.
-        await videoSource.add(i / fps, dtSec, {
-          keyFrame: i % (fps * 2) === 0,
-        });
+        await awaitWebCodecs(
+          videoSource.add(i / fps, dtSec, {
+            keyFrame: i % (fps * 2) === 0,
+          }),
+          `Mediabunny H.264 frame ${i + 1}/${totalFrames}`,
+          30_000
+        );
         throwIfExportCancelled(options.signal);
 
         if (i % 4 === 0 || i === totalFrames - 1) {
@@ -503,7 +542,7 @@ export async function exportHumanMotion3DVideo(
 
       videoSource.close();
       throwIfExportCancelled(options.signal);
-      await output.finalize();
+      await awaitWebCodecs(output.finalize(), 'Mediabunny MP4 finalization', 45_000);
       throwIfExportCancelled(options.signal);
       const buffer = target.buffer;
       if (!buffer || buffer.byteLength === 0) {
@@ -527,7 +566,11 @@ export async function exportHumanMotion3DVideo(
     } catch (error) {
       videoSource.close();
       audioSource?.close();
-      await output.cancel().catch(() => undefined);
+      await withExportOperationTimeout(
+        output.cancel(),
+        5_000,
+        'Mediabunny MP4 cancellation cleanup'
+      ).catch(() => undefined);
       if (options.signal?.aborted) throw createExportCancelledError();
       options.onFallback?.(error);
       options.onProgress?.(

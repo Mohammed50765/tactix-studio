@@ -154,7 +154,12 @@ export class HumanMotionEngine {
           }
         },
         onBeforeAnimationFrame: () => {
-          for (const actor of this.actors) actor.restoreFootballMotionPose();
+          // Restore last frame's solved IK pose before Babylon evaluates the next animation frame.
+          // Then remove the additive football layer so both systems start from a clean animation pose.
+          for (const actor of this.actors) {
+            actor.restorePreIKPose();
+            actor.restoreFootballMotionPose();
+          }
         },
         onPostAnimationFrame: (dtSec) => this.tickPostAnimationIK(dtSec),
       });
