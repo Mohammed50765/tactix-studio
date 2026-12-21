@@ -148,6 +148,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgressPct, setExportProgressPct] = useState(0);
+  const [exportFps, setExportFps] = useState<30 | 60>(30);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportedVideo, setExportedVideo] = useState<{
     url: string;
@@ -156,6 +157,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
     formatLabel: 'MP4' | 'WEBM';
     sizeBytes: number;
     durationSec: number;
+    fps: 30 | 60;
     audioIncluded: boolean;
     narrationIncluded: boolean;
   } | null>(null);
@@ -440,6 +442,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
       const exportAspect = snapshot?.aspectMode ?? '9:16';
       const result = await engineRef.current.exportProductionVideo({
         durationSec: graphForRender?.durationSec,
+        fps: exportFps,
         aspect: exportAspect,
         audioBuffer,
         renderOverlay: graphForRender
@@ -467,6 +470,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
         formatLabel,
         sizeBytes: result.blob.size,
         durationSec: result.durationSec,
+        fps: result.fps,
         audioIncluded: result.audioIncluded,
         narrationIncluded,
       });
@@ -1070,6 +1074,36 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                   </>
                 )}
 
+                <div
+                  role="group"
+                  aria-label={isEn ? 'Video frame rate' : 'معدل إطارات الفيديو'}
+                  data-testid="export-fps-selector"
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.12] bg-[#161B24] p-0.5"
+                >
+                  <span className="px-1 text-[9px] font-bold text-[#94A3B8]">FPS</span>
+                  <button
+                    type="button"
+                    data-testid="export-fps-30-btn"
+                    disabled={isExporting}
+                    aria-pressed={exportFps === 30}
+                    onClick={() => setExportFps(30)}
+                    className={`rounded px-1.5 py-1 text-[10px] font-black transition-colors disabled:opacity-45 ${exportFps === 30 ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#CBD5E1] hover:bg-white/10'}`}
+                  >
+                    30
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-fps-60-btn"
+                    disabled={isExporting}
+                    aria-pressed={exportFps === 60}
+                    title={isEn ? 'Smoother motion, higher render load and a larger video' : 'حركة أنعم، مع حمل تصيير وحجم فيديو أكبر'}
+                    onClick={() => setExportFps(60)}
+                    className={`rounded px-1.5 py-1 text-[10px] font-black transition-colors disabled:opacity-45 ${exportFps === 60 ? 'bg-[#F5C518] text-[#090B0E]' : 'text-[#CBD5E1] hover:bg-white/10'}`}
+                  >
+                    60
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   data-testid="export-3d-video-btn"
@@ -1161,7 +1195,7 @@ export const HumanMotionWorkspace: React.FC<HumanMotionWorkspaceProps> = ({
                       {exportedVideo.formatLabel}
                     </span>
                     <span dir="ltr" className="text-[10px] font-mono text-[#CBD5E1]">
-                      {(exportedVideo.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {exportedVideo.durationSec.toFixed(1)}s
+                      {(exportedVideo.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {exportedVideo.durationSec.toFixed(1)}s · {exportedVideo.fps} FPS
                     </span>
                     {exportedVideo.audioIncluded && (
                       <span className="px-1.5 py-0.5 rounded bg-[#F5C518]/15 border border-[#F5C518]/40 text-[9.5px] font-bold text-[#F5C518]">
