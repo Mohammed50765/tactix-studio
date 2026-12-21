@@ -5,6 +5,9 @@ import { MaydanStudio } from '../../maydan6v6/MaydanStudio';
 const LazyHumanMotionWorkspace = lazy(
   () => import('../../humanMotionEngine/components/HumanMotionWorkspace')
 );
+const LazyGrowthOSView = lazy(() =>
+  import('./GrowthOSView').then((module) => ({ default: module.GrowthOSView }))
+);
 import {
   createAIProviderAdapter,
   loadStoredByokKeys,
@@ -54,7 +57,6 @@ import { BilingualToggle } from './BilingualToggle';
 import { FactoryRendererView } from './FactoryRendererView';
 import { IdeaBankView } from './IdeaBankView';
 import { PerformanceView } from './PerformanceView';
-import { GrowthOSView } from './GrowthOSView';
 import type { GrowthProductionInput } from '../growthOS';
 import { ProductionStudioView } from './ProductionStudioView';
 import { PublishingDeskView } from './PublishingDeskView';
@@ -1027,20 +1029,24 @@ export const MaydanFactoryShell: React.FC = () => {
                 onNotify={showToast}
               />
             ) : activeTab === 'growth' ? (
-              <GrowthOSView
-                logs={performanceLogs}
-                ideas={ideas}
-                language={reelLanguage}
-                onOpenPerformance={() => setActiveTab('performance')}
-                onImportLogs={async (importedLogs) => {
-                  const store = storeRef.current!;
-                  await Promise.all(importedLogs.map((log) => store.putPerformance(log)));
-                  setPerformanceLogs((previous) => [...importedLogs, ...previous]);
-                  showToast('تم حفظ ' + importedLogs.length + ' ريلز مستوردة في ذاكرة الأداء.');
-                }}
-                onCreateProduction={handleCreateGrowthProduction}
-                onNotify={showToast}
-              />
+              <Suspense
+                fallback={<div className="rounded-xl border border-white/[0.08] bg-[#121821] p-8 text-center text-xs text-[#94A3B8]">جاري تحميل MAYDAN Growth OS…</div>}
+              >
+                <LazyGrowthOSView
+                  logs={performanceLogs}
+                  ideas={ideas}
+                  language={reelLanguage}
+                  onOpenPerformance={() => setActiveTab('performance')}
+                  onImportLogs={async (importedLogs) => {
+                    const store = storeRef.current!;
+                    await Promise.all(importedLogs.map((log) => store.putPerformance(log)));
+                    setPerformanceLogs((previous) => [...importedLogs, ...previous]);
+                    showToast('تم حفظ ' + importedLogs.length + ' ريلز مستوردة في ذاكرة الأداء.');
+                  }}
+                  onCreateProduction={handleCreateGrowthProduction}
+                  onNotify={showToast}
+                />
+              </Suspense>
             ) : (
               <PerformanceView
                 logs={performanceLogs}
