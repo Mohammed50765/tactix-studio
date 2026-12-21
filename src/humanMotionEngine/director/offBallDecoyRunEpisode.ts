@@ -120,17 +120,15 @@ export function buildOffBallDecoyRunEpisode(options?: {
 
     // The second attacker attacks the space; the ball travels through the wide link.
     action('second_runner_burst', 'b4_exploit', 17.0, { actorId: 'home_rw_11', type: 'move', targetX: 1.0, targetZ: 16.0, pace: 'sprint', facingDeg: 8 }),
-    action('midfielder_to_wide', 'b4_exploit', 17.65, { actorId: 'home_cm_8', type: 'pass', targetActorId: 'home_rw_11', passLoftType: 'ground-medium', powerMps: 14.5 }),
     action('cover_defender_reacts', 'b4_exploit', 18.1, { actorId: 'away_cb_5', type: 'move', targetX: 3.1, targetZ: 14.0, pace: 'jog', facingDeg: 150 }),
-    action('wide_first_touch', 'b4_exploit', 19.25, { actorId: 'home_rw_11', type: 'receive', targetX: 6.4, targetZ: 7.1, facingDeg: 18 }),
-    action('wide_through_ball', 'b5_finish', 22.1, {
-      actorId: 'home_rw_11', type: 'pass', targetActorId: 'home_rw_11',
+    action('midfielder_through_ball', 'b5_finish', 20.0, {
+      actorId: 'home_cm_8', type: 'pass', targetActorId: 'home_rw_11',
       targetX: 1.0, targetZ: 16.0, passLoftType: 'through-ball', powerMps: 17.8, loftMps: 1.25,
     }),
-    action('runner_control', 'b5_finish', 24.0, { actorId: 'home_rw_11', type: 'receive', targetX: 1.0, targetZ: 16.0, facingDeg: 0 }),
-    action('keeper_ready', 'b5_finish', 24.1, { actorId: 'away_gk_1', type: 'goalkeeper_set', ready: true, targetX: 0, targetZ: 19.6, facingDeg: 180 }),
-    action('finish_shot', 'b5_finish', 26.0, { actorId: 'home_rw_11', type: 'shoot', targetX: 0.8, targetZ: pitch.playableBounds.halfLengthM + 0.2, powerMps: 21.0, loftMps: 1.5 }),
-    action('finish_hold', 'b5_finish', 29.0, { actorId: 'home_rw_11', type: 'hold_face', facingDeg: 0 }),
+    action('runner_control', 'b5_finish', 22.0, { actorId: 'home_rw_11', type: 'receive', targetX: 1.0, targetZ: 16.0, facingDeg: 0 }),
+    action('keeper_ready', 'b5_finish', 22.1, { actorId: 'away_gk_1', type: 'goalkeeper_set', ready: true, targetX: 0, targetZ: 19.6, facingDeg: 180 }),
+    action('finish_shot', 'b5_finish', 24.5, { actorId: 'home_rw_11', type: 'shoot', targetX: 0.8, targetZ: pitch.playableBounds.halfLengthM + 0.2, powerMps: 21.0, loftMps: 1.5 }),
+    action('finish_hold', 'b5_finish', 28.0, { actorId: 'home_rw_11', type: 'hold_face', facingDeg: 0 }),
   ];
 
   const cameras: SceneGraphCameraShot[] = [
@@ -138,7 +136,7 @@ export function buildOffBallDecoyRunEpisode(options?: {
     { id: 'decoy_cam_2', timeSec: 5.8, preset: 'broadcast', focusActorId: 'home_st_9', durationSec: 5.4, transition: 'smooth', labelAr: 'حركة بدون كرة', labelEn: 'Off-Ball Run' },
     { id: 'decoy_cam_3', timeSec: 11.2, preset: 'topdown', focusActorId: 'away_cb_4', durationSec: 5.3, transition: 'smooth', labelAr: 'المساحة المفتوحة', labelEn: 'Opened Space' },
     { id: 'decoy_cam_4', timeSec: 16.5, preset: 'tactical_overview', focusActorId: 'centroid', durationSec: 5.6, transition: 'smooth', labelAr: 'استغلال المساحة', labelEn: 'Exploit' },
-    { id: 'decoy_cam_5', timeSec: 22.1, preset: 'follow', focusActorId: 'home_rw_11', durationSec: 3.9, transition: 'smooth', labelAr: 'التمريرة البينية', labelEn: 'Through Ball' },
+    { id: 'decoy_cam_5', timeSec: 20.0, preset: 'follow', focusActorId: 'home_rw_11', durationSec: 3.9, transition: 'smooth', labelAr: 'التمريرة البينية', labelEn: 'Through Ball' },
     { id: 'decoy_cam_6', timeSec: 26.0, preset: 'low_action', focusActorId: 'home_rw_11', durationSec: 6.0, transition: 'cut', labelAr: 'الإنهاء', labelEn: 'Finish' },
     { id: 'decoy_cam_7', timeSec: 32.0, preset: 'topdown', focusActorId: 'centroid', durationSec: 6.0, transition: 'smooth', labelAr: 'الخلاصة', labelEn: 'Takeaway' },
   ];
@@ -176,8 +174,8 @@ export function buildOffBallDecoyRunEpisode(options?: {
     })),
     { id: 'decoy_freeze_whistle', timeSec: 11.2, kind: 'whistle', label: 'Tactical freeze', gain: 0.3 },
     { id: 'decoy_pass_one', timeSec: 17.8, kind: 'pass-kick', label: 'Midfield link', gain: 0.42 },
-    { id: 'decoy_pass_two', timeSec: 22.2, kind: 'pass-kick', label: 'Through ball', gain: 0.46 },
-    { id: 'decoy_shot', timeSec: 26.1, kind: 'shot-strike', label: 'Finish', gain: 0.58 },
+    { id: 'decoy_pass_two', timeSec: 20.1, kind: 'pass-kick', label: 'Through ball', gain: 0.46 },
+    { id: 'decoy_shot', timeSec: 24.6, kind: 'shot-strike', label: 'Finish', gain: 0.58 },
     { id: 'decoy_crowd', timeSec: 26.3, kind: 'crowd-swell', label: 'Goal atmosphere', gain: 0.32 },
   ];
 
