@@ -21,6 +21,7 @@ import {
   WHY_LOSE_6V6_50S_PRESET,
 } from '../proVault30s';
 import { TWO_TWO_TWO_7V7_PRESET } from '../twoTwoTwo7v7Episode';
+import { TWO_TWO_ONE_6V6_PRESET } from '../twoTwoOne6v6Episode';
 import {
   ALL_IDEA_STATUSES,
   CognitiveFormat,
@@ -62,7 +63,7 @@ interface IdeaBankViewProps {
 }
 
 const PITCH_OPTIONS: PitchFormat[] = ['5v5', '6v6', '7v7', '11v11'];
-const VAULT_LIBRARY: ProVaultReelEntry[] = [...PRO_VAULT_30S, TWO_TWO_TWO_7V7_PRESET];
+const VAULT_LIBRARY: ProVaultReelEntry[] = [...PRO_VAULT_30S, TWO_TWO_TWO_7V7_PRESET, TWO_TWO_ONE_6V6_PRESET];
 const PILLAR_KEYS = Object.keys(PILLAR_LABELS) as PillarId[];
 const COGNITIVE_OPTIONS: CognitiveFormat[] = [
   'صدمة خطأ وحل',
@@ -427,6 +428,71 @@ export const IdeaBankView: React.FC<IdeaBankViewProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {/* New 6v6 2-2-1 episode: fast turnover hook, midfield balance, press-and-cover transition */}
+      {viewMode === 'vault' && (
+        <section
+          data-testid="two-two-one-6v6-vault-card"
+          className="bg-gradient-to-l from-[#1A160B] via-[#12161D] to-[#12161D] border-2 border-[#D4AF37]/70 rounded-xl p-4 sm:p-5 shadow-[0_12px_36px_rgba(212,175,55,0.12)] space-y-3"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono-tabular">
+                <span className="font-extrabold text-[#D4AF37]">
+                  {isEn ? '★ NEW 6v6 EPISODE · 2-2-1' : '★ حلقة جديدة للسداسي · 2-2-1'}
+                </span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#CBD5E1] font-bold">6v6</span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#34D399] font-bold">30.0s</span>
+                <span className="text-[#475569]">·</span>
+                <span className="text-[#94A3B8]">
+                  {isEn
+                    ? '5 scenes · 6 gold + 6 red discs · full 2-2-1 shape'
+                    : '5 مشاهد · 6 أقراص ذهبية + 6 حمراء · توزيع 2-2-1 كامل'}
+                </span>
+              </div>
+              <h2 className="text-base sm:text-xl font-black text-[#F4F5F7] leading-snug">
+                {isEn ? TWO_TWO_ONE_6V6_PRESET.titleEn : TWO_TWO_ONE_6V6_PRESET.titleAr}
+              </h2>
+              <p className="text-xs text-[#CBD5E1]">
+                <span className="text-[#D4AF37] font-bold">{isEn ? 'Sequence: ' : 'التسلسل: '}</span>
+                {isEn
+                  ? 'Instant counter-attack hook → expose the empty middle → stagger the midfield → press and cover → debate the rest-defence role'
+                  : 'مرتدة من أول ثانية ← كشف فراغ العمق ← وسط متدرّج ← ضغط وتغطية ← سؤال عن اللاعب الذي يبقى خلف الكرة'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="play-two-two-one-6v6"
+                onClick={() => onLaunchVaultEpisode(TWO_TWO_ONE_6V6_PRESET, 'renderer', true)}
+                className="px-5 py-3 rounded-lg bg-[#D4AF37] hover:bg-[#E5C35B] text-[#11151B] text-sm font-black shadow-[0_0_24px_rgba(212,175,55,0.26)] active:scale-[0.98] transition cursor-pointer whitespace-nowrap"
+              >
+                {isEn ? '▶ Play 2-2-1 Reel' : '▶ تشغيل حلقة 2-2-1'}
+              </button>
+              <button
+                type="button"
+                data-testid="edit-two-two-one-6v6"
+                onClick={() => onLaunchVaultEpisode(TWO_TWO_ONE_6V6_PRESET, 'studio')}
+                className="px-3 py-3 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/10 text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1.5"
+              >
+                <Clapperboard className="w-3.5 h-3.5 text-[#D4AF37]" />
+                {isEn ? 'Open production pack' : 'فتح حزمة الإنتاج'}
+              </button>
+              <button
+                type="button"
+                data-testid="direct-two-two-one-6v6"
+                onClick={() => onLaunchVaultInOneScript(TWO_TWO_ONE_6V6_PRESET)}
+                className="px-3 py-3 rounded-lg bg-[#090B0E] hover:bg-[#191F29] border border-white/10 text-xs font-bold text-[#F4F5F7] inline-flex items-center gap-1.5"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                {isEn ? 'Open One-Script Director' : 'فتح المخرج الواحد'}
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* New 7v7 2-2-2 episode: full roster, five choreographed tactical beats */}
